@@ -1,0 +1,82 @@
+# Questions for keys this chart owns, which exist in no dependency and so cannot
+# be inherited. Appended verbatim to the generated questions.yaml at package time
+# by openg2p/packaging ci/chart/inherit-questions.sh — variables here address the
+# ROOT chart and are NOT path-prefixed.
+#
+# One block per register, identical apart from the register name. A new
+# register copies a block (test/test_register_config.py checks every register
+# has one). Connection string formats:
+#   db:  postgresql://user:pass@host:5432/dbname (percent-encode the password)
+#   dci: full search URL, http(s)://host[:port]/dci/registry/sync/search?reg_type=..&reg_record_type=..&timeout=30&ssl_verify=true
+
+# Farmer register
+- variable: global.registers.farmer.connector
+  description: How PBMS reads the farmer register. db queries the registry database. dci POSTs a DCI search to the URL in the connection string.
+  type: enum
+  options:
+    - db
+    - dci
+  default: db
+  label: Farmer Register Connector
+  group: Farmer Register
+
+- variable: global.registers.farmer.connectionString
+  description: "db: postgresql://user:pass@host:5432/dbname. dci: the full search URL, http(s)://partner-api-host/dci/registry/sync/search?reg_type=Farmer&reg_record_type=Farmer&timeout=30&ssl_verify=true (query params optional). Leave empty if no program uses this register."
+  type: password
+  default: 'postgresql://registry_user:CHANGE_ME@{{ .Values.global.postgresqlHost }}:5432/registry'
+  label: Farmer Register Connection String
+  group: Farmer Register
+
+# Household register
+- variable: global.registers.household.connector
+  description: How PBMS reads the household register. db queries the registry database. dci POSTs a DCI search to the URL in the connection string.
+  type: enum
+  options:
+    - db
+    - dci
+  default: db
+  label: Household Register Connector
+  group: Household Register
+
+- variable: global.registers.household.connectionString
+  description: "db: postgresql://user:pass@host:5432/dbname. dci: the full search URL, http(s)://partner-api-host/dci/registry/sync/search?reg_type=Household&reg_record_type=Household&timeout=30&ssl_verify=true (query params optional). Leave empty if no program uses this register."
+  type: password
+  default: 'postgresql://registry_user:CHANGE_ME@{{ .Values.global.postgresqlHost }}:5432/registry'
+  label: Household Register Connection String
+  group: Household Register
+
+# Disability register
+- variable: global.registers.disability.connector
+  description: How PBMS reads the disability register. db queries the registry database. dci POSTs a DCI search to the URL in the connection string.
+  type: enum
+  options:
+    - db
+    - dci
+  default: db
+  label: Disability Register Connector
+  group: Disability Register
+
+- variable: global.registers.disability.connectionString
+  description: "db: postgresql://user:pass@host:5432/dbname. dci: the full search URL, http(s)://partner-api-host/dci/registry/sync/search?reg_type=PersonWithDisability&reg_record_type=spdci-extensions-dci:PersonwithDisability&timeout=30&ssl_verify=true (query params optional). Leave empty if no program uses this register."
+  type: password
+  default: 'postgresql://registry_user:CHANGE_ME@{{ .Values.global.postgresqlHost }}:5432/registry'
+  label: Disability Register Connection String
+  group: Disability Register
+
+# RPCMS refugee-household register
+- variable: global.registers.refugee_household.connector
+  description: How PBMS reads the RPCMS refugee-household register. db queries the RPCMS registry database. dci POSTs a DCI search to the URL in the connection string.
+  type: enum
+  options:
+    - db
+    - dci
+  default: db
+  label: Refugee Household Register Connector
+  group: Refugee Household Register
+
+- variable: global.registers.refugee_household.connectionString
+  description: "db: postgresql://user:pass@host:5432/dbname. dci: the full search URL, http(s)://partner-api-host/dci/registry/sync/search?reg_type=RefugeeHousehold&reg_record_type=RefugeeHousehold&timeout=30&ssl_verify=true (query params optional). Leave empty if no program uses this register."
+  type: password
+  default: 'postgresql://registry_user:CHANGE_ME@{{ .Values.global.postgresqlHost }}:5432/rpcms_registry'
+  label: Refugee Household Register Connection String
+  group: Refugee Household Register

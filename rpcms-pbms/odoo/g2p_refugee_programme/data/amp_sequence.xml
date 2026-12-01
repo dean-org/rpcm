@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+  <!-- The AMP reference is generated, never typed: it cannot be mistyped and
+       cannot be duplicated. `%(year)s` is Odoo's own placeholder, so the
+       prefix follows the calendar year without anyone maintaining it.
+
+       It starts at 731 so the first records of a fresh demo carry the
+       references the RPCMS deck and the signed-off mock already show
+       (AMP-UG-2026-00731 and up). Nothing depends on the number itself. -->
+  <record id="seq_g2p_amp_record" model="ir.sequence">
+    <field name="name">AMP record</field>
+    <field name="code">g2p.amp.record</field>
+    <field name="prefix">AMP-UG-%(year)s-</field>
+    <field name="padding">5</field>
+    <field name="number_next">731</field>
+    <field name="number_increment">1</field>
+    <field name="implementation">standard</field>
+    <field name="company_id" eval="False"/>
+  </record>
+</odoo>

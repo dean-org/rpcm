@@ -1,0 +1,262 @@
+# 03 — Databases
+
+## 1. Two Postgres servers, eight databases that matter
+
+| Server (container) | Host port | Database | Owner role | Who uses it |
+|---|---|---|---|---|
+| `func-gate-rp-postgres-1` | 15432 | **`refugee_registry`** | `registry_user` | The RPCMS registry: our staff API, partner API, celery worker + beat. **Read** by PBMS (Odoo addon + celery worker) |
+| | | **`master_data`** | `master_data_user` | Locations and code lists. Seeded by `run.sh`; **written** by PBMS (programme/partner lists); read by the UI via `master-data-api` |
+| | | **`awe`** | `awe_user` | The approval engine's policies, requests and tasks |
+| | | `keycloak` | `keycloak_user` | Users and roles (`admin/admin`, realm `staff`) |
+| | | `iam_service` | `iam_service_user` | IAM sessions and permission mapping |
+| | | `registry` | `registry_user` | The platform's **reference** registry. Its API is stopped. **Not RPCMS** — do not confuse with `refugee_registry` |
+| | | `partner_management`, `consent_manager`, `registry_idgenerator` | their own users | Platform services RPCMS does not use |
+| `refugee-pbms-postgres` | 15433 | **`pbms`** | `pbms_user` | Odoo — every PBMS model, including our `g2p_refugee_*` tables |
+| | | **`pbms_bgtask`** | `pbms_user` | PBMS's background worker: per-household eligibility and entitlement output |
+
+Open a shell on either:
+
+```bash
+docker exec -it func-gate-rp-postgres-1 psql -U postgres -d refugee_registry
+docker exec -it refugee-pbms-postgres   psql -U postgres -d pbms
+```
+
+---
+
+## 2. `refugee_registry` — the registry
+
+### 2.1 The three-table pattern (understand this first)
+
+Every register is **three tables with the same business columns**:
+
+| Table | Python class | Holds | Primary key |
+|---|---|---|---|
+| `g2p_register_<name>` | `G2PRegister<Mnemonic>` | The **live record** — one row per household / partner / … | `internal_record_id` (uuid) |
+| `g2p_register_history_<name>` | `G2PRegisterHistory<Mnemonic>` | One row per **approved change**, for audit | `history_record_id` |
+| `g2p_intake_form_<name>` | `G2PIntakeForm<Mnemonic>` | **Draft and pending** data typed into an intake form, before approval | `submission_id` (+ `internal_record_id`) |
+
+The business columns are declared once, on a plain mixin class (e.g.
+`G2PRefugeeHousehold` in `models/refugee_household.py`), and each of the three
+classes inherits it alongside a platform base class:
+
+```
+G2PRegisterRefugeeHousehold        (G2PRegister,        G2PGeo,        G2PRefugeeHousehold)
+G2PRegisterHistoryRefugeeHousehold (G2PRegisterHistory, G2PGeoHistory, G2PRefugeeHousehold)
+G2PIntakeFormRefugeeHousehold      (G2PIntakeForm, G2PRegister, G2PGeo, G2PRefugeeHousehold)
+```
+
+**Columns every register row gets from the platform** (`G2PRegister`, in
+`refs/registry-platform/core/.../models/g2p_register.py`):
+
+| Column | Meaning in RPCMS |
+|---|---|
+| `internal_record_id` | uuid primary key. What every link points at |
+| `functional_record_id` | **UNIQUE.** The human reference. For a household **it is the ProGres ID**; for a partner `PRT-<last 6 URSB digits>` |
+| `link_internal_record_id` | **Parent link.** A member row's points at its household's `internal_record_id` |
+| `record_name`, `search_text` | Built by our domain service (04 §domain_services) |
+| `record_status` | `ACTIVE` / … |
+| `created_by/_at`, `last_approved_by/_at` | Audit stamps |
+
+`G2PGeo` adds `geo_lowest_level_value_id` (**the authoritative location: a Master
+Data code** such as `UG-WN-YUM-BDB-Z1`), `geo_code_hierarchy_json` (the parent
+chain), and latitude/longitude/address fields.
+
+`G2PIntakeForm` adds `submission_id` — which links the draft row to
+`g2p_intake_form_submissions`.
+
+### 2.2 The seven RPCMS registers (21 tables)
+
+Register IDs are fixed uuids; they appear in several SQL files, so do not change them.
+
+| Mnemonic | register_id | Kind | Parent | Intake form? | Key business columns |
+|---|---|---|---|---|---|
+| `RefugeeHousehold` | `b1f0a2c4-5d36-4e71-9a08-2c7e5d1f3a90` | REGISTER | — | **yes** `refugee_household_intake_form` | `progres_id`, `id_expiry_date` (column kept; **off every screen and the import since 25 Nov 2026**), `household_size`, `number_of_children/_female_members/_male_members`, `region/district/settlement/zone/village` (derived), `programme_code`, `registered_by_partner`, `last_auth_outcome/_reference/_at` |
+| `NGOPartner` | `c2a1b3d5-6e47-4f82-8b19-3d8f6e2a4b01` | REGISTER | — | **yes** `refugee_ngo_partner_intake` | `organisation_name`, `ursb_*`, `ngo_bureau_*`, `permit_expiry_date`, `compliance_status`, `validation_status`, `mou_*`, `operating_*`, `sectors`, contacts |
+| `AssistanceLedger` | `d3b2c4e6-7f58-4093-9c2a-4e907f3b5c12` | REGISTER | — | no | `household_progres_id`, `assistance_type`, `cycle_code`, `partner_functional_id`, `value_ugx`, `handover_at`, `client_event_uuid`, `capture_mode`, `sync_status` |
+| `AssistanceReferral` | `a6e5f719-a28b-4306-be5d-71239c6e8f45` | TABLE | ledger | no | the attempted key, `conflicting_ledger_record_id`, `detection` (PRECHECK/RACE), `value_ugx_avoided`, `state` |
+| `SelfRelianceSurvey` | `e4c3d5f7-8069-41a4-ad3b-5f018a4c6d23` | TABLE | household | no | `survey_round`, answers, `self_reliance_index`, `index_formula_version` |
+| `IdRenewalRequest` | `f5d4e608-917a-42b5-be4c-60129b5d7e34` | TABLE | household | no | `status`, `flagged_at`, `appointment_*`, `closed_*` |
+| `HouseholdMember` | `0a7c9e21-3b4d-4f60-8e15-2d6b8f9a1c47` | TABLE | household | via the household form | `member_name`, `sex`, `age`, `relationship_to_head`, `household_progres_id` |
+
+Table names: `g2p_register_refugee_households`, `g2p_register_ngo_partners`,
+`g2p_register_assistance_ledger`, `g2p_register_assistance_referrals`,
+`g2p_register_self_reliance_surveys`, `g2p_register_id_renewal_requests`,
+`g2p_register_household_members` — each with its `_history_` and `_intake_form_`
+twin.
+
+**Only two registers have an intake form**, so only households (with members)
+and partners can be created from the UI. The other four have tables, models and
+services but no screen that creates rows.
+
+### 2.3 The constraints that carry business rules
+
+On `g2p_register_assistance_ledger` only (`models/assistance_ledger.py`):
+
+| Constraint | Rule |
+|---|---|
+| `ck_refugee_assistance_duplicate_key_complete` | `household_progres_id`, `assistance_type`, `cycle_code` all NOT NULL (a NULL would silently defeat the UNIQUE below) |
+| `uq_refugee_assistance_household_type_cycle` | **The national duplicate rule (R3)** |
+| `uq_refugee_assistance_client_event_uuid` | Idempotency: a re-synced offline handover collides here and is a retry, not a duplicate |
+
+Everything else is enforced in Python at save time (04 §services). The
+platform's own UNIQUE on `functional_record_id` is what ultimately stops a
+ProGres ID or partner being registered twice.
+
+### 2.4 Platform workflow tables RPCMS relies on
+
+| Table | What a row is | Columns to watch when debugging |
+|---|---|---|
+| `g2p_intake_form_submissions` | One form submission | `draft_status` (DRAFT/FINAL), `approval_status` (PENDING/APPROVED/REJECTED), `awe_request_id` (**NULL on a FINAL submission = no approval task exists**), `register_ingest_process_status` (PENDING → PROCESSING → COMPLETED), `register_ingest_process_last_error_code`, `created_by` |
+| `g2p_register_change_requests` / `_payloads` | An edit to a live record (e.g. MoU signing) | approval state, `change_payload` (JSON) |
+| `awe_req_events` | Log of AWE callbacks received | |
+| `g2p_registry_awe_policy_configurations` | **Which AWE policy a form/register uses** | `policy_key`, `register_id`, `intake_form_id` |
+| `g2p_registry_import_file_configurations` | Rows that populate the platform's *Import from file* | **Empty on purpose** (09) |
+
+### 2.5 Metadata tables (written by `run.sh seed`)
+
+`g2p_register_definitions`, `g2p_register_sections` (+ `section_ui_schema` JSON:
+the form layout), `g2p_register_schemas` (search columns), `g2p_register_ui_tabs`,
+`g2p_register_ui_tab_sections`, `g2p_intake_form_definitions`,
+`g2p_intake_form_ui_tabs`, `g2p_intake_form_ui_tab_sections`, `registry_languages`
+(our labels). Source: `refugee-extension/src/openg2p_registry_refugee_extension/meta_data/register-metadata/*.sql` (04 §meta_data).
+
+### 2.6 Bulk-import staging tables (ours, not registers)
+
+| Table | One row per | Key columns |
+|---|---|---|
+| `g2p_rpcms_import_batches` | uploaded file | `state`, `file_errors`, **`raw_csv`** (the file as it arrived, so a mapping can be corrected and re-applied), **`headers`**, **`column_mapping`**, `mapped_columns_by/_at`, derived counters |
+| `g2p_rpcms_import_households` | household in the file | `first_line`, `progres_id`, `location_code`, `geo_hierarchy`, `state`, `errors`, `progres_outcome/_reference/_at`, `submission_id`, `submit_error` |
+| `g2p_rpcms_import_members` | line of the file | `line_number`, the raw cells, `valid`, `errors` |
+| `g2p_rpcms_import_mappings` | a confirmed column mapping | `form_id`, **`header_digest`** (UNIQUE with `form_id`), `headers`, `mapping`, `times_used`, `last_used_at`. Keyed on the header row rather than a partner, because at upload time nobody has said which partner the file is for |
+
+Discarding a batch never touches the registry. See 05 Trace F.
+
+The batch and household rows also carried `programme_code` and
+`registered_by_partner` until 24 Nov 2026. They are gone from the models. **An
+existing database still has the columns**, empty and unread: `create_migrate`
+adds columns and never drops them, and dropping one by hand would be the only
+destructive step in an otherwise additive migration.
+
+### 2.7 The assignment trail (ours, not a register)
+
+| Table | One row per | Key columns |
+|---|---|---|
+| `g2p_rpcms_assignments` | **change**, not per household | `internal_record_id`, `progres_id`, `kind` (`PARTNER` / `PROGRAMME`), `previous_value`, `new_value`, `partner_ref`, `location_code/_name` (copied at the time — the target-area check was made against *that*), `assigned_by`, `assigned_at` |
+
+This is the TRAIL. The **answer** to "who serves this household" is the
+household's own `registered_by_partner` / `programme_code` on
+`g2p_register_refugee_households`, which the assignment service writes in
+place. It is not the platform's register history, because a history row belongs
+to a change request (`G2PRegisterHistoryService._create_history_record` — every
+row carries `change_request_id`, `tab_id`, `section_id`), and inventing one
+would put a fabricated approval in the register's audit trail. See 05 Trace G.
+
+### 2.8 Platform tables RPCMS does not use
+
+`import_file_process_*`, `incoming_*`, `outgoing_*`, `dedup_*`,
+`deduplication_*`, `g2p_*score*`, `g2p_registrant_authentication*`,
+`data_models`, `g2p_input_mechanisms`, `registry_theme*`. They exist because the
+platform creates them; they are empty or irrelevant here.
+
+---
+
+## 3. `master_data`
+
+| Table | Content | Written by |
+|---|---|---|
+| `g2p_geo_levels` | `region` > `district` > `settlement` > `zone` | `seed/master_data.sql` |
+| `g2p_geo_level_values` | The places. `level_value_id` = **code** (e.g. `UG-WN-YUM-BDB`), `level_value_mnemonic` = **name** (Bidibidi), `parent_level_value_id` | `seed/master_data.sql` |
+| `g2p_attributes` | Code-list headers: `SECTOR`, `ASSISTANCE_TYPE`, `RPCMS_PROGRAMME`, `RPCMS_PARTNER` | seed (first two); **PBMS** (last two) |
+| `g2p_attribute_values` | The codes in each list | seed; **PBMS rebuilds the RPCMS_* lists in full** on every programme/link change |
+
+Screens show names and store codes, so renaming a place never splits it.
+
+## 4. `awe` — approvals
+
+Seeded by `run.sh seed` from `awe_meta_data/`:
+
+| Table | RPCMS rows |
+|---|---|
+| `approval_policy` | four: `registry.intake_form.refugeehousehold`, `registry.intake_form.ngopartner`, `registry.change_request.refugeehousehold`, `registry.change_request.ngopartner` — all `forbid_self_approval = FALSE` (a one-person demo) |
+| `approval_stage` | one stage per policy, "OPM review", mode `all` |
+| `approver_rule` | one per stage: user `admin` |
+
+At runtime AWE writes `approval_request`, `approval_task`, `approval_decision`,
+`approval_event`, `webhook_delivery`. The **Tasks** page on :3000 is this
+database's queue (via `/api/awe/my-tasks`), not a view of the registry — which
+is why deleting a submission straight from SQL leaves a dead task behind
+(`./run.sh reset-demo --orphans` clears those).
+
+---
+
+## 5. `pbms` — Odoo
+
+PBMS models we create or touch (table = model name with `.` → `_`):
+
+| Table | Model | Role |
+|---|---|---|
+| `g2p_program_definition` | `g2p.program.definition` (+ our fields) | A programme. RPCMS adds `is_refugee_programme` (= `target_registry == 'refugee_household'`), `rpcms_start_date/_end_date`, `rpcms_benefit_type`, `rpcms_benefit_amount` (per household), `rpcms_total_amount` (budget), `rpcms_benefit_code_id`, `rpcms_entitlement_rule_id`, `rpcms_rules_changed` |
+| `g2p_refugee_program_location_rel` | m2m | **Target area** of a programme |
+| `g2p_refugee_location` | `g2p.refugee.location` (**ours**) | PBMS's **mirror** of the Master Data locations, synced hourly |
+| `g2p_refugee_eligibility_rule` | `g2p.refugee.eligibility.rule` (**ours**) | The rule builder: field / operator / value / enabled |
+| `g2p_eligibility_rule_definition` | upstream | What our rules are **compiled into** (`<code>-SCOPE`, `<code>-R2`…) |
+| `g2p_benefit_codes`, `g2p_program_benefit_codes`, `g2p_entitlement_rule_definition` | upstream | `<code>-BEN`, max quantity, `<code>-ENT` — created by `_rpcms_provision` |
+| `g2p_workflow_stage_definition` | upstream | "OPM approval" stages per programme |
+| `g2p_agency` | upstream | A partner, **projected from the registry's NGOPartner** (`agency_mnemonic` = `PRT-…`) |
+| `g2p_agency_program_benefit_codes` | upstream (+ our gate) | **Partner ↔ programme link** |
+| `g2p_enrollment_cycle`, `g2p_disbursement_cycle` | upstream (+ our cycle state) | Eligibility runs; disbursement cycles (we use them for entitlements only) |
+| `g2p_beneficiary_list` | upstream (+ `rpcms_rules_snapshot`, `rpcms_collected`) | **The unit of background work.** `eligibility_process_status`, `entitlement_process_status`, `workflow_approval_status`, `list_stage` |
+| `g2p_refugee_eligibility_result` | **ours** | Per household: eligible?, explanation per rule, mismatch flag |
+| `g2p_refugee_entitlement` | **ours** | Per household per cycle: amount, `assigned` / `superseded` |
+| `ir_config_parameter` | upstream | Note: `g2p_pbms.staff_portal_api_url` is **not set** here (12 §Inconsistencies) |
+
+## 6. `pbms_bgtask` — PBMS's worker output
+
+| Table | Content |
+|---|---|
+| `beneficiary_list_details` | Per list: `registrant_details` JSON (`registrant_id` = the registry's `internal_record_id`, `entitlement` amounts), `entitlement_process_status` |
+| `beneficiary_list_summary_household` (and `_farmer`, `_disability`) | Composition statistics per list |
+| `disbursement_batch`, `disbursement_envelope` | Payment path — **unused** (R1) |
+
+---
+
+## 7. Who writes and who reads — across systems
+
+| Database | Written by | Read by |
+|---|---|---|
+| `refugee_registry` | registry staff API, celery worker, `demo_seed.py`, `reset_demo.py`, bulk import | **PBMS Odoo addon** (`RPCMS_REGISTRY_DSN`), **PBMS celery worker** (`REGISTRY_ADAPTERS_REFUGEE_HOUSEHOLD_CONNECTION_STRING`) |
+| `master_data` | `seed/master_data.sql`, **PBMS Odoo** (`RPCMS_MASTER_DATA_DSN`) | `master-data-api` (UI dropdowns), **PBMS Odoo** (location mirror) |
+| `pbms` | Odoo; PBMS celery beat/worker update list status | **registry staff API** (`REFUGEE_PBMS_DB_DSN`: programme, links, target area) |
+| `pbms_bgtask` | PBMS celery worker | **PBMS Odoo addon** (`RPCMS_BGTASK_DSN`) |
+| `awe` | AWE service; `run.sh seed` | AWE |
+
+Every cross-system access is direct SQL on a connection string. 08 lists each one
+with its file.
+
+## 8. Handy queries
+
+```sql
+-- refugee_registry: where is every submission in its life?
+select s.submission_id, s.draft_status, s.approval_status,
+       s.awe_request_id is not null as has_approval_task,
+       s.register_ingest_process_status, s.register_ingest_process_last_error_code,
+       coalesce(h.progres_id, p.organisation_name) as subject
+from g2p_intake_form_submissions s
+left join g2p_intake_form_refugee_households h on h.submission_id = s.submission_id
+left join g2p_intake_form_ngo_partners p on p.submission_id = s.submission_id
+order by s.first_created_at;
+
+-- refugee_registry: a household and its members
+select h.functional_record_id, h.household_size, m.member_name, m.relationship_to_head
+from g2p_register_refugee_households h
+left join g2p_register_household_members m on m.link_internal_record_id = h.internal_record_id;
+
+-- pbms: the state of every eligibility / entitlement run
+select id, program_id, list_stage, eligibility_process_status,
+       entitlement_process_status, workflow_approval_status, rpcms_collected
+from g2p_beneficiary_list order by id desc;
+
+-- master_data: what the household form's programme/partner dropdowns offer
+select attribute_id, value_code, value_display from g2p_attribute_values
+where attribute_id like 'RPCMS_%' order by 1, sort_order;
+```

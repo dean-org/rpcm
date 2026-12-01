@@ -1,0 +1,83 @@
+# RPCMS screens for the staff UI
+
+This is an **overlay** on the OpenG2P registry staff portal UI, not a fork of
+it. `../run.sh ui` copies the platform's `ui/staff-ui` into
+`refugee-registry/.ui-build/`, copies this tree over the top, and builds the
+image from the result. The platform checkout is never written to, and nothing
+here needs the platform's `npm ci` to run again — only the Next build.
+
+## Why there is a patch at all
+
+The staff portal already has "Import from file" under a register, and it is
+not what RPCMS needs: it hands the file to `import_file_process_worker`, which
+ingests each row with no pre-check, logs a row number and a timestamp, and
+wraps the whole loop in one `try/except` so one bad row fails the file. See
+`refugee-extension/.../bulk_import/service.py` for the longer version.
+
+The screens here drive the extension's own staged import instead: gates, a
+column-matching step against the form's own fields, a ProGres v4 pass that goes
+one household at a time in front of the officer, and then submission through
+the platform's own intake service.
+
+There is a second set of screens under `src/app/[locale]/rpcms-assign/` and
+`src/features/rpcms-assign/`, with their own pass-through at
+`src/app/api/rpcms-assign/`. They are not an import: they assign households
+that are already in the register to a partner and then to a programme. Both
+collide with nothing upstream.
+
+## What is new, and what is patched
+
+Everything under `src/app/[locale]/rpcms-import/`, `src/app/api/rpcms-import/`
+and `src/features/rpcms-import/` is **new** and collides with nothing upstream.
+
+**Three upstream files are replaced**, and they are the only things to re-check
+when the platform UI is updated. All are copied from registry-platform at
+`1c042e2`, and every RPCMS line in them is marked `RPCMS:`.
+
+    src/components/ui/AddNewDropdown.tsx
+    src/features/register/hooks/useRegisterIntakeMenuItems.ts
+    src/components/layout/Header.tsx          (since 25 Nov 2026)
+
+`Header.tsx` only renders the app's navigation - *Households, Partners, Import,
+Assign ▾, Approvals ▾* - which lives in the **new** file
+`src/components/layout/RpcmsNav.tsx`, so the replaced file differs from upstream
+by an import, one changed class on the logo link and one `<RpcmsNav />`. The
+links sit inside the existing 70px header row: a second row would have meant
+also replacing `app/[locale]/layout.tsx`, which sets the padding that clears the
+header. The platform had no navigation at all, so the RPCMS screens were
+reachable only from a register's ⋯ menu.
+
+The first two are two different renderings of the same menu, and **"Import from file"
+appears in both**, so both had to be patched or the feature is missing from
+whichever screen the user happens to be on:
+
+| File | Where it draws | Reached from |
+|---|---|---|
+| `AddNewDropdown.tsx` | the **Create new submission** button | `/intake-form/<register>` |
+| `useRegisterIntakeMenuItems.ts` | the register's ⋯ menu | `/register/<register>` |
+
+In both, the two RPCMS import entries go **inside the existing "Import from
+file" group**, not in a group of their own. Both files also leave out the
+*Import from verifiable credentials* group while no credential is configured
+(it only ever said "No options available"); it comes back by itself if one is.
+`useRegisterIntakeMenuItems.ts`
+additionally gets a group of its own, **"Assign households"**, because
+assignment is neither an import nor a new submission. For the refugee household register the
+staged import *is* its import from file; anything else leaves that button
+saying "No options available", because RPCMS has no
+`g2p_registry_import_file_configurations` row and wants none — a row there
+drives `import_file_process_worker`.
+
+A configured row, if one is ever added, still works and still opens the
+platform's own `ImportModal`; the RPCMS entries simply sit above it.
+
+(`src/app/[locale]/configuration/registers/[registerId]/page.tsx` also opens
+`ImportModal`, but that is the admin screen for managing those configuration
+rows, not a way in to importing. It is deliberately untouched.)
+
+## Labels
+
+Every string goes through `t.has(key) ? t(key) : 'English'`. The staff UI reads
+its labels from the registry's own `registry_languages` table, so a label can
+be given a translation later by seeding it, and until then the English reads
+correctly. No message catalogue is shipped here.

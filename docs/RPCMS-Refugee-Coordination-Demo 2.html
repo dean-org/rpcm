@@ -1,0 +1,3355 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>RPCMS — Refugee Partnership Coordination &amp; Monitoring — Demo</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600;9..144,700&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<script>
+//---------------------------------------------------------------------
+//
+// QR Code Generator for JavaScript
+//
+// Copyright (c) 2009 Kazuhiko Arase
+//
+// URL: http://www.d-project.com/
+//
+// Licensed under the MIT license:
+//  http://www.opensource.org/licenses/mit-license.php
+//
+// The word 'QR Code' is registered trademark of
+// DENSO WAVE INCORPORATED
+//  http://www.denso-wave.com/qrcode/faqpatent-e.html
+//
+//---------------------------------------------------------------------
+
+var qrcode = function() {
+
+  //---------------------------------------------------------------------
+  // qrcode
+  //---------------------------------------------------------------------
+
+  /**
+   * qrcode
+   * @param typeNumber 1 to 40
+   * @param errorCorrectionLevel 'L','M','Q','H'
+   */
+  var qrcode = function(typeNumber, errorCorrectionLevel) {
+
+    var PAD0 = 0xEC;
+    var PAD1 = 0x11;
+
+    var _typeNumber = typeNumber;
+    var _errorCorrectionLevel = QRErrorCorrectionLevel[errorCorrectionLevel];
+    var _modules = null;
+    var _moduleCount = 0;
+    var _dataCache = null;
+    var _dataList = [];
+
+    var _this = {};
+
+    var makeImpl = function(test, maskPattern) {
+
+      _moduleCount = _typeNumber * 4 + 17;
+      _modules = function(moduleCount) {
+        var modules = new Array(moduleCount);
+        for (var row = 0; row < moduleCount; row += 1) {
+          modules[row] = new Array(moduleCount);
+          for (var col = 0; col < moduleCount; col += 1) {
+            modules[row][col] = null;
+          }
+        }
+        return modules;
+      }(_moduleCount);
+
+      setupPositionProbePattern(0, 0);
+      setupPositionProbePattern(_moduleCount - 7, 0);
+      setupPositionProbePattern(0, _moduleCount - 7);
+      setupPositionAdjustPattern();
+      setupTimingPattern();
+      setupTypeInfo(test, maskPattern);
+
+      if (_typeNumber >= 7) {
+        setupTypeNumber(test);
+      }
+
+      if (_dataCache == null) {
+        _dataCache = createData(_typeNumber, _errorCorrectionLevel, _dataList);
+      }
+
+      mapData(_dataCache, maskPattern);
+    };
+
+    var setupPositionProbePattern = function(row, col) {
+
+      for (var r = -1; r <= 7; r += 1) {
+
+        if (row + r <= -1 || _moduleCount <= row + r) continue;
+
+        for (var c = -1; c <= 7; c += 1) {
+
+          if (col + c <= -1 || _moduleCount <= col + c) continue;
+
+          if ( (0 <= r && r <= 6 && (c == 0 || c == 6) )
+              || (0 <= c && c <= 6 && (r == 0 || r == 6) )
+              || (2 <= r && r <= 4 && 2 <= c && c <= 4) ) {
+            _modules[row + r][col + c] = true;
+          } else {
+            _modules[row + r][col + c] = false;
+          }
+        }
+      }
+    };
+
+    var getBestMaskPattern = function() {
+
+      var minLostPoint = 0;
+      var pattern = 0;
+
+      for (var i = 0; i < 8; i += 1) {
+
+        makeImpl(true, i);
+
+        var lostPoint = QRUtil.getLostPoint(_this);
+
+        if (i == 0 || minLostPoint > lostPoint) {
+          minLostPoint = lostPoint;
+          pattern = i;
+        }
+      }
+
+      return pattern;
+    };
+
+    var setupTimingPattern = function() {
+
+      for (var r = 8; r < _moduleCount - 8; r += 1) {
+        if (_modules[r][6] != null) {
+          continue;
+        }
+        _modules[r][6] = (r % 2 == 0);
+      }
+
+      for (var c = 8; c < _moduleCount - 8; c += 1) {
+        if (_modules[6][c] != null) {
+          continue;
+        }
+        _modules[6][c] = (c % 2 == 0);
+      }
+    };
+
+    var setupPositionAdjustPattern = function() {
+
+      var pos = QRUtil.getPatternPosition(_typeNumber);
+
+      for (var i = 0; i < pos.length; i += 1) {
+
+        for (var j = 0; j < pos.length; j += 1) {
+
+          var row = pos[i];
+          var col = pos[j];
+
+          if (_modules[row][col] != null) {
+            continue;
+          }
+
+          for (var r = -2; r <= 2; r += 1) {
+
+            for (var c = -2; c <= 2; c += 1) {
+
+              if (r == -2 || r == 2 || c == -2 || c == 2
+                  || (r == 0 && c == 0) ) {
+                _modules[row + r][col + c] = true;
+              } else {
+                _modules[row + r][col + c] = false;
+              }
+            }
+          }
+        }
+      }
+    };
+
+    var setupTypeNumber = function(test) {
+
+      var bits = QRUtil.getBCHTypeNumber(_typeNumber);
+
+      for (var i = 0; i < 18; i += 1) {
+        var mod = (!test && ( (bits >> i) & 1) == 1);
+        _modules[Math.floor(i / 3)][i % 3 + _moduleCount - 8 - 3] = mod;
+      }
+
+      for (var i = 0; i < 18; i += 1) {
+        var mod = (!test && ( (bits >> i) & 1) == 1);
+        _modules[i % 3 + _moduleCount - 8 - 3][Math.floor(i / 3)] = mod;
+      }
+    };
+
+    var setupTypeInfo = function(test, maskPattern) {
+
+      var data = (_errorCorrectionLevel << 3) | maskPattern;
+      var bits = QRUtil.getBCHTypeInfo(data);
+
+      // vertical
+      for (var i = 0; i < 15; i += 1) {
+
+        var mod = (!test && ( (bits >> i) & 1) == 1);
+
+        if (i < 6) {
+          _modules[i][8] = mod;
+        } else if (i < 8) {
+          _modules[i + 1][8] = mod;
+        } else {
+          _modules[_moduleCount - 15 + i][8] = mod;
+        }
+      }
+
+      // horizontal
+      for (var i = 0; i < 15; i += 1) {
+
+        var mod = (!test && ( (bits >> i) & 1) == 1);
+
+        if (i < 8) {
+          _modules[8][_moduleCount - i - 1] = mod;
+        } else if (i < 9) {
+          _modules[8][15 - i - 1 + 1] = mod;
+        } else {
+          _modules[8][15 - i - 1] = mod;
+        }
+      }
+
+      // fixed module
+      _modules[_moduleCount - 8][8] = (!test);
+    };
+
+    var mapData = function(data, maskPattern) {
+
+      var inc = -1;
+      var row = _moduleCount - 1;
+      var bitIndex = 7;
+      var byteIndex = 0;
+      var maskFunc = QRUtil.getMaskFunction(maskPattern);
+
+      for (var col = _moduleCount - 1; col > 0; col -= 2) {
+
+        if (col == 6) col -= 1;
+
+        while (true) {
+
+          for (var c = 0; c < 2; c += 1) {
+
+            if (_modules[row][col - c] == null) {
+
+              var dark = false;
+
+              if (byteIndex < data.length) {
+                dark = ( ( (data[byteIndex] >>> bitIndex) & 1) == 1);
+              }
+
+              var mask = maskFunc(row, col - c);
+
+              if (mask) {
+                dark = !dark;
+              }
+
+              _modules[row][col - c] = dark;
+              bitIndex -= 1;
+
+              if (bitIndex == -1) {
+                byteIndex += 1;
+                bitIndex = 7;
+              }
+            }
+          }
+
+          row += inc;
+
+          if (row < 0 || _moduleCount <= row) {
+            row -= inc;
+            inc = -inc;
+            break;
+          }
+        }
+      }
+    };
+
+    var createBytes = function(buffer, rsBlocks) {
+
+      var offset = 0;
+
+      var maxDcCount = 0;
+      var maxEcCount = 0;
+
+      var dcdata = new Array(rsBlocks.length);
+      var ecdata = new Array(rsBlocks.length);
+
+      for (var r = 0; r < rsBlocks.length; r += 1) {
+
+        var dcCount = rsBlocks[r].dataCount;
+        var ecCount = rsBlocks[r].totalCount - dcCount;
+
+        maxDcCount = Math.max(maxDcCount, dcCount);
+        maxEcCount = Math.max(maxEcCount, ecCount);
+
+        dcdata[r] = new Array(dcCount);
+
+        for (var i = 0; i < dcdata[r].length; i += 1) {
+          dcdata[r][i] = 0xff & buffer.getBuffer()[i + offset];
+        }
+        offset += dcCount;
+
+        var rsPoly = QRUtil.getErrorCorrectPolynomial(ecCount);
+        var rawPoly = qrPolynomial(dcdata[r], rsPoly.getLength() - 1);
+
+        var modPoly = rawPoly.mod(rsPoly);
+        ecdata[r] = new Array(rsPoly.getLength() - 1);
+        for (var i = 0; i < ecdata[r].length; i += 1) {
+          var modIndex = i + modPoly.getLength() - ecdata[r].length;
+          ecdata[r][i] = (modIndex >= 0)? modPoly.getAt(modIndex) : 0;
+        }
+      }
+
+      var totalCodeCount = 0;
+      for (var i = 0; i < rsBlocks.length; i += 1) {
+        totalCodeCount += rsBlocks[i].totalCount;
+      }
+
+      var data = new Array(totalCodeCount);
+      var index = 0;
+
+      for (var i = 0; i < maxDcCount; i += 1) {
+        for (var r = 0; r < rsBlocks.length; r += 1) {
+          if (i < dcdata[r].length) {
+            data[index] = dcdata[r][i];
+            index += 1;
+          }
+        }
+      }
+
+      for (var i = 0; i < maxEcCount; i += 1) {
+        for (var r = 0; r < rsBlocks.length; r += 1) {
+          if (i < ecdata[r].length) {
+            data[index] = ecdata[r][i];
+            index += 1;
+          }
+        }
+      }
+
+      return data;
+    };
+
+    var createData = function(typeNumber, errorCorrectionLevel, dataList) {
+
+      var rsBlocks = QRRSBlock.getRSBlocks(typeNumber, errorCorrectionLevel);
+
+      var buffer = qrBitBuffer();
+
+      for (var i = 0; i < dataList.length; i += 1) {
+        var data = dataList[i];
+        buffer.put(data.getMode(), 4);
+        buffer.put(data.getLength(), QRUtil.getLengthInBits(data.getMode(), typeNumber) );
+        data.write(buffer);
+      }
+
+      // calc num max data.
+      var totalDataCount = 0;
+      for (var i = 0; i < rsBlocks.length; i += 1) {
+        totalDataCount += rsBlocks[i].dataCount;
+      }
+
+      if (buffer.getLengthInBits() > totalDataCount * 8) {
+        throw 'code length overflow. ('
+          + buffer.getLengthInBits()
+          + '>'
+          + totalDataCount * 8
+          + ')';
+      }
+
+      // end code
+      if (buffer.getLengthInBits() + 4 <= totalDataCount * 8) {
+        buffer.put(0, 4);
+      }
+
+      // padding
+      while (buffer.getLengthInBits() % 8 != 0) {
+        buffer.putBit(false);
+      }
+
+      // padding
+      while (true) {
+
+        if (buffer.getLengthInBits() >= totalDataCount * 8) {
+          break;
+        }
+        buffer.put(PAD0, 8);
+
+        if (buffer.getLengthInBits() >= totalDataCount * 8) {
+          break;
+        }
+        buffer.put(PAD1, 8);
+      }
+
+      return createBytes(buffer, rsBlocks);
+    };
+
+    _this.addData = function(data, mode) {
+
+      mode = mode || 'Byte';
+
+      var newData = null;
+
+      switch(mode) {
+      case 'Numeric' :
+        newData = qrNumber(data);
+        break;
+      case 'Alphanumeric' :
+        newData = qrAlphaNum(data);
+        break;
+      case 'Byte' :
+        newData = qr8BitByte(data);
+        break;
+      case 'Kanji' :
+        newData = qrKanji(data);
+        break;
+      default :
+        throw 'mode:' + mode;
+      }
+
+      _dataList.push(newData);
+      _dataCache = null;
+    };
+
+    _this.isDark = function(row, col) {
+      if (row < 0 || _moduleCount <= row || col < 0 || _moduleCount <= col) {
+        throw row + ',' + col;
+      }
+      return _modules[row][col];
+    };
+
+    _this.getModuleCount = function() {
+      return _moduleCount;
+    };
+
+    _this.make = function() {
+      if (_typeNumber < 1) {
+        var typeNumber = 1;
+
+        for (; typeNumber < 40; typeNumber++) {
+          var rsBlocks = QRRSBlock.getRSBlocks(typeNumber, _errorCorrectionLevel);
+          var buffer = qrBitBuffer();
+
+          for (var i = 0; i < _dataList.length; i++) {
+            var data = _dataList[i];
+            buffer.put(data.getMode(), 4);
+            buffer.put(data.getLength(), QRUtil.getLengthInBits(data.getMode(), typeNumber) );
+            data.write(buffer);
+          }
+
+          var totalDataCount = 0;
+          for (var i = 0; i < rsBlocks.length; i++) {
+            totalDataCount += rsBlocks[i].dataCount;
+          }
+
+          if (buffer.getLengthInBits() <= totalDataCount * 8) {
+            break;
+          }
+        }
+
+        _typeNumber = typeNumber;
+      }
+
+      makeImpl(false, getBestMaskPattern() );
+    };
+
+    _this.createTableTag = function(cellSize, margin) {
+
+      cellSize = cellSize || 2;
+      margin = (typeof margin == 'undefined')? cellSize * 4 : margin;
+
+      var qrHtml = '';
+
+      qrHtml += '<table style="';
+      qrHtml += ' border-width: 0px; border-style: none;';
+      qrHtml += ' border-collapse: collapse;';
+      qrHtml += ' padding: 0px; margin: ' + margin + 'px;';
+      qrHtml += '">';
+      qrHtml += '<tbody>';
+
+      for (var r = 0; r < _this.getModuleCount(); r += 1) {
+
+        qrHtml += '<tr>';
+
+        for (var c = 0; c < _this.getModuleCount(); c += 1) {
+          qrHtml += '<td style="';
+          qrHtml += ' border-width: 0px; border-style: none;';
+          qrHtml += ' border-collapse: collapse;';
+          qrHtml += ' padding: 0px; margin: 0px;';
+          qrHtml += ' width: ' + cellSize + 'px;';
+          qrHtml += ' height: ' + cellSize + 'px;';
+          qrHtml += ' background-color: ';
+          qrHtml += _this.isDark(r, c)? '#000000' : '#ffffff';
+          qrHtml += ';';
+          qrHtml += '"/>';
+        }
+
+        qrHtml += '</tr>';
+      }
+
+      qrHtml += '</tbody>';
+      qrHtml += '</table>';
+
+      return qrHtml;
+    };
+
+    _this.createSvgTag = function(cellSize, margin, alt, title) {
+
+      var opts = {};
+      if (typeof arguments[0] == 'object') {
+        // Called by options.
+        opts = arguments[0];
+        // overwrite cellSize and margin.
+        cellSize = opts.cellSize;
+        margin = opts.margin;
+        alt = opts.alt;
+        title = opts.title;
+      }
+
+      cellSize = cellSize || 2;
+      margin = (typeof margin == 'undefined')? cellSize * 4 : margin;
+
+      // Compose alt property surrogate
+      alt = (typeof alt === 'string') ? {text: alt} : alt || {};
+      alt.text = alt.text || null;
+      alt.id = (alt.text) ? alt.id || 'qrcode-description' : null;
+
+      // Compose title property surrogate
+      title = (typeof title === 'string') ? {text: title} : title || {};
+      title.text = title.text || null;
+      title.id = (title.text) ? title.id || 'qrcode-title' : null;
+
+      var size = _this.getModuleCount() * cellSize + margin * 2;
+      var c, mc, r, mr, qrSvg='', rect;
+
+      rect = 'l' + cellSize + ',0 0,' + cellSize +
+        ' -' + cellSize + ',0 0,-' + cellSize + 'z ';
+
+      qrSvg += '<svg version="1.1" xmlns="http://www.w3.org/2000/svg"';
+      qrSvg += !opts.scalable ? ' width="' + size + 'px" height="' + size + 'px"' : '';
+      qrSvg += ' viewBox="0 0 ' + size + ' ' + size + '" ';
+      qrSvg += ' preserveAspectRatio="xMinYMin meet"';
+      qrSvg += (title.text || alt.text) ? ' role="img" aria-labelledby="' +
+          escapeXml([title.id, alt.id].join(' ').trim() ) + '"' : '';
+      qrSvg += '>';
+      qrSvg += (title.text) ? '<title id="' + escapeXml(title.id) + '">' +
+          escapeXml(title.text) + '</title>' : '';
+      qrSvg += (alt.text) ? '<description id="' + escapeXml(alt.id) + '">' +
+          escapeXml(alt.text) + '</description>' : '';
+      qrSvg += '<rect width="100%" height="100%" fill="white" cx="0" cy="0"/>';
+      qrSvg += '<path d="';
+
+      for (r = 0; r < _this.getModuleCount(); r += 1) {
+        mr = r * cellSize + margin;
+        for (c = 0; c < _this.getModuleCount(); c += 1) {
+          if (_this.isDark(r, c) ) {
+            mc = c*cellSize+margin;
+            qrSvg += 'M' + mc + ',' + mr + rect;
+          }
+        }
+      }
+
+      qrSvg += '" stroke="transparent" fill="black"/>';
+      qrSvg += '</svg>';
+
+      return qrSvg;
+    };
+
+    _this.createDataURL = function(cellSize, margin) {
+
+      cellSize = cellSize || 2;
+      margin = (typeof margin == 'undefined')? cellSize * 4 : margin;
+
+      var size = _this.getModuleCount() * cellSize + margin * 2;
+      var min = margin;
+      var max = size - margin;
+
+      return createDataURL(size, size, function(x, y) {
+        if (min <= x && x < max && min <= y && y < max) {
+          var c = Math.floor( (x - min) / cellSize);
+          var r = Math.floor( (y - min) / cellSize);
+          return _this.isDark(r, c)? 0 : 1;
+        } else {
+          return 1;
+        }
+      } );
+    };
+
+    _this.createImgTag = function(cellSize, margin, alt) {
+
+      cellSize = cellSize || 2;
+      margin = (typeof margin == 'undefined')? cellSize * 4 : margin;
+
+      var size = _this.getModuleCount() * cellSize + margin * 2;
+
+      var img = '';
+      img += '<img';
+      img += '\u0020src="';
+      img += _this.createDataURL(cellSize, margin);
+      img += '"';
+      img += '\u0020width="';
+      img += size;
+      img += '"';
+      img += '\u0020height="';
+      img += size;
+      img += '"';
+      if (alt) {
+        img += '\u0020alt="';
+        img += escapeXml(alt);
+        img += '"';
+      }
+      img += '/>';
+
+      return img;
+    };
+
+    var escapeXml = function(s) {
+      var escaped = '';
+      for (var i = 0; i < s.length; i += 1) {
+        var c = s.charAt(i);
+        switch(c) {
+        case '<': escaped += '&lt;'; break;
+        case '>': escaped += '&gt;'; break;
+        case '&': escaped += '&amp;'; break;
+        case '"': escaped += '&quot;'; break;
+        default : escaped += c; break;
+        }
+      }
+      return escaped;
+    };
+
+    var _createHalfASCII = function(margin) {
+      var cellSize = 1;
+      margin = (typeof margin == 'undefined')? cellSize * 2 : margin;
+
+      var size = _this.getModuleCount() * cellSize + margin * 2;
+      var min = margin;
+      var max = size - margin;
+
+      var y, x, r1, r2, p;
+
+      var blocks = {
+        '██': '█',
+        '█ ': '▀',
+        ' █': '▄',
+        '  ': ' '
+      };
+
+      var blocksLastLineNoMargin = {
+        '██': '▀',
+        '█ ': '▀',
+        ' █': ' ',
+        '  ': ' '
+      };
+
+      var ascii = '';
+      for (y = 0; y < size; y += 2) {
+        r1 = Math.floor((y - min) / cellSize);
+        r2 = Math.floor((y + 1 - min) / cellSize);
+        for (x = 0; x < size; x += 1) {
+          p = '█';
+
+          if (min <= x && x < max && min <= y && y < max && _this.isDark(r1, Math.floor((x - min) / cellSize))) {
+            p = ' ';
+          }
+
+          if (min <= x && x < max && min <= y+1 && y+1 < max && _this.isDark(r2, Math.floor((x - min) / cellSize))) {
+            p += ' ';
+          }
+          else {
+            p += '█';
+          }
+
+          // Output 2 characters per pixel, to create full square. 1 character per pixels gives only half width of square.
+          ascii += (margin < 1 && y+1 >= max) ? blocksLastLineNoMargin[p] : blocks[p];
+        }
+
+        ascii += '\n';
+      }
+
+      if (size % 2 && margin > 0) {
+        return ascii.substring(0, ascii.length - size - 1) + Array(size+1).join('▀');
+      }
+
+      return ascii.substring(0, ascii.length-1);
+    };
+
+    _this.createASCII = function(cellSize, margin) {
+      cellSize = cellSize || 1;
+
+      if (cellSize < 2) {
+        return _createHalfASCII(margin);
+      }
+
+      cellSize -= 1;
+      margin = (typeof margin == 'undefined')? cellSize * 2 : margin;
+
+      var size = _this.getModuleCount() * cellSize + margin * 2;
+      var min = margin;
+      var max = size - margin;
+
+      var y, x, r, p;
+
+      var white = Array(cellSize+1).join('██');
+      var black = Array(cellSize+1).join('  ');
+
+      var ascii = '';
+      var line = '';
+      for (y = 0; y < size; y += 1) {
+        r = Math.floor( (y - min) / cellSize);
+        line = '';
+        for (x = 0; x < size; x += 1) {
+          p = 1;
+
+          if (min <= x && x < max && min <= y && y < max && _this.isDark(r, Math.floor((x - min) / cellSize))) {
+            p = 0;
+          }
+
+          // Output 2 characters per pixel, to create full square. 1 character per pixels gives only half width of square.
+          line += p ? white : black;
+        }
+
+        for (r = 0; r < cellSize; r += 1) {
+          ascii += line + '\n';
+        }
+      }
+
+      return ascii.substring(0, ascii.length-1);
+    };
+
+    _this.renderTo2dContext = function(context, cellSize) {
+      cellSize = cellSize || 2;
+      var length = _this.getModuleCount();
+      for (var row = 0; row < length; row++) {
+        for (var col = 0; col < length; col++) {
+          context.fillStyle = _this.isDark(row, col) ? 'black' : 'white';
+          context.fillRect(col * cellSize, row * cellSize, cellSize, cellSize);
+        }
+      }
+    }
+
+    return _this;
+  };
+
+  //---------------------------------------------------------------------
+  // qrcode.stringToBytes
+  //---------------------------------------------------------------------
+
+  qrcode.stringToBytesFuncs = {
+    'default' : function(s) {
+      var bytes = [];
+      for (var i = 0; i < s.length; i += 1) {
+        var c = s.charCodeAt(i);
+        bytes.push(c & 0xff);
+      }
+      return bytes;
+    }
+  };
+
+  qrcode.stringToBytes = qrcode.stringToBytesFuncs['default'];
+
+  //---------------------------------------------------------------------
+  // qrcode.createStringToBytes
+  //---------------------------------------------------------------------
+
+  /**
+   * @param unicodeData base64 string of byte array.
+   * [16bit Unicode],[16bit Bytes], ...
+   * @param numChars
+   */
+  qrcode.createStringToBytes = function(unicodeData, numChars) {
+
+    // create conversion map.
+
+    var unicodeMap = function() {
+
+      var bin = base64DecodeInputStream(unicodeData);
+      var read = function() {
+        var b = bin.read();
+        if (b == -1) throw 'eof';
+        return b;
+      };
+
+      var count = 0;
+      var unicodeMap = {};
+      while (true) {
+        var b0 = bin.read();
+        if (b0 == -1) break;
+        var b1 = read();
+        var b2 = read();
+        var b3 = read();
+        var k = String.fromCharCode( (b0 << 8) | b1);
+        var v = (b2 << 8) | b3;
+        unicodeMap[k] = v;
+        count += 1;
+      }
+      if (count != numChars) {
+        throw count + ' != ' + numChars;
+      }
+
+      return unicodeMap;
+    }();
+
+    var unknownChar = '?'.charCodeAt(0);
+
+    return function(s) {
+      var bytes = [];
+      for (var i = 0; i < s.length; i += 1) {
+        var c = s.charCodeAt(i);
+        if (c < 128) {
+          bytes.push(c);
+        } else {
+          var b = unicodeMap[s.charAt(i)];
+          if (typeof b == 'number') {
+            if ( (b & 0xff) == b) {
+              // 1byte
+              bytes.push(b);
+            } else {
+              // 2bytes
+              bytes.push(b >>> 8);
+              bytes.push(b & 0xff);
+            }
+          } else {
+            bytes.push(unknownChar);
+          }
+        }
+      }
+      return bytes;
+    };
+  };
+
+  //---------------------------------------------------------------------
+  // QRMode
+  //---------------------------------------------------------------------
+
+  var QRMode = {
+    MODE_NUMBER :    1 << 0,
+    MODE_ALPHA_NUM : 1 << 1,
+    MODE_8BIT_BYTE : 1 << 2,
+    MODE_KANJI :     1 << 3
+  };
+
+  //---------------------------------------------------------------------
+  // QRErrorCorrectionLevel
+  //---------------------------------------------------------------------
+
+  var QRErrorCorrectionLevel = {
+    L : 1,
+    M : 0,
+    Q : 3,
+    H : 2
+  };
+
+  //---------------------------------------------------------------------
+  // QRMaskPattern
+  //---------------------------------------------------------------------
+
+  var QRMaskPattern = {
+    PATTERN000 : 0,
+    PATTERN001 : 1,
+    PATTERN010 : 2,
+    PATTERN011 : 3,
+    PATTERN100 : 4,
+    PATTERN101 : 5,
+    PATTERN110 : 6,
+    PATTERN111 : 7
+  };
+
+  //---------------------------------------------------------------------
+  // QRUtil
+  //---------------------------------------------------------------------
+
+  var QRUtil = function() {
+
+    var PATTERN_POSITION_TABLE = [
+      [],
+      [6, 18],
+      [6, 22],
+      [6, 26],
+      [6, 30],
+      [6, 34],
+      [6, 22, 38],
+      [6, 24, 42],
+      [6, 26, 46],
+      [6, 28, 50],
+      [6, 30, 54],
+      [6, 32, 58],
+      [6, 34, 62],
+      [6, 26, 46, 66],
+      [6, 26, 48, 70],
+      [6, 26, 50, 74],
+      [6, 30, 54, 78],
+      [6, 30, 56, 82],
+      [6, 30, 58, 86],
+      [6, 34, 62, 90],
+      [6, 28, 50, 72, 94],
+      [6, 26, 50, 74, 98],
+      [6, 30, 54, 78, 102],
+      [6, 28, 54, 80, 106],
+      [6, 32, 58, 84, 110],
+      [6, 30, 58, 86, 114],
+      [6, 34, 62, 90, 118],
+      [6, 26, 50, 74, 98, 122],
+      [6, 30, 54, 78, 102, 126],
+      [6, 26, 52, 78, 104, 130],
+      [6, 30, 56, 82, 108, 134],
+      [6, 34, 60, 86, 112, 138],
+      [6, 30, 58, 86, 114, 142],
+      [6, 34, 62, 90, 118, 146],
+      [6, 30, 54, 78, 102, 126, 150],
+      [6, 24, 50, 76, 102, 128, 154],
+      [6, 28, 54, 80, 106, 132, 158],
+      [6, 32, 58, 84, 110, 136, 162],
+      [6, 26, 54, 82, 110, 138, 166],
+      [6, 30, 58, 86, 114, 142, 170]
+    ];
+    var G15 = (1 << 10) | (1 << 8) | (1 << 5) | (1 << 4) | (1 << 2) | (1 << 1) | (1 << 0);
+    var G18 = (1 << 12) | (1 << 11) | (1 << 10) | (1 << 9) | (1 << 8) | (1 << 5) | (1 << 2) | (1 << 0);
+    var G15_MASK = (1 << 14) | (1 << 12) | (1 << 10) | (1 << 4) | (1 << 1);
+
+    var _this = {};
+
+    var getBCHDigit = function(data) {
+      var digit = 0;
+      while (data != 0) {
+        digit += 1;
+        data >>>= 1;
+      }
+      return digit;
+    };
+
+    _this.getBCHTypeInfo = function(data) {
+      var d = data << 10;
+      while (getBCHDigit(d) - getBCHDigit(G15) >= 0) {
+        d ^= (G15 << (getBCHDigit(d) - getBCHDigit(G15) ) );
+      }
+      return ( (data << 10) | d) ^ G15_MASK;
+    };
+
+    _this.getBCHTypeNumber = function(data) {
+      var d = data << 12;
+      while (getBCHDigit(d) - getBCHDigit(G18) >= 0) {
+        d ^= (G18 << (getBCHDigit(d) - getBCHDigit(G18) ) );
+      }
+      return (data << 12) | d;
+    };
+
+    _this.getPatternPosition = function(typeNumber) {
+      return PATTERN_POSITION_TABLE[typeNumber - 1];
+    };
+
+    _this.getMaskFunction = function(maskPattern) {
+
+      switch (maskPattern) {
+
+      case QRMaskPattern.PATTERN000 :
+        return function(i, j) { return (i + j) % 2 == 0; };
+      case QRMaskPattern.PATTERN001 :
+        return function(i, j) { return i % 2 == 0; };
+      case QRMaskPattern.PATTERN010 :
+        return function(i, j) { return j % 3 == 0; };
+      case QRMaskPattern.PATTERN011 :
+        return function(i, j) { return (i + j) % 3 == 0; };
+      case QRMaskPattern.PATTERN100 :
+        return function(i, j) { return (Math.floor(i / 2) + Math.floor(j / 3) ) % 2 == 0; };
+      case QRMaskPattern.PATTERN101 :
+        return function(i, j) { return (i * j) % 2 + (i * j) % 3 == 0; };
+      case QRMaskPattern.PATTERN110 :
+        return function(i, j) { return ( (i * j) % 2 + (i * j) % 3) % 2 == 0; };
+      case QRMaskPattern.PATTERN111 :
+        return function(i, j) { return ( (i * j) % 3 + (i + j) % 2) % 2 == 0; };
+
+      default :
+        throw 'bad maskPattern:' + maskPattern;
+      }
+    };
+
+    _this.getErrorCorrectPolynomial = function(errorCorrectLength) {
+      var a = qrPolynomial([1], 0);
+      for (var i = 0; i < errorCorrectLength; i += 1) {
+        a = a.multiply(qrPolynomial([1, QRMath.gexp(i)], 0) );
+      }
+      return a;
+    };
+
+    _this.getLengthInBits = function(mode, type) {
+
+      if (1 <= type && type < 10) {
+
+        // 1 - 9
+
+        switch(mode) {
+        case QRMode.MODE_NUMBER    : return 10;
+        case QRMode.MODE_ALPHA_NUM : return 9;
+        case QRMode.MODE_8BIT_BYTE : return 8;
+        case QRMode.MODE_KANJI     : return 8;
+        default :
+          throw 'mode:' + mode;
+        }
+
+      } else if (type < 27) {
+
+        // 10 - 26
+
+        switch(mode) {
+        case QRMode.MODE_NUMBER    : return 12;
+        case QRMode.MODE_ALPHA_NUM : return 11;
+        case QRMode.MODE_8BIT_BYTE : return 16;
+        case QRMode.MODE_KANJI     : return 10;
+        default :
+          throw 'mode:' + mode;
+        }
+
+      } else if (type < 41) {
+
+        // 27 - 40
+
+        switch(mode) {
+        case QRMode.MODE_NUMBER    : return 14;
+        case QRMode.MODE_ALPHA_NUM : return 13;
+        case QRMode.MODE_8BIT_BYTE : return 16;
+        case QRMode.MODE_KANJI     : return 12;
+        default :
+          throw 'mode:' + mode;
+        }
+
+      } else {
+        throw 'type:' + type;
+      }
+    };
+
+    _this.getLostPoint = function(qrcode) {
+
+      var moduleCount = qrcode.getModuleCount();
+
+      var lostPoint = 0;
+
+      // LEVEL1
+
+      for (var row = 0; row < moduleCount; row += 1) {
+        for (var col = 0; col < moduleCount; col += 1) {
+
+          var sameCount = 0;
+          var dark = qrcode.isDark(row, col);
+
+          for (var r = -1; r <= 1; r += 1) {
+
+            if (row + r < 0 || moduleCount <= row + r) {
+              continue;
+            }
+
+            for (var c = -1; c <= 1; c += 1) {
+
+              if (col + c < 0 || moduleCount <= col + c) {
+                continue;
+              }
+
+              if (r == 0 && c == 0) {
+                continue;
+              }
+
+              if (dark == qrcode.isDark(row + r, col + c) ) {
+                sameCount += 1;
+              }
+            }
+          }
+
+          if (sameCount > 5) {
+            lostPoint += (3 + sameCount - 5);
+          }
+        }
+      };
+
+      // LEVEL2
+
+      for (var row = 0; row < moduleCount - 1; row += 1) {
+        for (var col = 0; col < moduleCount - 1; col += 1) {
+          var count = 0;
+          if (qrcode.isDark(row, col) ) count += 1;
+          if (qrcode.isDark(row + 1, col) ) count += 1;
+          if (qrcode.isDark(row, col + 1) ) count += 1;
+          if (qrcode.isDark(row + 1, col + 1) ) count += 1;
+          if (count == 0 || count == 4) {
+            lostPoint += 3;
+          }
+        }
+      }
+
+      // LEVEL3
+
+      for (var row = 0; row < moduleCount; row += 1) {
+        for (var col = 0; col < moduleCount - 6; col += 1) {
+          if (qrcode.isDark(row, col)
+              && !qrcode.isDark(row, col + 1)
+              &&  qrcode.isDark(row, col + 2)
+              &&  qrcode.isDark(row, col + 3)
+              &&  qrcode.isDark(row, col + 4)
+              && !qrcode.isDark(row, col + 5)
+              &&  qrcode.isDark(row, col + 6) ) {
+            lostPoint += 40;
+          }
+        }
+      }
+
+      for (var col = 0; col < moduleCount; col += 1) {
+        for (var row = 0; row < moduleCount - 6; row += 1) {
+          if (qrcode.isDark(row, col)
+              && !qrcode.isDark(row + 1, col)
+              &&  qrcode.isDark(row + 2, col)
+              &&  qrcode.isDark(row + 3, col)
+              &&  qrcode.isDark(row + 4, col)
+              && !qrcode.isDark(row + 5, col)
+              &&  qrcode.isDark(row + 6, col) ) {
+            lostPoint += 40;
+          }
+        }
+      }
+
+      // LEVEL4
+
+      var darkCount = 0;
+
+      for (var col = 0; col < moduleCount; col += 1) {
+        for (var row = 0; row < moduleCount; row += 1) {
+          if (qrcode.isDark(row, col) ) {
+            darkCount += 1;
+          }
+        }
+      }
+
+      var ratio = Math.abs(100 * darkCount / moduleCount / moduleCount - 50) / 5;
+      lostPoint += ratio * 10;
+
+      return lostPoint;
+    };
+
+    return _this;
+  }();
+
+  //---------------------------------------------------------------------
+  // QRMath
+  //---------------------------------------------------------------------
+
+  var QRMath = function() {
+
+    var EXP_TABLE = new Array(256);
+    var LOG_TABLE = new Array(256);
+
+    // initialize tables
+    for (var i = 0; i < 8; i += 1) {
+      EXP_TABLE[i] = 1 << i;
+    }
+    for (var i = 8; i < 256; i += 1) {
+      EXP_TABLE[i] = EXP_TABLE[i - 4]
+        ^ EXP_TABLE[i - 5]
+        ^ EXP_TABLE[i - 6]
+        ^ EXP_TABLE[i - 8];
+    }
+    for (var i = 0; i < 255; i += 1) {
+      LOG_TABLE[EXP_TABLE[i] ] = i;
+    }
+
+    var _this = {};
+
+    _this.glog = function(n) {
+
+      if (n < 1) {
+        throw 'glog(' + n + ')';
+      }
+
+      return LOG_TABLE[n];
+    };
+
+    _this.gexp = function(n) {
+
+      while (n < 0) {
+        n += 255;
+      }
+
+      while (n >= 256) {
+        n -= 255;
+      }
+
+      return EXP_TABLE[n];
+    };
+
+    return _this;
+  }();
+
+  //---------------------------------------------------------------------
+  // qrPolynomial
+  //---------------------------------------------------------------------
+
+  function qrPolynomial(num, shift) {
+
+    if (typeof num.length == 'undefined') {
+      throw num.length + '/' + shift;
+    }
+
+    var _num = function() {
+      var offset = 0;
+      while (offset < num.length && num[offset] == 0) {
+        offset += 1;
+      }
+      var _num = new Array(num.length - offset + shift);
+      for (var i = 0; i < num.length - offset; i += 1) {
+        _num[i] = num[i + offset];
+      }
+      return _num;
+    }();
+
+    var _this = {};
+
+    _this.getAt = function(index) {
+      return _num[index];
+    };
+
+    _this.getLength = function() {
+      return _num.length;
+    };
+
+    _this.multiply = function(e) {
+
+      var num = new Array(_this.getLength() + e.getLength() - 1);
+
+      for (var i = 0; i < _this.getLength(); i += 1) {
+        for (var j = 0; j < e.getLength(); j += 1) {
+          num[i + j] ^= QRMath.gexp(QRMath.glog(_this.getAt(i) ) + QRMath.glog(e.getAt(j) ) );
+        }
+      }
+
+      return qrPolynomial(num, 0);
+    };
+
+    _this.mod = function(e) {
+
+      if (_this.getLength() - e.getLength() < 0) {
+        return _this;
+      }
+
+      var ratio = QRMath.glog(_this.getAt(0) ) - QRMath.glog(e.getAt(0) );
+
+      var num = new Array(_this.getLength() );
+      for (var i = 0; i < _this.getLength(); i += 1) {
+        num[i] = _this.getAt(i);
+      }
+
+      for (var i = 0; i < e.getLength(); i += 1) {
+        num[i] ^= QRMath.gexp(QRMath.glog(e.getAt(i) ) + ratio);
+      }
+
+      // recursive call
+      return qrPolynomial(num, 0).mod(e);
+    };
+
+    return _this;
+  };
+
+  //---------------------------------------------------------------------
+  // QRRSBlock
+  //---------------------------------------------------------------------
+
+  var QRRSBlock = function() {
+
+    var RS_BLOCK_TABLE = [
+
+      // L
+      // M
+      // Q
+      // H
+
+      // 1
+      [1, 26, 19],
+      [1, 26, 16],
+      [1, 26, 13],
+      [1, 26, 9],
+
+      // 2
+      [1, 44, 34],
+      [1, 44, 28],
+      [1, 44, 22],
+      [1, 44, 16],
+
+      // 3
+      [1, 70, 55],
+      [1, 70, 44],
+      [2, 35, 17],
+      [2, 35, 13],
+
+      // 4
+      [1, 100, 80],
+      [2, 50, 32],
+      [2, 50, 24],
+      [4, 25, 9],
+
+      // 5
+      [1, 134, 108],
+      [2, 67, 43],
+      [2, 33, 15, 2, 34, 16],
+      [2, 33, 11, 2, 34, 12],
+
+      // 6
+      [2, 86, 68],
+      [4, 43, 27],
+      [4, 43, 19],
+      [4, 43, 15],
+
+      // 7
+      [2, 98, 78],
+      [4, 49, 31],
+      [2, 32, 14, 4, 33, 15],
+      [4, 39, 13, 1, 40, 14],
+
+      // 8
+      [2, 121, 97],
+      [2, 60, 38, 2, 61, 39],
+      [4, 40, 18, 2, 41, 19],
+      [4, 40, 14, 2, 41, 15],
+
+      // 9
+      [2, 146, 116],
+      [3, 58, 36, 2, 59, 37],
+      [4, 36, 16, 4, 37, 17],
+      [4, 36, 12, 4, 37, 13],
+
+      // 10
+      [2, 86, 68, 2, 87, 69],
+      [4, 69, 43, 1, 70, 44],
+      [6, 43, 19, 2, 44, 20],
+      [6, 43, 15, 2, 44, 16],
+
+      // 11
+      [4, 101, 81],
+      [1, 80, 50, 4, 81, 51],
+      [4, 50, 22, 4, 51, 23],
+      [3, 36, 12, 8, 37, 13],
+
+      // 12
+      [2, 116, 92, 2, 117, 93],
+      [6, 58, 36, 2, 59, 37],
+      [4, 46, 20, 6, 47, 21],
+      [7, 42, 14, 4, 43, 15],
+
+      // 13
+      [4, 133, 107],
+      [8, 59, 37, 1, 60, 38],
+      [8, 44, 20, 4, 45, 21],
+      [12, 33, 11, 4, 34, 12],
+
+      // 14
+      [3, 145, 115, 1, 146, 116],
+      [4, 64, 40, 5, 65, 41],
+      [11, 36, 16, 5, 37, 17],
+      [11, 36, 12, 5, 37, 13],
+
+      // 15
+      [5, 109, 87, 1, 110, 88],
+      [5, 65, 41, 5, 66, 42],
+      [5, 54, 24, 7, 55, 25],
+      [11, 36, 12, 7, 37, 13],
+
+      // 16
+      [5, 122, 98, 1, 123, 99],
+      [7, 73, 45, 3, 74, 46],
+      [15, 43, 19, 2, 44, 20],
+      [3, 45, 15, 13, 46, 16],
+
+      // 17
+      [1, 135, 107, 5, 136, 108],
+      [10, 74, 46, 1, 75, 47],
+      [1, 50, 22, 15, 51, 23],
+      [2, 42, 14, 17, 43, 15],
+
+      // 18
+      [5, 150, 120, 1, 151, 121],
+      [9, 69, 43, 4, 70, 44],
+      [17, 50, 22, 1, 51, 23],
+      [2, 42, 14, 19, 43, 15],
+
+      // 19
+      [3, 141, 113, 4, 142, 114],
+      [3, 70, 44, 11, 71, 45],
+      [17, 47, 21, 4, 48, 22],
+      [9, 39, 13, 16, 40, 14],
+
+      // 20
+      [3, 135, 107, 5, 136, 108],
+      [3, 67, 41, 13, 68, 42],
+      [15, 54, 24, 5, 55, 25],
+      [15, 43, 15, 10, 44, 16],
+
+      // 21
+      [4, 144, 116, 4, 145, 117],
+      [17, 68, 42],
+      [17, 50, 22, 6, 51, 23],
+      [19, 46, 16, 6, 47, 17],
+
+      // 22
+      [2, 139, 111, 7, 140, 112],
+      [17, 74, 46],
+      [7, 54, 24, 16, 55, 25],
+      [34, 37, 13],
+
+      // 23
+      [4, 151, 121, 5, 152, 122],
+      [4, 75, 47, 14, 76, 48],
+      [11, 54, 24, 14, 55, 25],
+      [16, 45, 15, 14, 46, 16],
+
+      // 24
+      [6, 147, 117, 4, 148, 118],
+      [6, 73, 45, 14, 74, 46],
+      [11, 54, 24, 16, 55, 25],
+      [30, 46, 16, 2, 47, 17],
+
+      // 25
+      [8, 132, 106, 4, 133, 107],
+      [8, 75, 47, 13, 76, 48],
+      [7, 54, 24, 22, 55, 25],
+      [22, 45, 15, 13, 46, 16],
+
+      // 26
+      [10, 142, 114, 2, 143, 115],
+      [19, 74, 46, 4, 75, 47],
+      [28, 50, 22, 6, 51, 23],
+      [33, 46, 16, 4, 47, 17],
+
+      // 27
+      [8, 152, 122, 4, 153, 123],
+      [22, 73, 45, 3, 74, 46],
+      [8, 53, 23, 26, 54, 24],
+      [12, 45, 15, 28, 46, 16],
+
+      // 28
+      [3, 147, 117, 10, 148, 118],
+      [3, 73, 45, 23, 74, 46],
+      [4, 54, 24, 31, 55, 25],
+      [11, 45, 15, 31, 46, 16],
+
+      // 29
+      [7, 146, 116, 7, 147, 117],
+      [21, 73, 45, 7, 74, 46],
+      [1, 53, 23, 37, 54, 24],
+      [19, 45, 15, 26, 46, 16],
+
+      // 30
+      [5, 145, 115, 10, 146, 116],
+      [19, 75, 47, 10, 76, 48],
+      [15, 54, 24, 25, 55, 25],
+      [23, 45, 15, 25, 46, 16],
+
+      // 31
+      [13, 145, 115, 3, 146, 116],
+      [2, 74, 46, 29, 75, 47],
+      [42, 54, 24, 1, 55, 25],
+      [23, 45, 15, 28, 46, 16],
+
+      // 32
+      [17, 145, 115],
+      [10, 74, 46, 23, 75, 47],
+      [10, 54, 24, 35, 55, 25],
+      [19, 45, 15, 35, 46, 16],
+
+      // 33
+      [17, 145, 115, 1, 146, 116],
+      [14, 74, 46, 21, 75, 47],
+      [29, 54, 24, 19, 55, 25],
+      [11, 45, 15, 46, 46, 16],
+
+      // 34
+      [13, 145, 115, 6, 146, 116],
+      [14, 74, 46, 23, 75, 47],
+      [44, 54, 24, 7, 55, 25],
+      [59, 46, 16, 1, 47, 17],
+
+      // 35
+      [12, 151, 121, 7, 152, 122],
+      [12, 75, 47, 26, 76, 48],
+      [39, 54, 24, 14, 55, 25],
+      [22, 45, 15, 41, 46, 16],
+
+      // 36
+      [6, 151, 121, 14, 152, 122],
+      [6, 75, 47, 34, 76, 48],
+      [46, 54, 24, 10, 55, 25],
+      [2, 45, 15, 64, 46, 16],
+
+      // 37
+      [17, 152, 122, 4, 153, 123],
+      [29, 74, 46, 14, 75, 47],
+      [49, 54, 24, 10, 55, 25],
+      [24, 45, 15, 46, 46, 16],
+
+      // 38
+      [4, 152, 122, 18, 153, 123],
+      [13, 74, 46, 32, 75, 47],
+      [48, 54, 24, 14, 55, 25],
+      [42, 45, 15, 32, 46, 16],
+
+      // 39
+      [20, 147, 117, 4, 148, 118],
+      [40, 75, 47, 7, 76, 48],
+      [43, 54, 24, 22, 55, 25],
+      [10, 45, 15, 67, 46, 16],
+
+      // 40
+      [19, 148, 118, 6, 149, 119],
+      [18, 75, 47, 31, 76, 48],
+      [34, 54, 24, 34, 55, 25],
+      [20, 45, 15, 61, 46, 16]
+    ];
+
+    var qrRSBlock = function(totalCount, dataCount) {
+      var _this = {};
+      _this.totalCount = totalCount;
+      _this.dataCount = dataCount;
+      return _this;
+    };
+
+    var _this = {};
+
+    var getRsBlockTable = function(typeNumber, errorCorrectionLevel) {
+
+      switch(errorCorrectionLevel) {
+      case QRErrorCorrectionLevel.L :
+        return RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 0];
+      case QRErrorCorrectionLevel.M :
+        return RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 1];
+      case QRErrorCorrectionLevel.Q :
+        return RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 2];
+      case QRErrorCorrectionLevel.H :
+        return RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 3];
+      default :
+        return undefined;
+      }
+    };
+
+    _this.getRSBlocks = function(typeNumber, errorCorrectionLevel) {
+
+      var rsBlock = getRsBlockTable(typeNumber, errorCorrectionLevel);
+
+      if (typeof rsBlock == 'undefined') {
+        throw 'bad rs block @ typeNumber:' + typeNumber +
+            '/errorCorrectionLevel:' + errorCorrectionLevel;
+      }
+
+      var length = rsBlock.length / 3;
+
+      var list = [];
+
+      for (var i = 0; i < length; i += 1) {
+
+        var count = rsBlock[i * 3 + 0];
+        var totalCount = rsBlock[i * 3 + 1];
+        var dataCount = rsBlock[i * 3 + 2];
+
+        for (var j = 0; j < count; j += 1) {
+          list.push(qrRSBlock(totalCount, dataCount) );
+        }
+      }
+
+      return list;
+    };
+
+    return _this;
+  }();
+
+  //---------------------------------------------------------------------
+  // qrBitBuffer
+  //---------------------------------------------------------------------
+
+  var qrBitBuffer = function() {
+
+    var _buffer = [];
+    var _length = 0;
+
+    var _this = {};
+
+    _this.getBuffer = function() {
+      return _buffer;
+    };
+
+    _this.getAt = function(index) {
+      var bufIndex = Math.floor(index / 8);
+      return ( (_buffer[bufIndex] >>> (7 - index % 8) ) & 1) == 1;
+    };
+
+    _this.put = function(num, length) {
+      for (var i = 0; i < length; i += 1) {
+        _this.putBit( ( (num >>> (length - i - 1) ) & 1) == 1);
+      }
+    };
+
+    _this.getLengthInBits = function() {
+      return _length;
+    };
+
+    _this.putBit = function(bit) {
+
+      var bufIndex = Math.floor(_length / 8);
+      if (_buffer.length <= bufIndex) {
+        _buffer.push(0);
+      }
+
+      if (bit) {
+        _buffer[bufIndex] |= (0x80 >>> (_length % 8) );
+      }
+
+      _length += 1;
+    };
+
+    return _this;
+  };
+
+  //---------------------------------------------------------------------
+  // qrNumber
+  //---------------------------------------------------------------------
+
+  var qrNumber = function(data) {
+
+    var _mode = QRMode.MODE_NUMBER;
+    var _data = data;
+
+    var _this = {};
+
+    _this.getMode = function() {
+      return _mode;
+    };
+
+    _this.getLength = function(buffer) {
+      return _data.length;
+    };
+
+    _this.write = function(buffer) {
+
+      var data = _data;
+
+      var i = 0;
+
+      while (i + 2 < data.length) {
+        buffer.put(strToNum(data.substring(i, i + 3) ), 10);
+        i += 3;
+      }
+
+      if (i < data.length) {
+        if (data.length - i == 1) {
+          buffer.put(strToNum(data.substring(i, i + 1) ), 4);
+        } else if (data.length - i == 2) {
+          buffer.put(strToNum(data.substring(i, i + 2) ), 7);
+        }
+      }
+    };
+
+    var strToNum = function(s) {
+      var num = 0;
+      for (var i = 0; i < s.length; i += 1) {
+        num = num * 10 + chatToNum(s.charAt(i) );
+      }
+      return num;
+    };
+
+    var chatToNum = function(c) {
+      if ('0' <= c && c <= '9') {
+        return c.charCodeAt(0) - '0'.charCodeAt(0);
+      }
+      throw 'illegal char :' + c;
+    };
+
+    return _this;
+  };
+
+  //---------------------------------------------------------------------
+  // qrAlphaNum
+  //---------------------------------------------------------------------
+
+  var qrAlphaNum = function(data) {
+
+    var _mode = QRMode.MODE_ALPHA_NUM;
+    var _data = data;
+
+    var _this = {};
+
+    _this.getMode = function() {
+      return _mode;
+    };
+
+    _this.getLength = function(buffer) {
+      return _data.length;
+    };
+
+    _this.write = function(buffer) {
+
+      var s = _data;
+
+      var i = 0;
+
+      while (i + 1 < s.length) {
+        buffer.put(
+          getCode(s.charAt(i) ) * 45 +
+          getCode(s.charAt(i + 1) ), 11);
+        i += 2;
+      }
+
+      if (i < s.length) {
+        buffer.put(getCode(s.charAt(i) ), 6);
+      }
+    };
+
+    var getCode = function(c) {
+
+      if ('0' <= c && c <= '9') {
+        return c.charCodeAt(0) - '0'.charCodeAt(0);
+      } else if ('A' <= c && c <= 'Z') {
+        return c.charCodeAt(0) - 'A'.charCodeAt(0) + 10;
+      } else {
+        switch (c) {
+        case ' ' : return 36;
+        case '$' : return 37;
+        case '%' : return 38;
+        case '*' : return 39;
+        case '+' : return 40;
+        case '-' : return 41;
+        case '.' : return 42;
+        case '/' : return 43;
+        case ':' : return 44;
+        default :
+          throw 'illegal char :' + c;
+        }
+      }
+    };
+
+    return _this;
+  };
+
+  //---------------------------------------------------------------------
+  // qr8BitByte
+  //---------------------------------------------------------------------
+
+  var qr8BitByte = function(data) {
+
+    var _mode = QRMode.MODE_8BIT_BYTE;
+    var _data = data;
+    var _bytes = qrcode.stringToBytes(data);
+
+    var _this = {};
+
+    _this.getMode = function() {
+      return _mode;
+    };
+
+    _this.getLength = function(buffer) {
+      return _bytes.length;
+    };
+
+    _this.write = function(buffer) {
+      for (var i = 0; i < _bytes.length; i += 1) {
+        buffer.put(_bytes[i], 8);
+      }
+    };
+
+    return _this;
+  };
+
+  //---------------------------------------------------------------------
+  // qrKanji
+  //---------------------------------------------------------------------
+
+  var qrKanji = function(data) {
+
+    var _mode = QRMode.MODE_KANJI;
+    var _data = data;
+
+    var stringToBytes = qrcode.stringToBytesFuncs['SJIS'];
+    if (!stringToBytes) {
+      throw 'sjis not supported.';
+    }
+    !function(c, code) {
+      // self test for sjis support.
+      var test = stringToBytes(c);
+      if (test.length != 2 || ( (test[0] << 8) | test[1]) != code) {
+        throw 'sjis not supported.';
+      }
+    }('\u53cb', 0x9746);
+
+    var _bytes = stringToBytes(data);
+
+    var _this = {};
+
+    _this.getMode = function() {
+      return _mode;
+    };
+
+    _this.getLength = function(buffer) {
+      return ~~(_bytes.length / 2);
+    };
+
+    _this.write = function(buffer) {
+
+      var data = _bytes;
+
+      var i = 0;
+
+      while (i + 1 < data.length) {
+
+        var c = ( (0xff & data[i]) << 8) | (0xff & data[i + 1]);
+
+        if (0x8140 <= c && c <= 0x9FFC) {
+          c -= 0x8140;
+        } else if (0xE040 <= c && c <= 0xEBBF) {
+          c -= 0xC140;
+        } else {
+          throw 'illegal char at ' + (i + 1) + '/' + c;
+        }
+
+        c = ( (c >>> 8) & 0xff) * 0xC0 + (c & 0xff);
+
+        buffer.put(c, 13);
+
+        i += 2;
+      }
+
+      if (i < data.length) {
+        throw 'illegal char at ' + (i + 1);
+      }
+    };
+
+    return _this;
+  };
+
+  //=====================================================================
+  // GIF Support etc.
+  //
+
+  //---------------------------------------------------------------------
+  // byteArrayOutputStream
+  //---------------------------------------------------------------------
+
+  var byteArrayOutputStream = function() {
+
+    var _bytes = [];
+
+    var _this = {};
+
+    _this.writeByte = function(b) {
+      _bytes.push(b & 0xff);
+    };
+
+    _this.writeShort = function(i) {
+      _this.writeByte(i);
+      _this.writeByte(i >>> 8);
+    };
+
+    _this.writeBytes = function(b, off, len) {
+      off = off || 0;
+      len = len || b.length;
+      for (var i = 0; i < len; i += 1) {
+        _this.writeByte(b[i + off]);
+      }
+    };
+
+    _this.writeString = function(s) {
+      for (var i = 0; i < s.length; i += 1) {
+        _this.writeByte(s.charCodeAt(i) );
+      }
+    };
+
+    _this.toByteArray = function() {
+      return _bytes;
+    };
+
+    _this.toString = function() {
+      var s = '';
+      s += '[';
+      for (var i = 0; i < _bytes.length; i += 1) {
+        if (i > 0) {
+          s += ',';
+        }
+        s += _bytes[i];
+      }
+      s += ']';
+      return s;
+    };
+
+    return _this;
+  };
+
+  //---------------------------------------------------------------------
+  // base64EncodeOutputStream
+  //---------------------------------------------------------------------
+
+  var base64EncodeOutputStream = function() {
+
+    var _buffer = 0;
+    var _buflen = 0;
+    var _length = 0;
+    var _base64 = '';
+
+    var _this = {};
+
+    var writeEncoded = function(b) {
+      _base64 += String.fromCharCode(encode(b & 0x3f) );
+    };
+
+    var encode = function(n) {
+      if (n < 0) {
+        // error.
+      } else if (n < 26) {
+        return 0x41 + n;
+      } else if (n < 52) {
+        return 0x61 + (n - 26);
+      } else if (n < 62) {
+        return 0x30 + (n - 52);
+      } else if (n == 62) {
+        return 0x2b;
+      } else if (n == 63) {
+        return 0x2f;
+      }
+      throw 'n:' + n;
+    };
+
+    _this.writeByte = function(n) {
+
+      _buffer = (_buffer << 8) | (n & 0xff);
+      _buflen += 8;
+      _length += 1;
+
+      while (_buflen >= 6) {
+        writeEncoded(_buffer >>> (_buflen - 6) );
+        _buflen -= 6;
+      }
+    };
+
+    _this.flush = function() {
+
+      if (_buflen > 0) {
+        writeEncoded(_buffer << (6 - _buflen) );
+        _buffer = 0;
+        _buflen = 0;
+      }
+
+      if (_length % 3 != 0) {
+        // padding
+        var padlen = 3 - _length % 3;
+        for (var i = 0; i < padlen; i += 1) {
+          _base64 += '=';
+        }
+      }
+    };
+
+    _this.toString = function() {
+      return _base64;
+    };
+
+    return _this;
+  };
+
+  //---------------------------------------------------------------------
+  // base64DecodeInputStream
+  //---------------------------------------------------------------------
+
+  var base64DecodeInputStream = function(str) {
+
+    var _str = str;
+    var _pos = 0;
+    var _buffer = 0;
+    var _buflen = 0;
+
+    var _this = {};
+
+    _this.read = function() {
+
+      while (_buflen < 8) {
+
+        if (_pos >= _str.length) {
+          if (_buflen == 0) {
+            return -1;
+          }
+          throw 'unexpected end of file./' + _buflen;
+        }
+
+        var c = _str.charAt(_pos);
+        _pos += 1;
+
+        if (c == '=') {
+          _buflen = 0;
+          return -1;
+        } else if (c.match(/^\s$/) ) {
+          // ignore if whitespace.
+          continue;
+        }
+
+        _buffer = (_buffer << 6) | decode(c.charCodeAt(0) );
+        _buflen += 6;
+      }
+
+      var n = (_buffer >>> (_buflen - 8) ) & 0xff;
+      _buflen -= 8;
+      return n;
+    };
+
+    var decode = function(c) {
+      if (0x41 <= c && c <= 0x5a) {
+        return c - 0x41;
+      } else if (0x61 <= c && c <= 0x7a) {
+        return c - 0x61 + 26;
+      } else if (0x30 <= c && c <= 0x39) {
+        return c - 0x30 + 52;
+      } else if (c == 0x2b) {
+        return 62;
+      } else if (c == 0x2f) {
+        return 63;
+      } else {
+        throw 'c:' + c;
+      }
+    };
+
+    return _this;
+  };
+
+  //---------------------------------------------------------------------
+  // gifImage (B/W)
+  //---------------------------------------------------------------------
+
+  var gifImage = function(width, height) {
+
+    var _width = width;
+    var _height = height;
+    var _data = new Array(width * height);
+
+    var _this = {};
+
+    _this.setPixel = function(x, y, pixel) {
+      _data[y * _width + x] = pixel;
+    };
+
+    _this.write = function(out) {
+
+      //---------------------------------
+      // GIF Signature
+
+      out.writeString('GIF87a');
+
+      //---------------------------------
+      // Screen Descriptor
+
+      out.writeShort(_width);
+      out.writeShort(_height);
+
+      out.writeByte(0x80); // 2bit
+      out.writeByte(0);
+      out.writeByte(0);
+
+      //---------------------------------
+      // Global Color Map
+
+      // black
+      out.writeByte(0x00);
+      out.writeByte(0x00);
+      out.writeByte(0x00);
+
+      // white
+      out.writeByte(0xff);
+      out.writeByte(0xff);
+      out.writeByte(0xff);
+
+      //---------------------------------
+      // Image Descriptor
+
+      out.writeString(',');
+      out.writeShort(0);
+      out.writeShort(0);
+      out.writeShort(_width);
+      out.writeShort(_height);
+      out.writeByte(0);
+
+      //---------------------------------
+      // Local Color Map
+
+      //---------------------------------
+      // Raster Data
+
+      var lzwMinCodeSize = 2;
+      var raster = getLZWRaster(lzwMinCodeSize);
+
+      out.writeByte(lzwMinCodeSize);
+
+      var offset = 0;
+
+      while (raster.length - offset > 255) {
+        out.writeByte(255);
+        out.writeBytes(raster, offset, 255);
+        offset += 255;
+      }
+
+      out.writeByte(raster.length - offset);
+      out.writeBytes(raster, offset, raster.length - offset);
+      out.writeByte(0x00);
+
+      //---------------------------------
+      // GIF Terminator
+      out.writeString(';');
+    };
+
+    var bitOutputStream = function(out) {
+
+      var _out = out;
+      var _bitLength = 0;
+      var _bitBuffer = 0;
+
+      var _this = {};
+
+      _this.write = function(data, length) {
+
+        if ( (data >>> length) != 0) {
+          throw 'length over';
+        }
+
+        while (_bitLength + length >= 8) {
+          _out.writeByte(0xff & ( (data << _bitLength) | _bitBuffer) );
+          length -= (8 - _bitLength);
+          data >>>= (8 - _bitLength);
+          _bitBuffer = 0;
+          _bitLength = 0;
+        }
+
+        _bitBuffer = (data << _bitLength) | _bitBuffer;
+        _bitLength = _bitLength + length;
+      };
+
+      _this.flush = function() {
+        if (_bitLength > 0) {
+          _out.writeByte(_bitBuffer);
+        }
+      };
+
+      return _this;
+    };
+
+    var getLZWRaster = function(lzwMinCodeSize) {
+
+      var clearCode = 1 << lzwMinCodeSize;
+      var endCode = (1 << lzwMinCodeSize) + 1;
+      var bitLength = lzwMinCodeSize + 1;
+
+      // Setup LZWTable
+      var table = lzwTable();
+
+      for (var i = 0; i < clearCode; i += 1) {
+        table.add(String.fromCharCode(i) );
+      }
+      table.add(String.fromCharCode(clearCode) );
+      table.add(String.fromCharCode(endCode) );
+
+      var byteOut = byteArrayOutputStream();
+      var bitOut = bitOutputStream(byteOut);
+
+      // clear code
+      bitOut.write(clearCode, bitLength);
+
+      var dataIndex = 0;
+
+      var s = String.fromCharCode(_data[dataIndex]);
+      dataIndex += 1;
+
+      while (dataIndex < _data.length) {
+
+        var c = String.fromCharCode(_data[dataIndex]);
+        dataIndex += 1;
+
+        if (table.contains(s + c) ) {
+
+          s = s + c;
+
+        } else {
+
+          bitOut.write(table.indexOf(s), bitLength);
+
+          if (table.size() < 0xfff) {
+
+            if (table.size() == (1 << bitLength) ) {
+              bitLength += 1;
+            }
+
+            table.add(s + c);
+          }
+
+          s = c;
+        }
+      }
+
+      bitOut.write(table.indexOf(s), bitLength);
+
+      // end code
+      bitOut.write(endCode, bitLength);
+
+      bitOut.flush();
+
+      return byteOut.toByteArray();
+    };
+
+    var lzwTable = function() {
+
+      var _map = {};
+      var _size = 0;
+
+      var _this = {};
+
+      _this.add = function(key) {
+        if (_this.contains(key) ) {
+          throw 'dup key:' + key;
+        }
+        _map[key] = _size;
+        _size += 1;
+      };
+
+      _this.size = function() {
+        return _size;
+      };
+
+      _this.indexOf = function(key) {
+        return _map[key];
+      };
+
+      _this.contains = function(key) {
+        return typeof _map[key] != 'undefined';
+      };
+
+      return _this;
+    };
+
+    return _this;
+  };
+
+  var createDataURL = function(width, height, getPixel) {
+    var gif = gifImage(width, height);
+    for (var y = 0; y < height; y += 1) {
+      for (var x = 0; x < width; x += 1) {
+        gif.setPixel(x, y, getPixel(x, y) );
+      }
+    }
+
+    var b = byteArrayOutputStream();
+    gif.write(b);
+
+    var base64 = base64EncodeOutputStream();
+    var bytes = b.toByteArray();
+    for (var i = 0; i < bytes.length; i += 1) {
+      base64.writeByte(bytes[i]);
+    }
+    base64.flush();
+
+    return 'data:image/gif;base64,' + base64;
+  };
+
+  //---------------------------------------------------------------------
+  // returns qrcode function.
+
+  return qrcode;
+}();
+
+// multibyte support
+!function() {
+
+  qrcode.stringToBytesFuncs['UTF-8'] = function(s) {
+    // http://stackoverflow.com/questions/18729405/how-to-convert-utf8-string-to-byte-array
+    function toUTF8Array(str) {
+      var utf8 = [];
+      for (var i=0; i < str.length; i++) {
+        var charcode = str.charCodeAt(i);
+        if (charcode < 0x80) utf8.push(charcode);
+        else if (charcode < 0x800) {
+          utf8.push(0xc0 | (charcode >> 6),
+              0x80 | (charcode & 0x3f));
+        }
+        else if (charcode < 0xd800 || charcode >= 0xe000) {
+          utf8.push(0xe0 | (charcode >> 12),
+              0x80 | ((charcode>>6) & 0x3f),
+              0x80 | (charcode & 0x3f));
+        }
+        // surrogate pair
+        else {
+          i++;
+          // UTF-16 encodes 0x10000-0x10FFFF by
+          // subtracting 0x10000 and splitting the
+          // 20 bits of 0x0-0xFFFFF into two halves
+          charcode = 0x10000 + (((charcode & 0x3ff)<<10)
+            | (str.charCodeAt(i) & 0x3ff));
+          utf8.push(0xf0 | (charcode >>18),
+              0x80 | ((charcode>>12) & 0x3f),
+              0x80 | ((charcode>>6) & 0x3f),
+              0x80 | (charcode & 0x3f));
+        }
+      }
+      return utf8;
+    }
+    return toUTF8Array(s);
+  };
+
+}();
+
+(function (factory) {
+  if (typeof define === 'function' && define.amd) {
+      define([], factory);
+  } else if (typeof exports === 'object') {
+      module.exports = factory();
+  }
+}(function () {
+    return qrcode;
+}));
+
+</script>
+<style>
+  :root{
+    --ink:#1F2F4A; --ink-2:#131E33;
+    --sun:#F2B632; --sun-deep:#C98D12; --clay:#B3402E;
+    --paper:#F7F4EE; --paper-2:#EFEADD;
+    --verified:#2F855A; --verified-bg:#E6F3EA;
+    --danger:#B3402E; --danger-bg:#FBE9E5;
+    --info:#2B6CB0; --info-bg:#E7F0FA;
+    --slate:#5B6472; --charcoal:#12151C; --rule:#D8CFC0;
+    --shadow:0 20px 45px rgba(19,30,51,0.26);
+  }
+  *{box-sizing:border-box;}
+  body{margin:0; background:radial-gradient(circle at 15% 10%, rgba(242,182,50,0.12), transparent 45%), radial-gradient(circle at 85% 85%, rgba(31,47,74,0.12), transparent 50%), var(--paper-2);
+    font-family:'Inter',sans-serif; color:var(--charcoal); display:flex; flex-direction:column; align-items:center; padding:28px 16px 110px; min-height:100vh;}
+  h1,h2,h3,h4{font-family:'Fraunces',serif; margin:0;}
+  .mono{font-family:'IBM Plex Mono',monospace;}
+  .hidden{display:none !important;}
+
+  .brandbar{width:100%; max-width:1000px; display:flex; align-items:center; justify-content:space-between; margin-bottom:18px; flex-wrap:wrap; gap:10px;}
+  .lockup{display:flex; align-items:center; gap:10px;}
+  .seal{width:34px;height:34px;border-radius:50%; background:var(--ink); color:var(--sun); display:flex;align-items:center;justify-content:center; font-family:'Fraunces',serif; font-weight:700; font-size:13px; border:2px solid var(--sun); flex-shrink:0;}
+  .lockup strong{display:block; font-size:14px; color:var(--ink);}
+  .lockup span{font-size:12.5px; color:var(--slate);}
+  #infoToggle{border:1px solid var(--rule); background:#fff; color:var(--ink); font-family:'IBM Plex Mono',monospace; font-size:11.5px; padding:7px 12px; border-radius:999px; cursor:pointer;}
+  #infoPanel{width:100%; max-width:1000px; background:#fff; border:1px solid var(--rule); border-radius:14px; padding:16px 18px; margin-bottom:18px; font-size:12.5px; color:var(--slate); line-height:1.6; display:none;}
+  #infoPanel b{color:var(--ink);} #infoPanel ul{margin:8px 0 0; padding-left:18px;}
+  #infoPanel code{background:var(--paper-2); padding:1px 5px; border-radius:4px; font-family:'IBM Plex Mono',monospace; font-size:11.5px;}
+
+  .stepper{width:100%; max-width:1000px; display:flex; justify-content:space-between; margin-bottom:26px; position:relative; padding:0 4px;}
+  .stepper::before{content:''; position:absolute; top:9px; left:22px; right:22px; height:1px; background:var(--rule);}
+  .step-dot{display:flex; flex-direction:column; align-items:center; gap:8px; flex:1; cursor:pointer; position:relative; z-index:1; background:transparent; border:none; font-family:'Inter',sans-serif; padding:0;}
+  .step-dot .dot{width:19px;height:19px;border-radius:50%; background:var(--paper-2); border:2px solid var(--rule); transition:all .25s ease;}
+  .step-dot.done .dot{background:var(--ink); border-color:var(--ink);}
+  .step-dot.active .dot{background:var(--sun); border-color:var(--sun-deep); transform:scale(1.15);}
+  .step-dot span{font-size:9.5px; color:var(--slate); text-align:center; line-height:1.25;}
+  .step-dot.active span{color:var(--ink); font-weight:600;}
+
+  .stage{width:100%; max-width:1000px; display:flex; justify-content:center;}
+  .screen{display:none; width:100%; animation:fadeIn .35s ease;}
+  .screen.active{display:flex; justify-content:center;}
+  @keyframes fadeIn{from{opacity:0; transform:translateY(6px);} to{opacity:1; transform:none;}}
+
+  .scene-card{max-width:700px; background:var(--ink); color:#F3F0E4; border-radius:24px; padding:44px 40px; box-shadow:var(--shadow); position:relative; overflow:hidden;}
+  .scene-card::after{content:''; position:absolute; right:-60px; top:-60px; width:230px; height:230px; border-radius:50%; background:radial-gradient(circle, rgba(242,182,50,0.35), transparent 70%);}
+  .scene-eyebrow{font-family:'IBM Plex Mono',monospace; font-size:11.5px; letter-spacing:.14em; text-transform:uppercase; color:var(--sun); margin-bottom:14px;}
+  .scene-card h1{font-size:27px; line-height:1.28; font-weight:600; margin-bottom:16px;}
+  .scene-card p{font-size:15px; line-height:1.7; color:#D3D6DE; margin:0 0 10px; max-width:580px;}
+  .scene-facts{display:flex; gap:22px; margin-top:22px; flex-wrap:wrap;}
+  .scene-facts div{border-left:2px solid var(--sun); padding-left:12px;}
+  .scene-facts .num{font-family:'IBM Plex Mono',monospace; font-size:16px; color:#fff;}
+  .scene-facts .lbl{font-size:11px; color:#AEB4C2; margin-top:2px;}
+
+  .btn{font-family:'Inter',sans-serif; font-weight:600; font-size:14px; border:none; border-radius:999px; padding:13px 26px; cursor:pointer; transition:transform .15s ease, box-shadow .15s ease;}
+  .btn:active{transform:scale(.97);} .btn:disabled{opacity:.4; cursor:not-allowed;}
+  .btn-primary{background:var(--sun); color:var(--ink-2);}
+  .btn-primary:hover:not(:disabled){box-shadow:0 8px 20px rgba(242,182,50,0.4);}
+  .btn-dark{background:var(--ink); color:#fff;}
+  .btn-outline{background:#fff; color:var(--ink); border:1.5px solid var(--ink);}
+  .btn-danger-outline{background:#fff; color:var(--danger); border:1.5px solid var(--danger);}
+  .btn-sm{padding:8px 14px; font-size:12.5px;}
+  .scene-card .btn-primary{margin-top:28px;}
+  .full-btn{width:100%; margin-top:14px;}
+  .btn-row{display:flex; gap:10px; flex-wrap:wrap; margin-top:14px;}
+  .btn-row .btn{flex:1; min-width:200px;}
+
+  .portal{width:100%; max-width:940px; background:var(--paper); border:1px solid var(--rule); border-radius:20px; box-shadow:var(--shadow); overflow:hidden;}
+  .portal-header{background:var(--ink); color:#fff; padding:18px 26px; display:flex; justify-content:space-between; align-items:center; border-bottom:3px solid var(--sun); flex-wrap:wrap; gap:10px;}
+  .portal-header h2{font-size:18px; font-weight:600;}
+  .portal-header .sub{font-size:11.5px; color:#BFC5D2; margin-top:3px;}
+  .tags{display:flex; gap:6px; flex-wrap:wrap;}
+  .layer-tag{font-family:'IBM Plex Mono',monospace; font-size:10px; letter-spacing:.05em; text-transform:uppercase; color:var(--sun); background:rgba(242,182,50,0.14); border:1px solid rgba(242,182,50,0.45); padding:3px 9px; border-radius:999px; white-space:nowrap;}
+  .sys-tag{font-family:'IBM Plex Mono',monospace; font-size:10px; letter-spacing:.04em; color:#fff; background:rgba(255,255,255,0.1); border:1px solid rgba(255,255,255,0.3); padding:3px 9px; border-radius:999px; white-space:nowrap;}
+  .portal-body{padding:26px 30px;}
+  .req-line{font-size:13px; color:var(--slate); margin-bottom:16px; line-height:1.6;}
+  .req-line b{color:var(--ink);}
+  .rq{display:inline-block; font-family:'IBM Plex Mono',monospace; font-size:10px; color:var(--info); background:var(--info-bg); padding:2px 8px; border-radius:999px; margin-bottom:12px;}
+  .two-col{display:grid; grid-template-columns:1fr 1fr; gap:22px;}
+  .section-label{font-size:11px; text-transform:uppercase; letter-spacing:.06em; color:var(--slate); font-weight:600; margin:4px 0 8px;}
+
+  .kv{display:flex; justify-content:space-between; font-size:13px; padding:8px 0; border-bottom:1px dashed var(--rule); gap:14px;}
+  .kv span:first-child{color:var(--slate);}
+  .kv span:last-child{font-weight:600; color:var(--ink); text-align:right;}
+  .pill{display:inline-block; font-size:11px; font-weight:700; padding:3px 10px; border-radius:999px;}
+  .pill.ok{background:var(--verified-bg); color:var(--verified);}
+  .pill.warn{background:#FCF1D6; color:var(--sun-deep);}
+  .pill.bad{background:var(--danger-bg); color:var(--danger);}
+  .pill.info{background:var(--info-bg); color:var(--info);}
+
+  .check-item{display:flex; align-items:center; gap:14px; padding:12px 0; border-bottom:1px dashed var(--rule);}
+  .check-icon{width:26px; height:26px; border-radius:50%; border:2px solid var(--rule); flex-shrink:0; display:flex; align-items:center; justify-content:center; font-size:13px; color:transparent; transition:all .3s ease;}
+  .check-icon.ok{background:var(--verified); border-color:var(--verified); color:#fff;}
+  .check-icon.bad{background:var(--danger); border-color:var(--danger); color:#fff;}
+  .check-icon.run{border-color:var(--sun-deep); border-top-color:transparent; animation:spin .8s linear infinite;}
+  @keyframes spin{to{transform:rotate(360deg);}}
+  .check-main{flex:1; min-width:0;}
+  .check-main .t{font-size:14px; font-weight:600; color:var(--ink);}
+  .check-main .s{font-size:11.5px; color:var(--slate); margin-top:2px; line-height:1.45;}
+  .check-status{font-family:'IBM Plex Mono',monospace; font-size:11px; color:#B9B1A2; text-transform:uppercase; white-space:nowrap;}
+  .check-status.ok{color:var(--verified);} .check-status.bad{color:var(--danger);}
+
+  .panel{margin-top:18px; background:#fff; border:1px solid var(--rule); border-radius:12px; padding:16px 18px;}
+  .panel h4{font-family:'Inter',sans-serif; font-size:12px; text-transform:uppercase; letter-spacing:.05em; color:var(--slate); margin-bottom:10px;}
+  .panel .row{display:flex; justify-content:space-between; font-size:13px; padding:5px 0; gap:14px;}
+  .panel .row .v{font-weight:600; color:var(--ink); text-align:right;}
+  .panel .row .v.pass{color:var(--verified);}
+  .alert{margin-top:16px; border-radius:12px; padding:14px 16px; font-size:13px; line-height:1.55;}
+  .alert.bad{background:var(--danger-bg); border:1px solid #EFC3B8; color:#7A2A1B;}
+  .alert.good{background:var(--verified-bg); border:1px solid #BFE0CB; color:#1F5C3D;}
+  .alert.info{background:var(--info-bg); border:1px solid #C3D7EE; color:#1E4E80;}
+  .alert.warn{background:#FCF1D6; border:1px solid #EBD6A6; color:#6E4C0B;}
+  .alert > b:first-child{display:block; margin-bottom:3px;}
+
+  /* UGPass */
+  .ugp-chip{display:inline-flex; align-items:center; gap:6px; font-family:'IBM Plex Mono',monospace; font-size:11px; font-weight:600; color:var(--ink); background:#fff; border:1.5px solid var(--ink); border-radius:6px; padding:3px 8px;}
+  .ugp-chip i{font-style:normal; width:8px; height:8px; border-radius:50%; background:var(--verified);}
+  .sign-layout{display:grid; grid-template-columns:1fr 280px; gap:22px; align-items:start;}
+  .signer{display:flex; align-items:center; gap:12px; background:#fff; border:1px solid var(--rule); border-radius:12px; padding:12px 14px; margin-bottom:10px;}
+  .signer .num{width:26px; height:26px; border-radius:50%; background:var(--paper-2); color:var(--ink); font-weight:700; font-size:12px; display:flex; align-items:center; justify-content:center; flex-shrink:0;}
+  .signer.done .num{background:var(--verified); color:#fff;}
+  .signer .who{flex:1; min-width:0;}
+  .signer .who b{display:block; font-size:13.5px; color:var(--ink);}
+  .signer .who span{font-size:11.5px; color:var(--slate);}
+  .signer .st{font-size:11px;}
+  .mini-phone{background:var(--ink-2); border-radius:28px; padding:10px; box-shadow:var(--shadow);}
+  .mini-screen{background:#fff; border-radius:20px; min-height:360px; padding:16px 14px; font-size:12.5px;}
+  .mini-top{display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;}
+  .mini-top b{font-family:'IBM Plex Mono',monospace; font-size:12px; color:var(--ink);}
+  .req-card{border:1px solid var(--rule); border-radius:12px; padding:12px; line-height:1.5;}
+  .req-card .lbl{font-size:10px; text-transform:uppercase; letter-spacing:.05em; color:var(--slate);}
+  .req-card .val{font-weight:600; color:var(--ink); margin-bottom:6px;}
+  .face{width:74px; height:74px; margin:14px auto 8px; border-radius:50%; border:3px dashed var(--sun-deep); display:flex; align-items:center; justify-content:center; position:relative;}
+  .face svg{width:40px; height:40px; stroke:var(--ink); fill:none; stroke-width:1.6;}
+  .face.scanning{animation:spin 1.2s linear infinite;}
+  .face.ok{border:3px solid var(--verified); background:var(--verified-bg);}
+  .face.ok svg{stroke:var(--verified);}
+  .mini-note{font-size:11px; color:var(--slate); text-align:center;}
+  .doc{background:#fff; border:1px solid var(--rule); border-radius:10px; padding:18px 20px; font-size:12.5px; line-height:1.6; position:relative;}
+  .doc h4{font-family:'Fraunces',serif; font-size:15px; color:var(--ink); margin-bottom:4px;}
+  .doc .ref{font-family:'IBM Plex Mono',monospace; font-size:11px; color:var(--slate); margin-bottom:10px;}
+  .doc .clause{margin:6px 0;}
+  .doc .amt{font-weight:700; color:var(--ink); background:transparent; transition:background .3s;}
+  .doc .amt.tampered{background:#FDE2DC; color:var(--danger);}
+  .sig-block{display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin-top:14px;}
+  .sig{border-top:1px dashed var(--rule); padding-top:8px; font-size:10.5px; color:var(--slate); min-height:70px;}
+  .sig .sname{font-family:'Fraunces',serif; font-style:italic; font-size:14px; color:var(--ink);}
+  .sig .ok{color:var(--verified); font-weight:600;}
+  .eseal{display:inline-flex; align-items:center; justify-content:center; width:46px; height:46px; border-radius:50%; border:2px double var(--info); color:var(--info); font-size:8px; font-weight:700; text-align:center; line-height:1.1; margin-top:4px; transform:rotate(-10deg);}
+  .doc-foot{display:flex; gap:16px; align-items:center; margin-top:16px; padding-top:12px; border-top:1px solid var(--rule);}
+  .qr-box{width:120px; height:120px; flex-shrink:0; background:#fff; border:1px solid var(--rule); border-radius:6px; padding:5px;}
+  .qr-box svg{width:100%; height:100%; display:block;}
+  .doc-foot .t{font-size:11.5px; color:var(--slate); line-height:1.5;}
+  .caveat{font-size:11px; color:#6E4C0B; background:#FCF1D6; border:1px dashed #E3C57E; border-radius:8px; padding:8px 10px; margin-top:12px;}
+
+  /* Map */
+  .map-wrap{background:#fff; border:1px solid var(--rule); border-radius:12px; padding:10px;}
+  .map-wrap svg{width:100%; height:auto; display:block;}
+  .legend{display:flex; gap:14px; flex-wrap:wrap; font-size:11.5px; color:var(--slate); margin-top:8px;}
+  .legend span{display:inline-flex; align-items:center; gap:6px;}
+  .legend i{width:10px; height:10px; border-radius:50%; display:inline-block;}
+
+  /* Field app */
+  .field-layout{display:grid; grid-template-columns:300px 1fr; gap:24px; align-items:start;}
+  .app-phone{background:var(--ink-2); border-radius:32px; padding:10px; box-shadow:var(--shadow);}
+  .app-screen{background:#FBFAF6; border-radius:24px; min-height:520px; overflow:hidden;}
+  .app-bar{background:var(--ink); color:#fff; padding:12px 14px; font-size:12px; display:flex; justify-content:space-between; align-items:center;}
+  .app-bar b{font-family:'IBM Plex Mono',monospace;}
+  .signal{font-family:'IBM Plex Mono',monospace; font-size:10px; padding:2px 7px; border-radius:999px;}
+  .signal.on{background:var(--verified); color:#fff;} .signal.off{background:var(--danger); color:#fff;}
+  .app-body{padding:14px;}
+  .id-card{border-radius:12px; background:linear-gradient(135deg,#E9EEF6,#D9E2EF); border:1px solid #C9D4E4; padding:12px; font-size:11.5px;}
+  .id-card .t{font-size:9.5px; text-transform:uppercase; letter-spacing:.06em; color:var(--slate);}
+  .id-card .n{font-family:'IBM Plex Mono',monospace; font-size:15px; font-weight:600; color:var(--ink); margin-top:2px;}
+  .bio-box{display:flex; align-items:center; gap:14px; background:#fff; border:1px solid var(--rule); border-radius:12px; padding:12px 14px; margin-top:12px;}
+  .finger{width:54px; height:54px; border-radius:50%; background:var(--paper-2); display:flex; align-items:center; justify-content:center; flex-shrink:0; position:relative;}
+  .finger svg{width:32px; height:32px; stroke:var(--ink); fill:none; stroke-width:1.6; stroke-linecap:round;}
+  .finger.scanning::after{content:''; position:absolute; inset:-4px; border-radius:50%; border:3px solid var(--sun); border-top-color:transparent; animation:spin .9s linear infinite;}
+  .finger.matched{background:var(--verified-bg);} .finger.matched svg{stroke:var(--verified);}
+  .bio-text{flex:1; font-size:12px; color:var(--slate); line-height:1.45;}
+  .bio-text b{color:var(--ink); display:block; font-size:13px;}
+  .yesno{margin-top:12px; border-radius:12px; padding:14px; text-align:center; font-family:'Fraunces',serif; font-size:22px; font-weight:700;}
+  .yesno.yes{background:var(--verified-bg); color:var(--verified); border:2px solid var(--verified);}
+  .yesno small{display:block; font-family:'Inter',sans-serif; font-size:11px; font-weight:500; color:var(--slate); margin-top:4px;}
+  .not-recv{list-style:none; padding:0; margin:8px 0 0; font-size:12.5px;}
+  .not-recv li{padding:4px 0; display:flex; gap:8px; align-items:center;}
+  .not-recv li.no{color:#9A9FA8; text-decoration:line-through;}
+  .not-recv li.yes{color:var(--ink);}
+  .not-recv .m{width:16px; text-align:center; font-weight:700;}
+  .not-recv li.yes .m{color:var(--verified);} .not-recv li.no .m{color:#B7BCC4;}
+
+  /* Sync */
+  .queue{display:flex; align-items:center; gap:14px; background:#fff; border:1px solid var(--rule); border-radius:12px; padding:14px 16px; margin-top:14px;}
+  .queue .big{font-family:'Fraunces',serif; font-size:30px; font-weight:700; color:var(--ink); min-width:70px; text-align:center;}
+  .queue .txt{flex:1; font-size:12.5px; color:var(--slate); line-height:1.5;}
+  .progress{height:8px; background:var(--paper-2); border-radius:999px; overflow:hidden; margin-top:8px;}
+  .progress i{display:block; height:100%; width:0; background:var(--verified); transition:width .2s linear;}
+  .rec-card{background:#fff; border:1px solid var(--rule); border-radius:12px; padding:14px 16px;}
+
+  /* Online services / SMS */
+  .svc-grid{display:grid; grid-template-columns:repeat(2,1fr); gap:8px; margin-top:10px;}
+  .svc{border:1.5px solid var(--rule); background:#fff; border-radius:10px; padding:9px 10px; font-size:11.5px; color:var(--ink); cursor:pointer; text-align:left; font-family:'Inter',sans-serif;}
+  .svc.sel{border-color:var(--ink); background:#EEF1F6; font-weight:600;}
+  .sms{background:#fff; border-radius:14px 14px 14px 4px; padding:10px 12px; font-size:12.5px; line-height:1.5; box-shadow:0 2px 6px rgba(0,0,0,0.06); margin-bottom:9px; opacity:0; transform:translateY(6px); transition:all .4s ease;}
+  .sms.in{opacity:1; transform:none;}
+  .sms .time{font-size:10px; color:var(--slate); text-align:right; margin-top:3px;}
+  .timeline{position:relative; padding-left:22px;}
+  .tl{position:relative; padding:0 0 14px; font-size:13px;}
+  .tl::before{content:''; position:absolute; left:-17px; top:4px; width:12px; height:12px; border-radius:50%; background:var(--rule);}
+  .tl::after{content:''; position:absolute; left:-12px; top:18px; bottom:-2px; width:2px; background:var(--rule);}
+  .tl:last-child::after{display:none;}
+  .tl.done::before{background:var(--verified);}
+  .tl.ext.done::before{background:var(--sun-deep);}
+  .tl b{color:var(--ink);} .tl div{font-size:11.5px; color:var(--slate);}
+
+  /* Survey */
+  .q{background:#fff; border:1px solid var(--rule); border-radius:10px; padding:10px 12px; margin-bottom:8px; font-size:12px;}
+  .q .qt{font-weight:600; color:var(--ink); margin-bottom:6px;}
+  .opts{display:flex; gap:6px; flex-wrap:wrap;}
+  .opt{border:1px solid var(--rule); border-radius:999px; padding:4px 10px; font-size:11px; color:var(--slate); background:#fff;}
+  .opt.sel{background:var(--ink); color:#fff; border-color:var(--ink);}
+  .gauge-row{display:grid; grid-template-columns:120px 1fr 60px; gap:12px; align-items:center; font-size:12.5px; margin-bottom:10px;}
+  .gauge{height:16px; background:var(--paper-2); border-radius:4px; overflow:hidden;}
+  .gauge i{display:block; height:100%; width:0; transition:width 1s ease; border-radius:4px;}
+
+  /* Dashboard */
+  .kpis{display:grid; grid-template-columns:repeat(4,1fr); gap:12px;}
+  .kpi{background:#fff; border:1px solid var(--rule); border-radius:12px; padding:14px 16px;}
+  .kpi .n{font-family:'Fraunces',serif; font-size:24px; font-weight:700; color:var(--ink);}
+  .kpi .n.good{color:var(--verified);} .kpi .n.bad{color:var(--danger);}
+  .kpi .l{font-size:11.5px; color:var(--slate); margin-top:2px; line-height:1.4;}
+  .cov-row{display:grid; grid-template-columns:110px 1fr 46px; gap:10px; align-items:center; font-size:12.5px; margin-bottom:8px;}
+  .cov-track{height:14px; background:var(--paper-2); border-radius:4px; overflow:hidden;}
+  .cov-track i{display:block; height:100%; width:0; transition:width 1s ease; border-radius:4px;}
+  .cov-row .v{font-family:'IBM Plex Mono',monospace; font-size:11.5px; text-align:right; font-weight:600;}
+  table.pt{width:100%; border-collapse:collapse; font-size:12.5px;}
+  table.pt th{text-align:left; font-size:10.5px; text-transform:uppercase; letter-spacing:.05em; color:var(--slate); padding:6px 6px; border-bottom:1px solid var(--rule);}
+  table.pt td{padding:8px 6px; border-bottom:1px dashed var(--rule);}
+  table.pt td.num{font-family:'IBM Plex Mono',monospace; text-align:right;}
+  table.pt th.num{text-align:right;}
+  .push-row{display:flex; align-items:center; gap:12px; background:#fff; border:1px solid var(--rule); border-radius:12px; padding:12px 14px; margin-top:10px;}
+  .push-row .t{flex:1; font-size:12.5px; color:var(--slate);}
+  .push-row .t b{display:block; color:var(--ink); font-size:13.5px;}
+  .note{font-size:11px; color:var(--slate); margin-top:10px; font-style:italic;}
+
+  /* Outcome */
+  .outcome{max-width:720px; background:#fff; border:1px solid var(--rule); border-radius:20px; padding:30px; box-shadow:var(--shadow); text-align:center;}
+  .stamp{display:inline-block; border:4px solid var(--verified); color:var(--verified); font-family:'Fraunces',serif; font-weight:700; font-size:19px; text-transform:uppercase; letter-spacing:.05em; padding:12px 22px; border-radius:10px; transform:rotate(-6deg) scale(0.6); opacity:0; margin-bottom:20px;}
+  .stamp.show{animation:stampIn .5s cubic-bezier(.2,1.4,.4,1) forwards;}
+  @keyframes stampIn{to{opacity:1; transform:rotate(-6deg) scale(1);}}
+  .chain{display:grid; grid-template-columns:repeat(5,1fr); gap:8px; text-align:left; margin:6px 0 20px;}
+  .chain div{background:var(--paper); border:1px solid var(--rule); border-radius:10px; padding:10px; font-size:11.5px; color:var(--slate); line-height:1.4;}
+  .chain b{display:block; color:var(--ink); font-size:12.5px; margin-bottom:3px;}
+  .closing-line{font-family:'Fraunces',serif; font-size:19px; color:var(--ink); line-height:1.5;}
+
+  .nav-controls{position:fixed; bottom:0; left:0; right:0; background:#fff; border-top:1px solid var(--rule); display:flex; justify-content:center; gap:14px; padding:14px 16px; z-index:20;}
+  .nav-controls button{font-family:'Inter',sans-serif; font-weight:600; font-size:13.5px; padding:11px 24px; border-radius:999px; cursor:pointer; border:1.5px solid var(--ink); background:#fff; color:var(--ink);}
+  .nav-controls .primary{background:var(--ink); color:#fff;}
+  .nav-controls button:disabled{opacity:.35; cursor:not-allowed;}
+
+  @media (max-width:820px){
+    .two-col,.sign-layout,.field-layout{grid-template-columns:1fr;}
+    .kpis{grid-template-columns:1fr 1fr;}
+    .chain{grid-template-columns:1fr 1fr;}
+    .sig-block{grid-template-columns:1fr;}
+    .portal-body{padding:20px;}
+    .step-dot span{display:none;}
+  }
+  @media (max-width:480px){
+    body{padding:14px 0 90px;}
+    .brandbar,#infoPanel{padding-left:16px; padding-right:16px;}
+    .scene-card{margin:0 12px; padding:32px 22px;}
+    .portal{border-radius:0; border-left:none; border-right:none;}
+    .chain{grid-template-columns:1fr;}
+    .doc-foot{flex-direction:column; align-items:flex-start;}
+  }
+  @media (prefers-reduced-motion: reduce){ *{animation-duration:0.01ms !important; transition-duration:0.01ms !important;} }
+</style>
+</head>
+<body>
+
+<div class="brandbar">
+  <div class="lockup">
+    <div class="seal">RP</div>
+    <div>
+      <strong>RPCMS — Refugee Partnership Coordination &amp; Monitoring System</strong>
+      <span>Office of the Prime Minister · Department of Refugees · one season in Bidibidi</span>
+    </div>
+  </div>
+  <button id="infoToggle">ⓘ What's real vs. mocked</button>
+</div>
+
+<div id="infoPanel">
+  <b>What's real in this build.</b> The MoU is signed in your browser with real <code>ECDSA P-256</code> keys (one per signer and per organisation e-Seal), and the MoU's QR code carries the document hash and all signatures. "Verify QR" re-checks them live, and editing the MoU breaks verification. Everything else is simulated with representative data:
+  <ul>
+    <li><b>URSB, NGO Bureau</b> — partner registration and permit checks.</li>
+    <li><b>UGPass (NITA-U)</b> — signing requests, biometric confirmation, organisation e-Seals. Organisation onboarding for NGOs is shown as assumed, subject to NITA-U confirmation.</li>
+    <li><b>UNHCR ProGres v4</b> — authentication only: a Yes/No answer. No eKYC and no data sharing, because refugees have not consented to their ProGres data being shared. Refugee ID renewal is carried out in ProGres v4; RPCMS only flags expiry, books the appointment and informs the refugee.</li>
+    <li><b>Assistance</b> — partners give assistance through their own channels; RPCMS records and tracks it, and does not make payments.</li>
+    <li><b>AMP, NIMES</b> — funding link and national reporting.</li>
+  </ul>
+  People, the NGOs, IDs, amounts and indicator values are for demonstration only.
+</div>
+
+<div class="stepper" id="stepper"></div>
+
+<div class="stage">
+
+  <!-- 0 Scene -->
+  <section class="screen" data-step="0">
+    <div class="scene-card">
+      <div class="scene-eyebrow">RPCMS · Bidibidi settlement, Yumbe</div>
+      <h1>Many partners serve Bidibidi. Until now, none of them could see what the others were doing.</h1>
+      <p>Mary Poni, 34, fled Yei with her four children and has lived in Bidibidi Zone 3 since 2017. Government, UN agencies and NGOs all support households like hers — each with its own spreadsheet. Some families receive the same help twice, others are missed, and reports reach Kampala months late.</p>
+      <p>Follow one partner and one refugee through a season on RPCMS: a compliant partner, a digitally signed MoU, beneficiaries authenticated against <b style="color:#fff;">UNHCR ProGres v4</b>, assistance recorded once, and results counted nationally.</p>
+      <div class="scene-facts">
+        <div><div class="num">Nile Hope Uganda</div><div class="lbl">partner NGO</div></div>
+        <div><div class="num">Zone 3</div><div class="lbl">Bidibidi, Yumbe</div></div>
+        <div><div class="num">UGX 1.2 bn</div><div class="lbl">cash-for-food project</div></div>
+        <div><div class="num">6 systems</div><div class="lbl">ProGres v4 · UGPass · URSB · NGO Bureau · AMP · NIMES</div></div>
+      </div>
+      <button class="btn btn-primary" onclick="go(1)">Begin demo →</button>
+    </div>
+  </section>
+
+  <!-- 1 Partner compliance -->
+  <section class="screen" data-step="1">
+    <div class="portal">
+      <div class="portal-header">
+        <div><h2>Partner Registration — Nile Hope Uganda</h2><div class="sub">RPCMS partner portal · application PRT-2026-0187 · 04 Feb 2026</div></div>
+        <div class="tags"><span class="sys-tag">URSB</span><span class="sys-tag">NGO Bureau</span></div>
+      </div>
+      <div class="portal-body">
+        <span class="rq">Partner Verification &amp; Compliance Management</span>
+        <div class="req-line">Nile Hope applies to run a cash-for-food project in Bidibidi. Instead of an officer checking photocopied certificates, RPCMS verifies the organisation directly with the <b>Uganda Registration Services Bureau</b> and the <b>NGO Bureau</b>.</div>
+        <div class="two-col">
+          <div>
+            <div class="section-label">Application</div>
+            <div class="kv"><span>Organisation</span><span>Nile Hope Uganda</span></div>
+            <div class="kv"><span>URSB registration no.</span><span class="mono">80020003318742</span></div>
+            <div class="kv"><span>NGO Bureau permit no.</span><span class="mono">NGO/PMT/2025/4418</span></div>
+            <div class="kv"><span>Proposed area</span><span>Bidibidi Zones 3 &amp; 4, Yumbe</span></div>
+            <div class="kv"><span>Sector</span><span>Food security · livelihoods</span></div>
+            <div class="kv"><span>Country Director</span><span>Dr. Samuel Okello</span></div>
+          </div>
+          <div>
+            <div class="section-label">Automated checks</div>
+            <div id="compList"></div>
+          </div>
+        </div>
+        <div class="alert good hidden" id="compOk"><b>✓ Partner approved as compliant.</b>Profile created. Permit expiry (31 Dec 2027) is monitored and the partner is alerted 60 days before renewal.</div>
+        <button class="btn btn-primary full-btn hidden" id="compNext" onclick="go(2)">Prepare the MoU →</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2 UGPass e-MoU -->
+  <section class="screen" data-step="2">
+    <div class="portal">
+      <div class="portal-header">
+        <div><h2>e-MoU — Signed with UGPass</h2><div class="sub">MoU OPM/DoR/NHU/2026/014 · approval workflow</div></div>
+        <div class="tags"><span class="sys-tag">UGPass · NITA-U</span></div>
+      </div>
+      <div class="portal-body">
+        <span class="rq">eSignature &amp; Digital Document Authentication</span>
+        <div class="req-line">Each signatory receives a signing request in their <b>UGPass</b> app, confirms with fingerprint or face, and signs <b>on behalf of their organisation</b>. Each organisation's <b>e-Seal</b> is added. The signed MoU carries a QR code anyone can verify.</div>
+        <div class="sign-layout">
+          <div>
+            <div id="signerList"></div>
+            <button class="btn btn-dark full-btn" id="signBtn" onclick="signNext()">Send signing request to signatory 1 →</button>
+
+            <div class="doc hidden" id="mouDoc" style="margin-top:18px;">
+              <h4>Memorandum of Understanding</h4>
+              <div class="ref">OPM/DoR/NHU/2026/014 · Office of the Prime Minister (Department of Refugees) and Nile Hope Uganda</div>
+              <div class="clause">1. Nile Hope Uganda will deliver monthly cash-for-food assistance to eligible refugee households in Bidibidi Zones 3 and 4, Yumbe District.</div>
+              <div class="clause">2. Total project value: <span class="amt" id="mouAmt">UGX 1,200,000,000</span>, funded under AMP record AMP-UG-2026-00731.</div>
+              <div class="clause">3. Every beneficiary is authenticated against UNHCR ProGres v4 before assistance, and every distribution is recorded in RPCMS.</div>
+              <div class="clause">4. Period: 01 Mar 2026 – 28 Feb 2027.</div>
+              <div class="sig-block" id="sigBlock"></div>
+              <div class="doc-foot">
+                <div class="qr-box" id="mouQR"></div>
+                <div class="t"><b style="color:var(--ink);">UGPass verification QR</b><br>Contains the document fingerprint (SHA-256), 3 personal signatures and 2 organisation e-Seals. Scan with the UGPass app or verify on the UGPass portal.
+                  <div class="btn-row" style="margin-top:8px;">
+                    <button class="btn btn-dark btn-sm" onclick="verifyMou()">Verify QR</button>
+                    <button class="btn btn-danger-outline btn-sm" onclick="tamperMou()">Tamper: change the amount</button>
+                  </div>
+                  <div id="mouVerify" style="margin-top:8px; font-size:12.5px; font-weight:600;"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div>
+            <div class="mini-phone">
+              <div class="mini-screen" id="ugpScreen"></div>
+            </div>
+            <div class="caveat">Assumption: NGOs can onboard to UGPass as organisations (organisation onboarding and e-Seals are listed UGPass services). To be confirmed with NITA-U.</div>
+          </div>
+        </div>
+        <div class="alert info hidden" id="mouTime"><b>Paper route vs. UGPass</b>Paper e-MoU: printed, carried between Bidibidi, Arua and Kampala for signatures — typically weeks. UGPass: all three signatures and both e-Seals in <b>52 minutes</b>, with a full audit trail.</div>
+        <button class="btn btn-primary full-btn hidden" id="mouNext" onclick="go(3)">Register the project →</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3 Project, AMP, GIS -->
+  <section class="screen" data-step="3">
+    <div class="portal">
+      <div class="portal-header">
+        <div><h2>Project Registration, Funding &amp; Map</h2><div class="sub">PRJ-BDB-2026-022 · Cash-for-Food, Bidibidi Zones 3–4</div></div>
+        <div class="tags"><span class="sys-tag">AMP · MoFPED</span><span class="sys-tag">GIS</span></div>
+      </div>
+      <div class="portal-body">
+        <span class="rq">Financial &amp; Aid Tracking (AMP) · GIS &amp; Geo-referenced Monitoring</span>
+        <div class="two-col">
+          <div>
+            <div class="section-label">Linked to the Aid Management Platform</div>
+            <div class="kv"><span>AMP record</span><span class="mono">AMP-UG-2026-00731</span></div>
+            <div class="kv"><span>Donor</span><span>West Nile Resilience Fund</span></div>
+            <div class="kv"><span>Commitment</span><span>UGX 1,200,000,000</span></div>
+            <div class="kv"><span>Disbursed to partner</span><span>UGX 300,000,000 (Q1)</span></div>
+            <div class="kv"><span>Target households</span><span>1,800</span></div>
+            <div class="kv"><span>Household rate</span><span>UGX 150,000 / month</span></div>
+            <div class="req-line" style="margin-top:12px; font-size:12px;">AMP tracks money coming into the country. RPCMS tracks what that money delivers on the ground — and sends expenditure back to AMP.</div>
+            <div class="alert warn"><b>⚠ Overlap spotted before spending</b>West Nile Relief Partners already run cash transfers at Zone 4, Point B. Nile Hope's Zone 4 point was moved to Point C to reach unserved villages.</div>
+          </div>
+          <div>
+            <div class="section-label">Bidibidi — service points</div>
+            <div class="map-wrap">
+              <svg viewBox="0 0 360 290" aria-label="Map of Bidibidi zones and service points">
+                <rect x="0" y="0" width="360" height="290" fill="#F4F1E8"/>
+                <path d="M20 40 L140 20 L170 110 L60 140 Z" fill="#E4E9D8" stroke="#B9C2A3"/>
+                <path d="M140 20 L300 30 L310 120 L170 110 Z" fill="#DDE6D2" stroke="#B9C2A3"/>
+                <path d="M60 140 L170 110 L190 220 L40 250 Z" fill="#E9E3CF" stroke="#C9B98E" stroke-width="2"/>
+                <path d="M170 110 L310 120 L330 230 L190 220 Z" fill="#E9E3CF" stroke="#C9B98E" stroke-width="2"/>
+                <path d="M40 250 L190 220 L330 230 L320 280 L30 285 Z" fill="#E4E9D8" stroke="#B9C2A3"/>
+                <path d="M0 200 C 60 190, 110 205, 150 180 S 250 150, 360 170" stroke="#9CC3DA" stroke-width="4" fill="none"/>
+                <text x="70" y="75" font-size="12" fill="#5B6472" font-family="Inter">Zone 1</text>
+                <text x="220" y="70" font-size="12" fill="#5B6472" font-family="Inter">Zone 2</text>
+                <text x="90" y="205" font-size="13" fill="#1F2F4A" font-weight="700" font-family="Inter">Zone 3</text>
+                <text x="245" y="205" font-size="13" fill="#1F2F4A" font-weight="700" font-family="Inter">Zone 4</text>
+                <text x="150" y="268" font-size="12" fill="#5B6472" font-family="Inter">Zone 5</text>
+                <circle cx="120" cy="160" r="8" fill="#F2B632" stroke="#131E33" stroke-width="2"/><text x="132" y="164" font-size="10" fill="#131E33" font-family="Inter">NH · Point A</text>
+                <circle cx="255" cy="150" r="7" fill="#2B6CB0"/><text x="266" y="154" font-size="10" fill="#2B6CB0" font-family="Inter">WNRP · Point B</text>
+                <circle id="nhB" cx="250" cy="153" r="8" fill="none" stroke="#B3402E" stroke-width="2" stroke-dasharray="3 2"/>
+                <circle cx="292" cy="178" r="8" fill="#F2B632" stroke="#131E33" stroke-width="2"/><text x="303" y="182" font-size="10" fill="#131E33" font-family="Inter">NH · Pt C</text>
+                <path d="M258 157 L284 174" stroke="#B3402E" stroke-width="1.5" marker-end="url(#arr)"/>
+                <defs><marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#B3402E"/></marker></defs>
+                <rect x="60" y="95" width="10" height="10" fill="#2F855A"/><text x="74" y="104" font-size="10" fill="#2F855A" font-family="Inter">Health centre</text>
+                <rect x="200" y="85" width="10" height="10" fill="#2F855A"/><text x="214" y="94" font-size="10" fill="#2F855A" font-family="Inter">School</text>
+              </svg>
+            </div>
+            <div class="legend"><span><i style="background:#F2B632; border:1.5px solid #131E33;"></i>Nile Hope (planned)</span><span><i style="background:#2B6CB0;"></i>Other partner</span><span><i style="background:#2F855A; border-radius:2px;"></i>Facility</span></div>
+          </div>
+        </div>
+        <button class="btn btn-primary full-btn" onclick="go(4)">Distribution day, Zone 3 →</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 4 ProGres auth -->
+  <section class="screen" data-step="4">
+    <div class="portal">
+      <div class="portal-header">
+        <div><h2>Beneficiary Authentication — UNHCR ProGres v4</h2><div class="sub">RPCMS field app · Zone 3, Point A · 05 Mar 2026 · Field officer Emmanuel Taban</div></div>
+        <div class="tags"><span class="sys-tag">UNHCR ProGres v4</span><span class="layer-tag">Authentication only</span></div>
+      </div>
+      <div class="portal-body">
+        <span class="rq">Beneficiary Verification &amp; Tracking</span>
+        <div class="field-layout">
+          <div class="app-phone">
+            <div class="app-screen">
+              <div class="app-bar"><b>RPCMS Field</b><span class="signal on">3G · online</span></div>
+              <div class="app-body">
+                <div class="id-card"><div class="t">Refugee ID presented</div><div class="n">UGA-00423318</div><div style="margin-top:6px; color:var(--slate);">ProGres individual ID · scanned from card · valid to 31 Oct 2026</div></div>
+                <div class="bio-box">
+                  <div class="finger" id="pgFinger"><svg viewBox="0 0 24 24"><circle cx="12" cy="10" r="3.5"/><path d="M6 19c1.2-3 3.4-4.5 6-4.5s4.8 1.5 6 4.5"/><path d="M3 7V4h3M21 7V4h-3M3 17v3h3M21 17v3h-3"/></svg></div>
+                  <div class="bio-text" id="pgText"><b>Biometric check</b>Face or fingerprint, as supported by ProGres v4</div>
+                </div>
+                <button class="btn btn-dark full-btn" id="pgBtn" onclick="doProgres()">Authenticate with ProGres v4</button>
+                <div id="pgResult" class="hidden">
+                  <div class="yesno yes">YES<small>Holder of UGA-00423318 · record active</small></div>
+                  <div style="font-size:10.5px; color:var(--slate); margin-top:8px; text-align:center;" class="mono">ref PGV4-AUTH-20260305-9A61C2</div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div>
+            <div class="alert info" style="margin-top:0;"><b>Authentication only — no data sharing</b>Refugees have not given consent for their ProGres data to be shared, so ProGres v4 does <b>not</b> provide eKYC. RPCMS sends the ProGres ID from the card scan and a biometric capture (face or fingerprint, as supported by ProGres v4), and ProGres answers one question: <i>is this person the holder of this ID, and is the record active?</i></div>
+            <div class="panel">
+              <h4>What RPCMS receives from ProGres v4</h4>
+              <ul class="not-recv">
+                <li class="yes"><span class="m">✓</span>Yes / No authentication result</li>
+                <li class="yes"><span class="m">✓</span>Transaction reference and time</li>
+                <li class="no"><span class="m">–</span>Name</li>
+                <li class="no"><span class="m">–</span>Photograph</li>
+                <li class="no"><span class="m">–</span>Date of birth, sex</li>
+                <li class="no"><span class="m">–</span>Household size and members</li>
+                <li class="no"><span class="m">–</span>Nationality, legal status details</li>
+                <li class="no"><span class="m">–</span>Protection and case history</li>
+              </ul>
+            </div>
+            <div class="panel hidden" id="entPanel">
+              <h4>Entitlement — from Nile Hope's approved distribution list in RPCMS</h4>
+              <div class="row"><span>Listed ProGres ID</span><span class="v mono">UGA-00423318</span></div>
+              <div class="row"><span>Beneficiary (as listed by partner)</span><span class="v">Mary Poni · household of 5</span></div>
+              <div class="row"><span>Cycle</span><span class="v">March 2026</span></div>
+              <div class="row"><span>Amount</span><span class="v">UGX 150,000</span></div>
+            </div>
+          </div>
+        </div>
+        <button class="btn btn-primary full-btn hidden" id="pgNext" onclick="go(5)">Check for double dipping →</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 5 Double dipping -->
+  <section class="screen" data-step="5">
+    <div class="portal">
+      <div class="portal-header">
+        <div><h2>Duplicate Assistance Check</h2><div class="sub">Shared RPCMS assistance repository · all partners · all settlements</div></div>
+        <div class="tags"><span class="layer-tag">Before every handover</span></div>
+      </div>
+      <div class="portal-body">
+        <span class="rq">Refugee Assistance Tracking &amp; Accountability · prevention of double dipping</span>
+        <div class="req-line">Every partner records assistance in RPCMS against the ProGres ID. Before a partner hands over assistance, RPCMS checks whether the same household has already received the <b>same type of assistance</b> in the same cycle from <b>anyone</b>.</div>
+        <div class="two-col">
+          <div>
+            <div class="section-label">Mary Poni · UGA-00423318</div>
+            <div id="ddList1"></div>
+          </div>
+          <div>
+            <div class="section-label">Next in queue · UGA-00419907</div>
+            <div id="ddList2"></div>
+          </div>
+        </div>
+        <div class="alert good hidden" id="ddOk"><b>✓ Mary: no duplicate found.</b>No other cash-for-food assistance recorded for this household in March 2026. Nile Hope can proceed with its handover.</div>
+        <div class="alert bad hidden" id="ddBad"><b>✕ UGA-00419907: duplicate flagged.</b>West Nile Relief Partners recorded UGX 150,000 cash-for-food for this household on 02 Mar 2026 (ref DST-WNRP-0302-0188). Nile Hope is advised not to issue, and the case is referred to the settlement commandant. <b>UGX 150,000 duplicate avoided.</b></div>
+        <button class="btn btn-primary full-btn hidden" id="ddNext" onclick="go(6)">Hand over and record →</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 6 Handover & sync -->
+  <section class="screen" data-step="6">
+    <div class="portal">
+      <div class="portal-header">
+        <div><h2>Handover Recorded &amp; Synced</h2><div class="sub">RPCMS field app · Zone 3, Point A → Bidibidi base camp</div></div>
+        <div class="tags"><span class="sys-tag">Offline-first</span><span class="sys-tag">GPS</span></div>
+      </div>
+      <div class="portal-body">
+        <span class="rq">Field Activity Data Capture · offline capability · real-time synchronisation</span>
+        <div class="two-col">
+          <div class="rec-card">
+            <div class="section-label">Distribution record</div>
+            <div class="kv"><span>Record</span><span class="mono">DST-NHU-0305-00214</span></div>
+            <div class="kv"><span>ProGres ID</span><span class="mono">UGA-00423318</span></div>
+            <div class="kv"><span>ProGres auth ref</span><span class="mono" style="font-size:11px;">PGV4-AUTH-…9A61C2</span></div>
+            <div class="kv"><span>Assistance given by partner</span><span>Cash-for-food · UGX 150,000</span></div>
+            <div class="kv"><span>Recorded by</span><span>Nile Hope Uganda (partner)</span></div>
+            <div class="kv"><span>GPS</span><span class="mono">3.4719° N, 31.3547° E</span></div>
+            <div class="kv"><span>Time</span><span>05 Mar 2026 · 11:42 EAT</span></div>
+            <div class="kv"><span>Officer</span><span>Emmanuel Taban</span></div>
+          </div>
+          <div>
+            <div class="alert warn" style="margin-top:0;"><b>Connectivity note</b>ProGres authentication needs a connection, so Point A uses mobile data. When the signal drops after authentication, records are stored securely on the phone and synced later — nothing is typed up from paper.</div>
+            <div class="queue">
+              <div class="big" id="qCount">214</div>
+              <div class="txt"><b style="color:var(--ink);" id="qTitle">Records waiting to sync</b><br><span id="qSub">Signal lost on the way back from Point A.</span>
+                <div class="progress"><i id="qBar"></i></div>
+              </div>
+            </div>
+            <button class="btn btn-dark full-btn" id="syncBtn" onclick="doSync()">Reach base camp — reconnect &amp; sync</button>
+            <div class="panel hidden" id="syncDone">
+              <h4>Settlement dashboard — updated</h4>
+              <div class="row"><span>Zone 3 handovers recorded today</span><span class="v">214</span></div>
+              <div class="row"><span>Flagged as duplicates</span><span class="v">3</span></div>
+              <div class="row"><span>Assistance value recorded</span><span class="v">UGX 32,100,000</span></div>
+              <div class="row"><span>Sync time</span><span class="v pass">14 s · via message broker</span></div>
+            </div>
+          </div>
+        </div>
+        <button class="btn btn-primary full-btn hidden" id="syncNext" onclick="go(7)">RPCMS flags Mary's ID expiry →</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 7 Online services -->
+  <section class="screen" data-step="7">
+    <div class="portal">
+      <div class="portal-header">
+        <div><h2>Online Refugee Services — ID Renewal Reminder</h2><div class="sub">RPCMS self-service portal · Bidibidi service centre · 22 Sep 2026</div></div>
+        <div class="tags"><span class="sys-tag">UNHCR ProGres v4</span><span class="sys-tag">SMS</span></div>
+      </div>
+      <div class="portal-body">
+        <span class="rq">Online Refugee Support Services · Automated Communication &amp; Service Delivery</span>
+        <div class="field-layout">
+          <div class="app-phone">
+            <div class="app-screen">
+              <div class="app-bar"><b>Refugee Services</b><span class="signal on">online</span></div>
+              <div class="app-body" id="svcBody">
+                <div class="section-label">1 · Confirm who you are</div>
+                <div class="id-card"><div class="t">ProGres ID</div><div class="n">UGA-00423318</div></div>
+                <button class="btn btn-dark full-btn" id="svcAuthBtn" onclick="svcAuth()">Authenticate with ProGres v4</button><div style="font-size:10.5px; color:var(--slate); margin-top:6px; text-align:center;">Method as supported by ProGres v4 · assisted by service-centre clerk</div>
+                <div id="svcAuthOk" class="hidden" style="margin-top:10px;"><span class="pill ok">ProGres v4: YES</span> <span style="font-size:11px; color:var(--slate);">no personal data returned</span></div>
+                <div id="svcPick" class="hidden" style="margin-top:12px;">
+                  <div class="section-label">2 · Choose a service</div>
+                  <div class="svc-grid">
+                    <button class="svc sel">ID renewal appointment</button>
+                    <button class="svc">Family Attestation</button>
+                    <button class="svc">Asylum Seeker Certificate</button>
+                    <button class="svc">RSD interview</button>
+                  </div>
+                  <button class="btn btn-primary full-btn" id="svcSubmit" onclick="svcSubmit()">Book renewal appointment</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div>
+            <div class="req-line">The refugee ID card scanned at March's distribution showed it <b>expires on 31 Oct 2026</b>. RPCMS <b>flags the upcoming expiry and informs Mary</b>, and she books a renewal appointment. The renewal itself is done by OPM <b>in UNHCR ProGres v4</b>, the refugee registry — not in RPCMS.</div>
+            <div class="section-label">Request REQ-BDB-2026-11842</div>
+            <div class="timeline" id="svcTimeline">
+              <div class="tl"><b>Expiry flagged &amp; Mary informed</b> <span class="pill info">RPCMS</span><div>22 Sep · ID valid to 31 Oct 2026</div></div>
+              <div class="tl"><b>Renewal appointment booked</b> <span class="pill info">RPCMS</span><div>14 Oct, 10:00 · OPM office Bidibidi · reminder sent</div></div>
+              <div class="tl ext"><b>Card renewed in UNHCR ProGres v4</b> <span class="pill warn">Outside RPCMS</span><div>14 Oct · by the OPM registration officer in ProGres v4</div></div>
+              <div class="tl"><b>Request closed &amp; Mary informed</b> <span class="pill info">RPCMS</span><div>14 Oct · status updated by the OPM officer — no data received from ProGres v4</div></div>
+            </div>
+            <div class="caveat" style="margin:0 0 12px;">Design assumption: with authentication-only integration, ProGres v4 does not notify RPCMS when a renewal is done. The OPM officer closes the request in RPCMS (or a minimal done/not-done status feed is agreed with UNHCR).</div>
+            <div class="section-label" style="margin-top:6px;">SMS to Mary</div>
+            <div id="smsList">
+              <div class="sms">OPM Refugees: Your refugee ID expires on 31 Oct 2026. Please book a renewal appointment at the Bidibidi service centre.<div class="time">22 Sep</div></div>
+              <div class="sms">Renewal appointment booked: 14 Oct, 10:00, OPM office Bidibidi. Bring your current ID. Ref REQ-BDB-2026-11842.<div class="time">22 Sep</div></div>
+              <div class="sms">Reminder: your ID renewal appointment is tomorrow at 10:00.<div class="time">13 Oct</div></div>
+              <div class="sms">Your refugee ID renewal is complete. Thank you for visiting OPM Bidibidi.<div class="time">14 Oct</div></div>
+            </div>
+          </div>
+        </div>
+        <button class="btn btn-primary full-btn hidden" id="svcNext" onclick="go(8)">Household self-reliance survey →</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 8 Survey -->
+  <section class="screen" data-step="8">
+    <div class="portal">
+      <div class="portal-header">
+        <div><h2>Self-Reliance Survey</h2><div class="sub">RPCMS mobile survey · Round 2 · Zone 3 · works fully offline</div></div>
+        <div class="tags"><span class="sys-tag">Offline</span><span class="sys-tag">NDP IV indicators</span></div>
+      </div>
+      <div class="portal-body">
+        <span class="rq">Automated Surveys &amp; Data Collection</span>
+        <div class="field-layout">
+          <div class="app-phone">
+            <div class="app-screen">
+              <div class="app-bar"><b>Survey · SR-R2</b><span class="signal off">offline</span></div>
+              <div class="app-body">
+                <div class="q"><div class="qt">Main source of household food this month</div><div class="opts"><span class="opt">Assistance only</span><span class="opt sel">Own production + assistance</span><span class="opt">Market income</span></div></div>
+                <div class="q"><div class="qt">Does the household earn income?</div><div class="opts"><span class="opt">No</span><span class="opt sel">Yes — vegetable sales</span></div></div>
+                <div class="q"><div class="qt">Children in school</div><div class="opts"><span class="opt">0</span><span class="opt">1–2</span><span class="opt sel">3–4</span></div></div>
+                <div class="q"><div class="qt">Savings group member</div><div class="opts"><span class="opt">No</span><span class="opt sel">Yes</span></div></div>
+                <div style="font-size:11px; color:var(--slate); text-align:center; margin-top:10px;">Saved on device · 38 of 60 households · will sync on reconnect</div>
+              </div>
+            </div>
+          </div>
+          <div>
+            <div class="section-label">Household UGA-00423318 · self-reliance index</div>
+            <div class="panel" style="margin-top:0;">
+              <div class="gauge-row"><span>Round 1 · Feb 2026</span><div class="gauge"><i data-w="31" style="background:#C9A77A;"></i></div><span class="mono">31</span></div>
+              <div class="gauge-row"><span>Round 2 · Jun 2026</span><div class="gauge"><i data-w="54" style="background:var(--verified);"></i></div><span class="mono">54</span></div>
+              <div style="font-size:11.5px; color:var(--slate); line-height:1.5;">Kitchen garden started with Nile Hope livelihood support; now sells vegetables at Zone 3 market.</div>
+            </div>
+            <div class="panel">
+              <h4>Feeds NDP IV · Refugee Protection &amp; Management indicators</h4>
+              <div class="row"><span>Households with an income source (Zone 3)</span><span class="v">38% → 47%</span></div>
+              <div class="row"><span>Access to integrated services</span><span class="v">71%</span></div>
+              <div class="row"><span>Host-community households in joint interventions</span><span class="v">1,240</span></div>
+            </div>
+          </div>
+        </div>
+        <button class="btn btn-primary full-btn" onclick="go(9)">National view →</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 9 Dashboard -->
+  <section class="screen" data-step="9">
+    <div class="portal">
+      <div class="portal-header">
+        <div><h2>Department of Refugees — National Dashboard</h2><div class="sub">OPM Kampala · Q3 2026 · illustrative figures</div></div>
+        <div class="tags"><span class="sys-tag">AMP</span><span class="sys-tag">NIMES</span></div>
+      </div>
+      <div class="portal-body">
+        <span class="rq">Integrated Reporting &amp; Decision Support · NIMES Integration</span>
+        <div class="kpis">
+          <div class="kpi"><div class="n">146</div><div class="l">active partners, all compliance-verified</div></div>
+          <div class="kpi"><div class="n good">412,580</div><div class="l">assistance events authenticated with ProGres v4</div></div>
+          <div class="kpi"><div class="n bad">3,904</div><div class="l">duplicate assistance cases flagged</div></div>
+          <div class="kpi"><div class="n good">UGX 585M</div><div class="l">duplicate assistance avoided</div></div>
+        </div>
+        <div class="two-col" style="margin-top:18px;">
+          <div class="panel" style="margin-top:0;">
+            <h4>Cash-for-food coverage by settlement</h4>
+            <div id="covBars"></div>
+            <div style="font-size:11.5px; color:var(--slate);">Red = below 60% target — flagged as a service gap.</div>
+          </div>
+          <div class="panel" style="margin-top:0;">
+            <h4>Partner performance · Bidibidi</h4>
+            <table class="pt">
+              <thead><tr><th>Partner</th><th class="num">Plan</th><th class="num">Reached</th><th class="num">Spent</th></tr></thead>
+              <tbody>
+                <tr><td>Nile Hope Uganda</td><td class="num">1,800</td><td class="num">1,712</td><td class="num">68%</td></tr>
+                <tr><td>West Nile Relief Partners</td><td class="num">2,400</td><td class="num">2,095</td><td class="num">71%</td></tr>
+                <tr><td>Yumbe Livelihoods Trust</td><td class="num">900</td><td class="num">512</td><td class="num">44%</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <div class="push-row">
+          <div class="t"><b>Expenditure to AMP</b>Q3 spend for 146 partner projects, matched to AMP funding records</div>
+          <button class="btn btn-dark btn-sm" id="ampBtn" onclick="pushTo('amp')">Send to AMP</button>
+        </div>
+        <div class="push-row">
+          <div class="t"><b>Quarterly indicators to NIMES</b>NDP IV Refugee Protection &amp; Management sub-programme · 18 indicators</div>
+          <button class="btn btn-dark btn-sm" id="nimesBtn" onclick="pushTo('nimes')">Submit to NIMES</button>
+        </div>
+        <div class="note">Illustrative figures for demonstration.</div>
+        <button class="btn btn-primary full-btn" onclick="go(10)">Mary's season, end to end →</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 10 Outcome -->
+  <section class="screen" data-step="10">
+    <div class="outcome">
+      <div class="stamp" id="stampEl">Traceable End to End</div>
+      <div class="chain">
+        <div><b>Partner</b>Verified with URSB &amp; NGO Bureau</div>
+        <div><b>Agreement</b>MoU signed with UGPass + e-Seals</div>
+        <div><b>Refugee</b>Authenticated by ProGres v4 — no data shared</div>
+        <div><b>Assistance</b>Given by the partner, recorded once, GPS-tagged</div>
+        <div><b>Reporting</b>Counted in AMP &amp; NIMES</div>
+      </div>
+      <div class="closing-line">Every shilling is traceable — from the donor's commitment to Mary's household — and Mary never had to give away her data to receive it.</div>
+      <button class="btn btn-outline" style="margin-top:22px;" onclick="resetDemo()">↺ Restart demo</button>
+    </div>
+  </section>
+
+</div>
+
+<div class="nav-controls">
+  <button id="backBtn" onclick="go(current-1)">← Back</button>
+  <button id="fwdBtn" class="primary" onclick="go(current+1)">Next →</button>
+</div>
+
+<script>
+const steps = ["Scene","Partner","UGPass MoU","Project & Map","ProGres Auth","Double Dipping","Handover & Sync","Online Services","Survey","Dashboard","Outcome"];
+let current = 0, runToken = 0;
+const sleep = ms => new Promise(r=>setTimeout(r,ms));
+const $ = id => document.getElementById(id);
+const show = id => $(id).classList.remove('hidden');
+const hide = id => $(id).classList.add('hidden');
+
+async function runChecklist(listId, items){
+  const token = runToken, list = $(listId);
+  list.innerHTML = '';
+  items.forEach((it,i)=>{
+    const row = document.createElement('div'); row.className='check-item';
+    row.innerHTML = `<div class="check-icon" id="${listId}-i-${i}"></div>
+      <div class="check-main"><div class="t">${it.t}</div><div class="s" id="${listId}-s-${i}">${it.s}</div></div>
+      <div class="check-status" id="${listId}-st-${i}">Pending</div>`;
+    list.appendChild(row);
+  });
+  for(let i=0;i<items.length;i++){
+    const icon = $(`${listId}-i-${i}`); icon.classList.add('run');
+    await sleep(items[i].wait || 550);
+    if(token!==runToken) return null;
+    const res = items[i].check ? await items[i].check() : {ok:true};
+    if(token!==runToken) return null;
+    icon.classList.remove('run');
+    const st = $(`${listId}-st-${i}`);
+    if(res.note) $(`${listId}-s-${i}`).innerHTML = res.note;
+    if(res.ok){ icon.classList.add('ok'); icon.textContent='✓'; st.textContent=items[i].okText||'Done'; st.classList.add('ok'); }
+    else { icon.classList.add('bad'); icon.textContent='✕'; st.textContent=items[i].badText||'Failed'; st.classList.add('bad'); return false; }
+  }
+  return true;
+}
+
+function renderStepper(){
+  const el = $('stepper'); el.innerHTML='';
+  steps.forEach((label,i)=>{
+    const b = document.createElement('button');
+    b.className = 'step-dot'+(i===current?' active':'')+(i<current?' done':'');
+    b.onclick = ()=>go(i);
+    b.innerHTML = `<div class="dot"></div><span>${label}</span>`;
+    el.appendChild(b);
+  });
+}
+function go(n){
+  if(n<0||n>steps.length-1) return;
+  current = n; runToken++;
+  document.querySelectorAll('.screen').forEach(s=>s.classList.toggle('active', +s.dataset.step===n));
+  renderStepper();
+  $('backBtn').disabled = n===0;
+  $('fwdBtn').style.visibility = n===steps.length-1 ? 'hidden':'visible';
+  window.scrollTo({top:0, behavior:'smooth'});
+  if(n===1) runCompliance();
+  if(n===2) renderSigning();
+  if(n===4) resetProgres();
+  if(n===5) runDD();
+  if(n===6) resetSync();
+  if(n===7) resetSvc();
+  if(n===8) animate('.gauge i');
+  if(n===9) renderDash();
+  if(n===10){ const s=$('stampEl'); s.classList.remove('show'); setTimeout(()=>s.classList.add('show'),150); }
+}
+function resetDemo(){ signedCount = 0; tampered = false; go(0); }
+
+/* 1 compliance */
+async function runCompliance(){
+  hide('compOk'); hide('compNext');
+  const ok = await runChecklist('compList', [
+    {t:'URSB — organisation registered', s:'Company limited by guarantee', okText:'Verified',
+      check: async()=>({ok:true, note:'Nile Hope Uganda · reg. 80020003318742 · status: active'})},
+    {t:'NGO Bureau — valid operating permit', s:'Ministry of Internal Affairs', okText:'Valid',
+      check: async()=>({ok:true, note:'Permit NGO/PMT/2025/4418 · valid to 31 Dec 2027'})},
+    {t:'Permit covers proposed area', s:'Area of operation', okText:'Yes',
+      check: async()=>({ok:true, note:'Yumbe district included in permitted areas'})},
+    {t:'No open compliance issues', s:'RPCMS partner record', okText:'Clear'}
+  ]);
+  if(ok){ show('compOk'); show('compNext'); }
+}
+
+/* 2 UGPass signing */
+const SIGNERS = [
+  {name:'Grace Achan', role:'Settlement Commandant, Bidibidi', org:'Office of the Prime Minister', seal:false},
+  {name:'Dr. Samuel Okello', role:'Country Director', org:'Nile Hope Uganda', seal:true},
+  {name:'Joseph Mugisha', role:'Commissioner for Refugees', org:'Office of the Prime Minister', seal:true}
+];
+let signedCount = 0, tampered = false, mouKeys = [], mouSigs = [], mouQRText = '';
+const MOU_TEXT = () => 'MOU|OPM/DoR/NHU/2026/014|Nile Hope Uganda|Bidibidi Zones 3-4|'+ $('mouAmt').textContent +'|AMP-UG-2026-00731|01 Mar 2026-28 Feb 2027';
+function b64url(buf){ return btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,''); }
+function fromB64url(s){ s=s.replace(/-/g,'+').replace(/_/g,'/'); while(s.length%4) s+='='; return Uint8Array.from(atob(s), c=>c.charCodeAt(0)); }
+async function sha256hex(str){ const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(str)); return [...new Uint8Array(h)].map(b=>b.toString(16).padStart(2,'0')).join(''); }
+
+const FACE_SVG = '<svg viewBox="0 0 24 24"><circle cx="12" cy="10" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/><path d="M3 7V4h3M21 7V4h-3M3 17v3h3M21 17v3h-3"/></svg>';
+function renderSigning(){
+  const list = $('signerList');
+  list.innerHTML = SIGNERS.map((s,i)=>`<div class="signer ${i<signedCount?'done':''}" id="signer-${i}">
+      <div class="num">${i<signedCount?'✓':i+1}</div>
+      <div class="who"><b>${s.name}</b><span>${s.role} · on behalf of ${s.org}</span></div>
+      <div class="st" id="sst-${i}">${i<signedCount?'<span class="pill ok">Signed'+(s.seal?' + e-Seal':'')+'</span>':'<span class="pill info">Waiting</span>'}</div>
+    </div>`).join('');
+  if(signedCount < SIGNERS.length){
+    $('signBtn').classList.remove('hidden');
+    $('signBtn').disabled = false;
+    $('signBtn').textContent = `Send signing request to signatory ${signedCount+1} →`;
+    idleUgp();
+  } else { hide('signBtn'); showSignedDoc(); }
+}
+function idleUgp(){
+  $('ugpScreen').innerHTML = `<div class="mini-top"><b>UGPass</b><span class="ugp-chip"><i></i>verified ID</span></div>
+    <div style="text-align:center; color:var(--slate); margin-top:90px; font-size:12px;">No pending signing requests</div>`;
+}
+async function signNext(){
+  const token = runToken, i = signedCount, s = SIGNERS[i];
+  $('signBtn').disabled = true;
+  $(`sst-${i}`).innerHTML = '<span class="pill warn">Request sent</span>';
+  $('ugpScreen').innerHTML = `<div class="mini-top"><b>UGPass</b><span class="ugp-chip"><i></i>${s.name.split(' ').slice(-1)[0]}</span></div>
+    <div class="req-card">
+      <div class="lbl">Signing request from</div><div class="val">RPCMS · Office of the Prime Minister</div>
+      <div class="lbl">Document</div><div class="val">MoU OPM/DoR/NHU/2026/014</div>
+      <div class="lbl">Sign as</div><div class="val">${s.name}, ${s.role}</div>
+      <div class="lbl">On behalf of</div><div class="val">${s.org}${s.seal?' <span class="pill info">+ e-Seal</span>':''}</div>
+    </div>
+    <div class="face" id="ugpFace">${FACE_SVG}</div>
+    <div class="mini-note" id="ugpNote">Confirm with face or fingerprint</div>
+    <button class="btn btn-dark full-btn btn-sm" id="ugpConfirm">Approve &amp; sign</button>`;
+  $('ugpConfirm').onclick = async ()=>{
+    $('ugpConfirm').disabled = true;
+    const f = $('ugpFace'); f.classList.add('scanning'); $('ugpNote').textContent = 'Verifying…';
+    await sleep(1200); if(token!==runToken) return;
+    f.classList.remove('scanning'); f.classList.add('ok');
+    $('ugpNote').innerHTML = '<b style="color:var(--verified);">Signed</b> · certificate issued by UGPass CA';
+    await sleep(600); if(token!==runToken) return;
+    signedCount++;
+    renderSigning();
+  };
+}
+async function showSignedDoc(){
+  show('mouDoc'); show('mouTime'); show('mouNext');
+  $('ugpScreen').innerHTML = `<div class="mini-top"><b>UGPass</b><span class="ugp-chip"><i></i>verify</span></div>
+    <div style="text-align:center; margin-top:40px;"><div class="face ok">${FACE_SVG}</div>
+    <div style="font-weight:600; color:var(--verified);">All signatures complete</div>
+    <div class="mini-note" style="margin-top:6px;">3 signatories · 2 organisation e-Seals</div></div>`;
+  $('sigBlock').innerHTML = SIGNERS.map(s=>`<div class="sig"><div class="sname">${s.name}</div>${s.role}<br>for ${s.org}<br><span class="ok">✓ UGPass</span>${s.seal?`<br><span class="eseal">${s.org==='Nile Hope Uganda'?'NILE HOPE<br>UGANDA':'OPM<br>DoR'}<br>e-SEAL</span>`:''}</div>`).join('');
+  if(!mouKeys.length) await buildMouSignatures();
+  drawQR('mouQR', mouQRText);
+  $('mouVerify').textContent = '';
+}
+async function buildMouSignatures(){
+  try{
+    const hash = await sha256hex(MOU_TEXT());
+    const parties = [
+      ...SIGNERS.map(s=>({kind:'sig', id:s.name})),
+      {kind:'seal', id:'Nile Hope Uganda'}, {kind:'seal', id:'Office of the Prime Minister'}
+    ];
+    mouKeys = []; mouSigs = [];
+    for(const p of parties){
+      const k = await crypto.subtle.generateKey({name:'ECDSA', namedCurve:'P-256'}, true, ['sign','verify']);
+      const sig = await crypto.subtle.sign({name:'ECDSA', hash:'SHA-256'}, k.privateKey, new TextEncoder().encode(hash));
+      mouKeys.push({id:p.id, kind:p.kind, key:k.publicKey}); mouSigs.push({k:p.kind, id:p.id, s:b64url(sig)});
+    }
+    mouQRText = JSON.stringify({doc:'OPM/DoR/NHU/2026/014', h:hash, sig:mouSigs});
+  }catch(e){ mouQRText = JSON.stringify({doc:'OPM/DoR/NHU/2026/014', note:'crypto unavailable'}); }
+}
+async function verifyMou(){
+  const el = $('mouVerify');
+  try{
+    const q = JSON.parse(mouQRText);
+    const current = await sha256hex(MOU_TEXT());
+    if(current !== q.h){ el.style.color='var(--danger)'; el.innerHTML='✕ Document has been changed after signing — signatures no longer match this document.'; return; }
+    let okCount = 0;
+    for(const s of q.sig){
+      const k = mouKeys.find(x=>x.id===s.id && x.kind===s.k);
+      const ok = await crypto.subtle.verify({name:'ECDSA', hash:'SHA-256'}, k.key, fromB64url(s.s), new TextEncoder().encode(q.h));
+      if(ok) okCount++;
+    }
+    el.style.color = okCount===q.sig.length ? 'var(--verified)' : 'var(--danger)';
+    el.innerHTML = okCount===q.sig.length ? '✓ Valid — 3 verified signers, 2 organisation e-Seals, document unchanged.' : '✕ One or more signatures are invalid.';
+  }catch(e){ el.style.color='var(--danger)'; el.textContent='✕ Verification unavailable in this browser.'; }
+}
+function tamperMou(){
+  tampered = !tampered;
+  const a = $('mouAmt');
+  a.textContent = tampered ? 'UGX 1,900,000,000' : 'UGX 1,200,000,000';
+  a.classList.toggle('tampered', tampered);
+  $('mouVerify').textContent = tampered ? 'Amount edited — press "Verify QR".' : 'Restored original — press "Verify QR".';
+  $('mouVerify').style.color = 'var(--slate)';
+}
+function drawQR(elId, text){
+  const el = $(elId); el.innerHTML='';
+  try{ const qr = qrcode(0,'L'); qr.addData(text,'Byte'); qr.make(); el.innerHTML = qr.createSvgTag({cellSize:4, margin:0, scalable:true}); }
+  catch(e){ el.innerHTML = '<div style="font-size:10px; color:var(--slate);">QR unavailable</div>'; }
+}
+
+/* 4 ProGres */
+function resetProgres(){
+  $('pgFinger').className='finger'; $('pgText').innerHTML='<b>Biometric check</b>Face or fingerprint, as supported by ProGres v4';
+  show('pgBtn'); hide('pgResult'); hide('entPanel'); hide('pgNext');
+}
+async function doProgres(){
+  const token = runToken; hide('pgBtn');
+  const f = $('pgFinger'); f.classList.add('scanning'); $('pgText').innerHTML='<b>Authenticating…</b>Sending ProGres ID + biometric to ProGres v4';
+  await sleep(1500); if(token!==runToken) return;
+  f.classList.remove('scanning'); f.classList.add('matched'); $('pgText').innerHTML='<b>Match</b>Authentication successful';
+  show('pgResult');
+  await sleep(500); if(token!==runToken) return;
+  show('entPanel'); show('pgNext');
+}
+
+/* 5 double dipping */
+async function runDD(){
+  ['ddOk','ddBad','ddNext'].forEach(hide);
+  const a = runChecklist('ddList1', [
+    {t:'ProGres v4 authentication', s:'PGV4-AUTH-…9A61C2', okText:'Yes'},
+    {t:'On partner distribution list', s:'Nile Hope · March 2026', okText:'Listed'},
+    {t:'No other cash-for-food this cycle', s:'All partners · March 2026', okText:'Clear',
+      check: async()=>({ok:true, note:'0 matching records across 146 partners'})}
+  ]);
+  const b = runChecklist('ddList2', [
+    {t:'ProGres v4 authentication', s:'PGV4-AUTH-…9A61D7', okText:'Yes'},
+    {t:'On partner distribution list', s:'Nile Hope · March 2026', okText:'Listed'},
+    {t:'No other cash-for-food this cycle', s:'All partners · March 2026', badText:'Duplicate',
+      check: async()=>({ok:false, note:'Recorded by West Nile Relief Partners on 02 Mar 2026'})}
+  ]);
+  const [r1, r2] = await Promise.all([a,b]);
+  if(r1===null || r2===null) return;
+  show('ddOk'); show('ddBad'); show('ddNext');
+}
+
+/* 6 sync */
+function resetSync(){
+  $('qCount').textContent='214'; $('qBar').style.width='0';
+  $('qTitle').textContent='Records waiting to sync'; $('qSub').textContent='Signal lost on the way back from Point A.';
+  show('syncBtn'); hide('syncDone'); hide('syncNext');
+}
+async function doSync(){
+  const token = runToken; hide('syncBtn');
+  $('qTitle').textContent='Syncing…'; $('qSub').textContent='Connection restored at base camp.';
+  let n = 214;
+  while(n > 0){
+    await sleep(110); if(token!==runToken) return;
+    n = Math.max(0, n - Math.max(4, Math.round(n/5)));
+    $('qCount').textContent = n; $('qBar').style.width = ((214-n)/214*100)+'%';
+  }
+  $('qCount').textContent='0'; $('qBar').style.width='100%';
+  $('qTitle').textContent='All records synced'; $('qSub').textContent='214 distributions now visible to OPM and partners.';
+  show('syncDone'); show('syncNext');
+}
+
+/* 7 services */
+function resetSvc(){
+  show('svcAuthBtn'); hide('svcAuthOk'); hide('svcPick'); hide('svcNext'); show('svcSubmit');
+  const tls = document.querySelectorAll('#svcTimeline .tl'), sms = document.querySelectorAll('#smsList .sms');
+  tls.forEach(t=>t.classList.remove('done')); sms.forEach(x=>x.classList.remove('in'));
+  const token = runToken;
+  setTimeout(()=>{ if(token!==runToken) return; tls[0].classList.add('done'); sms[0].classList.add('in'); }, 400);
+}
+async function svcAuth(){
+  const token = runToken; $('svcAuthBtn').disabled = true; $('svcAuthBtn').textContent = 'Authenticating…';
+  await sleep(1200); if(token!==runToken) return;
+  $('svcAuthBtn').disabled = false; $('svcAuthBtn').textContent = 'Authenticate with ProGres v4';
+  hide('svcAuthBtn'); show('svcAuthOk'); show('svcPick');
+}
+async function svcSubmit(){
+  const token = runToken; hide('svcSubmit');
+  const tls = document.querySelectorAll('#svcTimeline .tl'), sms = document.querySelectorAll('#smsList .sms');
+  const events = [[1,[1,2]],[2,[]],[3,[3]]];
+  for(const [t, ss] of events){
+    await sleep(800); if(token!==runToken) return;
+    tls[t].classList.add('done'); ss.forEach(i=>sms[i].classList.add('in'));
+  }
+  show('svcNext');
+}
+
+/* animations */
+function animate(sel){
+  document.querySelectorAll(sel).forEach(b=>b.style.width='0');
+  setTimeout(()=>document.querySelectorAll(sel).forEach(b=>b.style.width=b.dataset.w+'%'),150);
+}
+
+/* 9 dashboard */
+const COV = [['Bidibidi',82],['Nakivale',74],['Kyangwali',66],['Rhino Camp',58],['Kyaka II',63],['Palorinya',49]];
+function renderDash(){
+  $('covBars').innerHTML = COV.map(([n,v])=>`<div class="cov-row"><span>${n}</span><div class="cov-track"><i data-w="${v}" style="background:${v<60?'var(--danger)':'var(--verified)'};"></i></div><span class="v">${v}%</span></div>`).join('');
+  animate('#covBars .cov-track i');
+  ['amp','nimes'].forEach(k=>{ const b=$(k+'Btn'); b.disabled=false; b.textContent = k==='amp'?'Send to AMP':'Submit to NIMES'; b.className='btn btn-dark btn-sm'; b.style.background=''; b.style.color=''; b.style.opacity=''; b.style.cursor=''; });
+}
+async function pushTo(k){
+  const b = $(k+'Btn'); b.disabled = true; b.textContent = 'Sending…';
+  await sleep(1100);
+  b.className = 'btn btn-sm'; b.style.opacity='1'; b.style.cursor='default'; b.style.background='var(--verified-bg)'; b.style.color='var(--verified)';
+  b.textContent = k==='amp' ? '✓ Accepted · AMP-SYNC-Q3-0412' : '✓ Submitted · NIMES-RPM-2026Q3';
+}
+
+$('infoToggle').addEventListener('click', ()=>{ const p=$('infoPanel'); p.style.display = p.style.display==='block'?'none':'block'; });
+renderStepper(); go(0);
+</script>
+</body>
+</html>

@@ -1,0 +1,32 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "openg2p-registry-refugee-extension"
+description = "RPCMS — Refugee Partnership Coordination & Monitoring System registry extension"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MPL-2.0" }
+
+authors = [
+  { name = "Office of the Prime Minister, Department of Refugees" },
+]
+
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "License :: OSI Approved :: Mozilla Public License 2.0 (MPL 2.0)",
+  "Operating System :: OS Independent",
+]
+
+# Mirrors farmer-extension. The registry platform base image already supplies
+# openg2p-registry-core; these are the direct runtime dependencies.
+dependencies = [
+  "openg2p-fastapi-common >=1.1.2",
+  "openg2p-g2pconnect-common-lib >=1.1.0",
+]
+
+dynamic = ["version"]
+
+[tool.hatch.version]
+path = "src/openg2p_registry_refugee_extension/__init__.py"

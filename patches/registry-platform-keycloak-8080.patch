@@ -1,0 +1,15 @@
+diff --git a/functional-testing/docker/docker-compose.gate.yaml b/functional-testing/docker/docker-compose.gate.yaml
+--- a/functional-testing/docker/docker-compose.gate.yaml
++++ b/functional-testing/docker/docker-compose.gate.yaml
+@@ -102,6 +102,11 @@ services:
+       - ./compose-keycloak-realm.json:/opt/keycloak/data/import/staff-realm.json:ro
+     ports:
+       - "18080:8080"
++      # RPCMS: also publish on 8080 so the Docker-internal hostname
++      # "keycloak:8080" resolves identically from a host browser once
++      # /etc/hosts maps keycloak -> 127.0.0.1. Keeps the OIDC issuer
++      # consistent inside and outside Docker. See docs/SETUP.md.
++      - "8080:8080"
+     depends_on:
+       postgres:
+         condition: service_healthy

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+  <!-- Sequence 2 is the Programmes menu's own: a later id puts AMP directly
+       after it, which is the order the signed-off mock shows. -->
+  <menuitem id="menu_rpcms_amp" name="AMP" parent="g2p_pbms.menu_g2p_root"
+            action="action_rpcms_amp_records" sequence="2"
+            groups="g2p_pbms.group_program_super_administration,g2p_pbms.group_program_administration,g2p_pbms.group_program_viewer"/>
+  <menuitem id="menu_rpcms_locations" name="RPCMS Locations" parent="g2p_pbms.menu_g2p_master_data"
+            action="action_rpcms_locations" sequence="20"
+            groups="g2p_pbms.group_program_super_administration,g2p_pbms.group_program_administration"/>
+  <!-- Settings needs a menu item of its own: ir.config_parameter is only
+       reachable through Settings > Technical, which Odoo hides unless
+       developer mode is on. See wizards/settings_wizard.py. -->
+  <menuitem id="menu_rpcms_settings" name="RPCMS Settings" parent="g2p_pbms.menu_g2p_master_data"
+            action="action_rpcms_settings" sequence="21"
+            groups="g2p_pbms.group_program_super_administration,g2p_pbms.group_program_administration"/>
+</odoo>

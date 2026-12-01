@@ -1,0 +1,225 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+  <record id="view_rpcms_program_form" model="ir.ui.view">
+    <field name="name">g2p.program.definition.rpcms.form</field>
+    <field name="model">g2p.program.definition</field>
+    <field name="inherit_id" ref="g2p_pbms.view_g2p_programs_config_form"/>
+    <field name="arch" type="xml">
+      <xpath expr="//sheet" position="before">
+        <header invisible="not is_refugee_programme or not id">
+          <button name="action_rpcms_link_partner" type="object" string="Link partner" class="btn-secondary"/>
+          <button name="action_rpcms_run_eligibility" type="object" string="Run eligibility" class="btn-primary"/>
+          <button name="action_rpcms_refresh_results" type="object" string="Refresh results" class="btn-secondary"/>
+          <button name="action_rpcms_approve_eligibility" type="object" string="Approve eligibility" class="btn-secondary"/>
+        </header>
+      </xpath>
+      <!-- "Program Mnemonic" is Odoo jargon and people type the programme's
+           NAME into it. It becomes the code on every record and in the
+           registry's dropdown, so say what it is and show an example. -->
+      <xpath expr="//field[@name='program_mnemonic']" position="attributes">
+        <attribute name="string">Programme code</attribute>
+        <attribute name="placeholder">PRG-2026-010</attribute>
+        <attribute name="help">A short code, not a sentence. It identifies the programme on every household and in the registry's Programme list, for example PRG-2026-010.</attribute>
+      </xpath>
+      <xpath expr="//field[@name='description']" position="attributes">
+        <attribute name="string">Programme name</attribute>
+        <attribute name="placeholder">Pagirinya Food Support 2026</attribute>
+        <attribute name="help">The name people read, shown next to the code.</attribute>
+      </xpath>
+      <xpath expr="//sheet/group[1]" position="before">
+        <field name="is_refugee_programme" invisible="1"/>
+        <field name="rpcms_rules_changed" invisible="1"/>
+        <field name="rpcms_over_budget" invisible="1"/>
+        <div class="alert alert-info mb-3" role="status" invisible="not is_refugee_programme or not id">
+          <strong>Next: </strong><field name="rpcms_next_step" readonly="1" class="oe_inline"/>
+        </div>
+      </xpath>
+      <xpath expr="//sheet/group[1]" position="after">
+        <!-- Funding: where this programme's money comes from. The budget is not
+             typed next to the commitment - it IS the commitment, so it is
+             read-only as soon as a record is chosen. -->
+        <group string="Funding" invisible="not is_refugee_programme">
+          <group>
+            <field name="rpcms_amp_record_id" required="is_refugee_programme"
+                   options="{'no_create_edit': True}"
+                   domain="['&amp;', ('state', '=', 'committed'), '|', ('is_available', '=', True), ('id', '=', rpcms_amp_record_id)]"/>
+            <field name="rpcms_donor_name"/>
+          </group>
+          <group>
+            <field name="rpcms_amp_commitment"/>
+          </group>
+          <div colspan="2" class="alert alert-warning mb-0" role="alert"
+               invisible="rpcms_amp_record_id">
+            <strong>No funding selected. </strong>
+            A programme draws its budget from one committed AMP record. Only records no other
+            programme is using are offered.
+          </div>
+          <div colspan="2" class="text-muted" invisible="not rpcms_amp_record_id">
+            The donor and the commitment are read from the AMP record — they are never typed
+            again here. What this programme assigns and what its partners record as delivered
+            show up on that record.
+          </div>
+        </group>
+        <group string="Refugee programme (RPCMS)" invisible="not is_refugee_programme">
+          <group>
+            <field name="rpcms_start_date" required="is_refugee_programme"/>
+            <field name="rpcms_end_date" required="is_refugee_programme"/>
+            <field name="rpcms_benefit_type" required="is_refugee_programme"/>
+            <field name="rpcms_total_amount" required="is_refugee_programme"
+                   readonly="rpcms_amp_record_id"/>
+          </group>
+          <group>
+            <field name="rpcms_target_location_ids" widget="many2many_tags" options="{'no_create': True}" required="is_refugee_programme"/>
+            <field name="rpcms_household_count"/>
+            <field name="rpcms_eligible_count" string="Eligible (last run)"/>
+            <field name="rpcms_benefit_code_id"/>
+          </group>
+        </group>
+        <!-- The programme amount is the budget; the per-household amount is the
+             entitlement rule and is set in the Cycles &amp; entitlements tab. -->
+        <group string="Budget" invisible="not is_refugee_programme or not id">
+          <group>
+            <!-- Said once for the whole group: the labels carry no currency,
+                 because an Odoo label cannot read a setting. -->
+            <field name="rpcms_currency"/>
+            <field name="rpcms_benefit_amount_shown"/>
+            <field name="rpcms_amount_assigned"/>
+          </group>
+          <group>
+            <field name="rpcms_amount_remaining"/>
+            <field name="rpcms_amount_delivered"/>
+          </group>
+          <div colspan="2" class="text-muted" invisible="rpcms_over_budget">
+            <field name="rpcms_budget_note" readonly="1" nolabel="1" class="oe_inline"/>
+          </div>
+          <div colspan="2" class="alert alert-warning mb-0" role="alert" invisible="not rpcms_over_budget">
+            <field name="rpcms_budget_note" readonly="1" nolabel="1" class="oe_inline"/>
+          </div>
+        </group>
+      </xpath>
+      <!-- Raw PBMS domains are generated from the RPCMS rules for refugee programmes. -->
+      <xpath expr="//field[@name='eligibility_rule_ids']/.." position="attributes">
+        <attribute name="invisible">is_refugee_programme</attribute>
+      </xpath>
+      <!-- Same for the entitlement rule: the amount per household in the Cycles &amp;
+           entitlements tab writes it. Editing the raw rule here instead left the
+           two disagreeing, and PBMS then paid out the stale figure. -->
+      <xpath expr="//field[@name='entitlement_rule_ids']/.." position="attributes">
+        <attribute name="invisible">is_refugee_programme</attribute>
+      </xpath>
+      <xpath expr="//notebook/page[1]" position="before">
+        <page string="Eligibility rules" name="rpcms_rules" invisible="not is_refugee_programme">
+          <div class="alert alert-warning" role="alert" invisible="not rpcms_rules_changed">
+            The rules changed since the last run. Press <strong>Run eligibility</strong> to apply them.
+          </div>
+          <field name="rpcms_rule_ids" nolabel="1">
+            <tree editable="bottom">
+              <field name="sequence" widget="handle"/>
+              <field name="field"/>
+              <field name="operator"/>
+              <field name="value"/>
+              <field name="enabled" widget="boolean_toggle"/>
+              <field name="note"/>
+            </tree>
+          </field>
+          <p class="text-muted">A household is eligible when it passes <strong>every enabled rule</strong>.
+            PBMS also limits every run to households registered under this programme.
+            Disable a rule to switch it off without deleting it.</p>
+        </page>
+        <page string="Partners" name="rpcms_partners" invisible="not is_refugee_programme">
+          <!-- NOT readonly: the rows are still not editable (no create, no
+               delete, every field readonly), but a readonly field disables the
+               buttons inside it, and Unlink lives there. -->
+          <field name="rpcms_partner_link_ids" nolabel="1">
+            <tree create="false" delete="false" edit="false">
+              <field name="agency_name" string="Partner" readonly="1"/>
+              <field name="agency_mnemonic" string="Reference" readonly="1"/>
+              <field name="rpcms_validation_status"/>
+              <!-- The MoU is out of the flow (25 Nov 2026): RPCMS cannot hold a
+                   signed MoU. The fields stay on the model; uncomment to show them.
+              <field name="rpcms_mou_status"/>
+              <field name="rpcms_mou_signed_by"/>
+              -->
+              <field name="create_date" string="Linked on"/>
+              <!-- Unlinking is refused while the partner still serves households
+                   under this programme; agency_link.py says why. -->
+              <button name="action_rpcms_unlink" type="object" string="Unlink"
+                      class="btn-link" icon="fa-unlink"
+                      confirm="Take this partner off this programme?"/>
+            </tree>
+          </field>
+          <p class="text-muted">Use <strong>Link partner</strong>. Only partners the RPCMS registry has
+            validated, that are compliant and hold a current permit, can be linked.
+            <strong>Unlink</strong> removes one — it is refused while that partner still
+            serves households under this programme, which the assignment screens can move.</p>
+        </page>
+        <page string="Household results" name="rpcms_results" invisible="not is_refugee_programme">
+          <field name="rpcms_result_ids" nolabel="1" readonly="1"
+                 context="{'tree_view_ref': 'g2p_refugee_programme.view_rpcms_result_tree'}"/>
+        </page>
+        <page string="Cycles &amp; entitlements" name="rpcms_cycles" invisible="not is_refugee_programme">
+          <group string="Entitlement rule — what each household gets">
+            <group>
+              <field name="rpcms_benefit_type" readonly="1"/>
+              <field name="rpcms_benefit_amount" placeholder="e.g. 150000"/>
+              <field name="rpcms_entitlement_rule_id"/>
+            </group>
+            <group>
+              <field name="rpcms_total_amount" readonly="1"/>
+              <field name="rpcms_amount_assigned"/>
+              <field name="rpcms_amount_remaining"/>
+            </group>
+          </group>
+          <p class="text-muted">Every eligible household in a cycle is entitled to this one amount —
+            PBMS writes it to the entitlement rule above. Change it and press
+            <strong>Assign entitlements</strong> again: the amounts are replaced, not duplicated.
+            The <strong>programme amount</strong> is the budget the total is measured against; change
+            it on the first tab.</p>
+          <div class="alert alert-warning" role="alert" invisible="not rpcms_over_budget">
+            <field name="rpcms_budget_note" readonly="1" nolabel="1" class="oe_inline"/>
+          </div>
+          <field name="disbursement_cycle_ids" nolabel="1" context="{'default_program_id': id}">
+            <tree editable="bottom">
+              <field name="rpcms_name" required="1"/>
+              <field name="disbursement_schedule_date" string="Start" required="1"/>
+              <field name="rpcms_end_date" string="End" required="1"/>
+              <field name="rpcms_state" readonly="1" widget="badge"
+                     decoration-info="rpcms_state == 'draft'" decoration-success="rpcms_state == 'active'"/>
+              <field name="rpcms_assignment_state"/>
+              <field name="rpcms_entitlement_count"/>
+              <field name="rpcms_entitlement_total" sum="Total"/>
+              <button name="action_rpcms_activate" type="object" string="Activate" class="btn-link" invisible="rpcms_state != 'draft'"/>
+              <button name="action_rpcms_assign" type="object" string="Assign entitlements" class="btn-link" invisible="rpcms_state != 'active'"/>
+              <button name="action_rpcms_refresh" type="object" string="Refresh" class="btn-link" invisible="rpcms_state == 'draft'"/>
+              <button name="action_rpcms_close" type="object" string="Close" class="btn-link" invisible="rpcms_state != 'active'"/>
+            </tree>
+          </field>
+          <separator string="Entitlements assigned"/>
+          <field name="rpcms_entitlement_ids" nolabel="1" readonly="1"
+                 context="{'tree_view_ref': 'g2p_refugee_programme.view_rpcms_entitlement_tree'}"/>
+          <p class="text-muted">Computed by PBMS for eligible households only. RPCMS records them and makes
+            no payments: refugee disbursement lists are never approved.</p>
+        </page>
+      </xpath>
+    </field>
+  </record>
+
+  <record id="view_rpcms_program_tree" model="ir.ui.view">
+    <field name="name">g2p.program.definition.rpcms.tree</field>
+    <field name="model">g2p.program.definition</field>
+    <field name="inherit_id" ref="g2p_pbms.view_g2p_programs_tree"/>
+    <field name="arch" type="xml">
+      <xpath expr="//field[@name='description']" position="after">
+        <field name="rpcms_benefit_type" optional="show"/>
+        <field name="rpcms_start_date" optional="show"/>
+        <field name="rpcms_end_date" optional="show"/>
+        <field name="rpcms_amp_record_id" optional="show" string="AMP record"/>
+        <field name="rpcms_donor_name" optional="hide"/>
+        <field name="rpcms_total_amount" optional="hide" sum="Total"/>
+        <field name="rpcms_benefit_amount" optional="hide"/>
+        <field name="rpcms_amount_assigned" optional="hide"/>
+        <field name="rpcms_amount_remaining" optional="hide"/>
+      </xpath>
+    </field>
+  </record>
+</odoo>

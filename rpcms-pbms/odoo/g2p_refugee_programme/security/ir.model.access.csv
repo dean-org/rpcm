@@ -1,0 +1,24 @@
+id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+rpcms_location_super,location super admin,model_g2p_refugee_location,g2p_pbms.group_program_super_administration,1,1,1,1
+rpcms_location_admin,location admin,model_g2p_refugee_location,g2p_pbms.group_program_administration,1,1,1,1
+rpcms_location_view,location viewer,model_g2p_refugee_location,g2p_pbms.group_program_viewer,1,0,0,0
+rpcms_rule_super,rule super admin,model_g2p_refugee_eligibility_rule,g2p_pbms.group_program_super_administration,1,1,1,1
+rpcms_rule_admin,rule admin,model_g2p_refugee_eligibility_rule,g2p_pbms.group_program_administration,1,1,1,1
+rpcms_rule_view,rule viewer,model_g2p_refugee_eligibility_rule,g2p_pbms.group_program_viewer,1,0,0,0
+rpcms_result_super,result super admin,model_g2p_refugee_eligibility_result,g2p_pbms.group_program_super_administration,1,1,1,1
+rpcms_result_admin,result admin,model_g2p_refugee_eligibility_result,g2p_pbms.group_program_administration,1,1,1,1
+rpcms_result_view,result viewer,model_g2p_refugee_eligibility_result,g2p_pbms.group_program_viewer,1,0,0,0
+rpcms_result_enrol,result enrolment,model_g2p_refugee_eligibility_result,g2p_pbms.group_enrolment_viewer,1,0,0,0
+rpcms_ent_super,entitlement super admin,model_g2p_refugee_entitlement,g2p_pbms.group_program_super_administration,1,1,1,1
+rpcms_ent_admin,entitlement admin,model_g2p_refugee_entitlement,g2p_pbms.group_program_administration,1,1,1,1
+rpcms_ent_view,entitlement viewer,model_g2p_refugee_entitlement,g2p_pbms.group_program_viewer,1,0,0,0
+rpcms_ent_disb,entitlement disbursement,model_g2p_refugee_entitlement,g2p_pbms.group_disbursement_viewer,1,0,0,0
+rpcms_wizard_super,link wizard super admin,model_g2p_refugee_link_partner_wizard,g2p_pbms.group_program_super_administration,1,1,1,1
+rpcms_wizard_admin,link wizard admin,model_g2p_refugee_link_partner_wizard,g2p_pbms.group_program_administration,1,1,1,1
+rpcms_amp_super,amp super admin,model_g2p_amp_record,g2p_pbms.group_program_super_administration,1,1,1,1
+rpcms_amp_admin,amp admin,model_g2p_amp_record,g2p_pbms.group_program_administration,1,1,1,1
+rpcms_amp_view,amp viewer,model_g2p_amp_record,g2p_pbms.group_program_viewer,1,0,0,0
+rpcms_wizard_line_super,link wizard line super admin,model_g2p_refugee_link_partner_wizard_line,g2p_pbms.group_program_super_administration,1,1,1,1
+rpcms_wizard_line_admin,link wizard line admin,model_g2p_refugee_link_partner_wizard_line,g2p_pbms.group_program_administration,1,1,1,1
+rpcms_settings_super,settings super admin,model_rpcms_settings,g2p_pbms.group_program_super_administration,1,1,1,1
+rpcms_settings_admin,settings admin,model_rpcms_settings,g2p_pbms.group_program_administration,1,1,1,1

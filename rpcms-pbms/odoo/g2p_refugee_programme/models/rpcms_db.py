@@ -1,0 +1,227 @@
+"""Read-only access to the RPCMS registry, Master Data and PBMS's bg-task DB.
+
+PBMS already reads the registry directly (the refugee_household adapter in the
+celery worker). This addon does the same for what the back office needs to
+SHOW and to CHECK: a partner's validation and MoU status, the households of a
+programme, and the per-household results PBMS's worker wrote.
+
+The one write is to Master Data: the list of active refugee programmes and the
+partners linked to them, which the registry's household form offers as
+dropdowns. PBMS owns programmes and partner links, so PBMS publishes them.
+
+Connection strings come from the environment (docker-compose.pbms.yaml):
+
+  RPCMS_REGISTRY_DSN     postgresql://registry_user:...@postgres:5432/refugee_registry
+  RPCMS_MASTER_DATA_DSN  postgresql://master_data_user:...@postgres:5432/master_data
+  RPCMS_BGTASK_DSN       postgresql://pbms_user:...@pbms-postgres:5432/pbms_bgtask
+"""
+
+import contextlib
+import json
+import os
+from datetime import date
+
+import psycopg2
+import psycopg2.extras
+
+from odoo.exceptions import UserError
+
+_DEFAULTS = {
+    "RPCMS_REGISTRY_DSN": "postgresql://registry_user:functest123@postgres:5432/refugee_registry",
+    "RPCMS_MASTER_DATA_DSN": "postgresql://master_data_user:functest123@postgres:5432/master_data",
+    "RPCMS_BGTASK_DSN": "postgresql://pbms_user:pbmspass@pbms-postgres:5432/pbms_bgtask",
+}
+_NAMES = {
+    "RPCMS_REGISTRY_DSN": "the RPCMS registry",
+    "RPCMS_MASTER_DATA_DSN": "Master Data",
+    "RPCMS_BGTASK_DSN": "the PBMS background-task database",
+}
+
+# What an eligibility rule may test, and how to say it.
+RULE_FIELDS = [
+    ("household_size", "Household size"),
+    ("number_of_children", "Number of children (under 18)"),
+    ("number_of_female_members", "Female members"),
+    ("number_of_male_members", "Male members"),
+]
+RULE_OPERATORS = [
+    (">", "greater than"),
+    (">=", "at least"),
+    ("<", "less than"),
+    ("<=", "at most"),
+    ("=", "equal to"),
+    ("!=", "not equal to"),
+]
+_OPS = {
+    ">": lambda a, b: a > b, ">=": lambda a, b: a >= b, "<": lambda a, b: a < b,
+    "<=": lambda a, b: a <= b, "=": lambda a, b: a == b, "!=": lambda a, b: a != b,
+}
+
+# Fallback if Master Data cannot be read: the ASSISTANCE_TYPE codes it is seeded with.
+BENEFIT_TYPES = [
+    ("CASH_FOR_FOOD", "Cash for Food"),
+    ("FOOD_IN_KIND", "Food (in kind)"),
+    ("NFI_KIT", "Non-Food Items Kit"),
+    ("SHELTER_SUPPORT", "Shelter Support"),
+    ("LIVELIHOOD_INPUT", "Livelihood Input"),
+    ("EDUCATION_SUPPORT", "Education Support"),
+    ("WASH_SUPPORT", "WASH Support"),
+]
+PBMS_BENEFIT_TYPE = {
+    "CASH_FOR_FOOD": "CASH_DIGITAL",
+    "EDUCATION_SUPPORT": "SERVICE",
+    "WASH_SUPPORT": "SERVICE",
+}
+
+
+@contextlib.contextmanager
+def connect(var):
+    try:
+        conn = psycopg2.connect(os.environ.get(var) or _DEFAULTS[var], connect_timeout=5)
+    except psycopg2.Error as exc:
+        raise UserError(f"Cannot reach {_NAMES[var]} ({var}): {exc}") from exc
+    try:
+        yield conn
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def rows(var, sql, params=()):
+    with connect(var) as conn, conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+        cur.execute(sql, params)
+        return [dict(r) for r in cur.fetchall()] if cur.description else []
+
+
+# ---------------------------------------------------------------- registry
+def registry_partners():
+    """Every partner in the registry, keyed by partner reference."""
+    out = {}
+    for r in rows("RPCMS_REGISTRY_DSN",
+                  "select functional_record_id as ref, organisation_name as name, "
+                  "compliance_status, coalesce(validation_status, 'PENDING') as validation_status, "
+                  "coalesce(mou_status, 'DRAFT') as mou_status, mou_signed_by, mou_signed_at, "
+                  "permit_expiry_date, contact_person, contact_email, "
+                  # Where the partner works: shown in the link dialog, because a
+                  # partner may only be given households inside its own area.
+                  "operating_region, operating_districts, operating_settlements, "
+                  "operating_zones "
+                  "from g2p_register_ngo_partners where record_status = 'ACTIVE' "
+                  "and functional_record_id is not null order by organisation_name"):
+        out[r["ref"]] = r
+    return out
+
+
+# THE MoU IS OUT OF THE FLOW (25 Nov 2026, client decision): RPCMS cannot hold
+# a signed MoU, so linking no longer requires one. The check stays; flip this
+# to True to bring it back. The registry has the same switch
+# (register_domain/services/domain_services.py) and the two must agree.
+MOU_REQUIRED = False
+
+
+def partner_blockers(p):
+    """Why a partner may not be put on a programme. Empty list = it may."""
+    if not p:
+        return ["not found in the RPCMS registry"]
+    out = []
+    if p["validation_status"] != "VALIDATED":
+        out.append(f"not validated by OPM ({p['validation_status'].lower()})")
+    if MOU_REQUIRED and p["mou_status"] != "SIGNED":
+        out.append(f"MoU not signed ({p['mou_status'].lower()})")
+    if p["compliance_status"] != "COMPLIANT":
+        out.append(f"compliance {(p['compliance_status'] or 'not checked').lower()}")
+    if p["permit_expiry_date"] and p["permit_expiry_date"] < date.today():
+        out.append("NGO Bureau permit expired")
+    return out
+
+
+def programme_households(code):
+    return rows("RPCMS_REGISTRY_DSN",
+                "select internal_record_id, functional_record_id, household_size, "
+                "number_of_children, number_of_female_members, number_of_male_members, "
+                "coalesce(geo_lowest_level_value_id, zone) as location_code, "
+                "registered_by_partner from g2p_register_refugee_households "
+                "where programme_code = %s and record_status = 'ACTIVE' "
+                "order by functional_record_id", (code,))
+
+
+def count_partner_programme_households(code, partner_ref):
+    """Households registered under this programme AND served by this partner.
+
+    Unlinking the pair would leave those households pointing at a partner the
+    programme no longer has, so this is what that check counts.
+    """
+    r = rows("RPCMS_REGISTRY_DSN",
+             "select count(*) as n from g2p_register_refugee_households "
+             "where programme_code = %s and registered_by_partner = %s "
+             "and record_status = 'ACTIVE'", (code, partner_ref))
+    return r[0]["n"] if r else 0
+
+
+def count_programme_households(code):
+    r = rows("RPCMS_REGISTRY_DSN",
+             "select count(*) as n from g2p_register_refugee_households "
+             "where programme_code = %s and record_status = 'ACTIVE'", (code,))
+    return r[0]["n"] if r else 0
+
+
+def programme_delivered(code):
+    """UGX partners have RECORDED as delivered to this programme's households.
+
+    The shared assistance ledger is the national record of what was handed
+    over; it carries no programme code, so a row is attributed through the
+    household it names. `household_progres_id` on the ledger is the same
+    identifier as `progres_id` on the household - that is the whole point of
+    the ledger being keyed on it, so the duplicate rule works across partners
+    without a join to any one partner's data.
+
+    RPCMS records assistance and makes no payments: this is what a partner
+    said it delivered, not what this system paid.
+    """
+    r = rows("RPCMS_REGISTRY_DSN",
+             "select coalesce(sum(l.value_ugx), 0) as total "
+             "from g2p_register_assistance_ledger l "
+             "join g2p_register_refugee_households h "
+             "  on h.progres_id = l.household_progres_id "
+             " and h.record_status = 'ACTIVE' "
+             "where h.programme_code = %s and l.record_status = 'ACTIVE'", (code,))
+    return float(r[0]["total"]) if r else 0.0
+
+
+# --------------------------------------------------------------- bg-task DB
+def list_registrants(beneficiary_list_id):
+    """{registrant_id: {"amount": float, "complete": bool}} for a list."""
+    out = {}
+    for r in rows("RPCMS_BGTASK_DSN",
+                  "select registrant_details, entitlement_process_status "
+                  "from beneficiary_list_details where beneficiary_list_id = %s",
+                  (beneficiary_list_id,)):
+        details = r["registrant_details"]
+        if isinstance(details, str):
+            details = json.loads(details)
+        for item in details or []:
+            amounts = item.get("entitlement") or {}
+            out[str(item["registrant_id"])] = {
+                "amount": float(sum(float(v) for v in amounts.values())) if amounts else 0.0,
+                "complete": r["entitlement_process_status"] == "complete",
+            }
+    return out
+
+
+# ------------------------------------------------------------------- rules
+def rule_text(field, operator, value):
+    label = dict(RULE_FIELDS).get(field, field)
+    return f"{label} {dict(RULE_OPERATORS).get(operator, operator)} {value}"
+
+
+def explain(rule, household):
+    """Explain one rule for one household. PBMS decides; this says why."""
+    actual = household.get(rule["field"])
+    passed = actual is not None and _OPS[rule["operator"]](actual, int(rule["value"]))
+    return {"text": rule_text(rule["field"], rule["operator"], rule["value"]),
+            "actual": actual, "passed": bool(passed)}
+
+
+def domain_for(field, operator, value):
+    lit = repr(value) if isinstance(value, (int, float)) else repr(str(value))
+    return f"[({field!r}, {operator!r}, {lit})]"

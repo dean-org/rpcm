@@ -1,0 +1,68 @@
+# RPCMS values overlay on the openg2p-registry chart.
+# Everything nests under `registry.` because Chart.yaml aliases the dependency.
+
+global:
+  registryHostname: refugee-registry.example.org
+
+registry:
+  # Point every platform component at the RPCMS extension images instead of the
+  # base platform images. Tags are set by CI in lockstep with the chart version.
+  staffApi:
+    image:
+      repository: openg2p/openg2p-refugee-registry-staff-api
+      tag: "0.1.0"
+    extraEnvVars:
+      - name: REGISTRY_EXTENSION_MODULE
+        value: openg2p_registry_refugee_extension
+
+  partnerApi:
+    image:
+      repository: openg2p/openg2p-refugee-registry-partner-api
+      tag: "0.1.0"
+    extraEnvVars:
+      - name: REGISTRY_EXTENSION_MODULE
+        value: openg2p_registry_refugee_extension
+
+  celery:
+    image:
+      repository: openg2p/openg2p-refugee-registry-celery
+      tag: "0.1.0"
+    extraEnvVars:
+      - name: REGISTRY_EXTENSION_MODULE
+        value: openg2p_registry_refugee_extension
+
+  dbSeed:
+    image:
+      repository: openg2p/openg2p-refugee-registry-db-seed
+      tag: "0.1.0"
+
+# ---------------------------------------------------------------------------
+# RPCMS external-system connectors.
+#
+# EVERY ONE OF THESE IS A MOCK IN THE DEMO. `connector: mock` selects the
+# FastAPI mock in dev/mocks/; `connector: http` selects a real connector
+# against baseUrl. Both implement the same interface (see
+# refugee-extension/.../connectors/base.py), so swapping one for the other is a
+# configuration change, not a code change.
+# ---------------------------------------------------------------------------
+refugee:
+  connectors:
+    progres:
+      connector: mock
+      baseUrl: http://refugee-mock-progres:8000
+      # ProGres v4 returns ONLY yes/no + reference + time. Never profile data.
+    ursb:
+      connector: mock
+      baseUrl: http://refugee-mock-ursb:8000
+    ngoBureau:
+      connector: mock
+      baseUrl: http://refugee-mock-ngo-bureau:8000
+    ugpass:
+      connector: mock
+      baseUrl: http://refugee-mock-ugpass:8000
+    amp:
+      connector: mock
+      baseUrl: http://refugee-mock-amp:8000
+    nimes:
+      connector: mock
+      baseUrl: http://refugee-mock-nimes:8000

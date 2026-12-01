@@ -1,0 +1,137 @@
+"""RefugeeHousehold — the household RPCMS tracks assistance against.
+
+DESIGN RULE (non-negotiable): the ProGres ID is an IDENTIFIER ONLY.
+ProGres v4 is an authentication service for RPCMS: it answers "is this person
+the holder of this ID, and is the record active?" and nothing else. No name,
+photograph, date of birth, sex, nationality, legal status, protection or case
+history is copied from ProGres into this table, because refugees have not
+consented to their ProGres data being shared.
+
+Fields below are therefore either (a) the opaque ProGres ID, (b) data the
+household gives RPCMS directly, or (c) data RPCMS itself produces.
+"""
+
+from openg2p_registry_core.models import (
+    G2PGeo,
+    G2PGeoHistory,
+    G2PRegister,
+    G2PRegisterHistory,
+)
+from openg2p_registry_core.models.g2p_intake_form import G2PIntakeForm
+from sqlalchemy import Date, Integer, String
+from sqlalchemy.orm import Mapped, mapped_column
+
+
+class G2PRefugeeHousehold:
+    """Shared column set for the register, its history and its intake form.
+
+    `functional_record_id` (inherited from G2PRegister) carries the ProGres
+    individual ID of the household representative, e.g. 'UGA-00423318'. It is
+    already unique and indexed on the base model, so it is not redeclared here.
+    """
+
+    # --- identity (opaque identifiers only) ---------------------------------
+    progres_id: Mapped[str] = mapped_column(
+        String,
+        nullable=True,
+        index=True,
+        comment="UNHCR ProGres v4 individual ID of the household representative. "
+        "Opaque identifier. NOT a key into any data RPCMS holds about the person.",
+    )
+    id_expiry_date: Mapped[Date] = mapped_column(
+        Date,
+        nullable=True,
+        index=True,
+        comment="Expiry printed on the refugee ID card, read at the point of scan. "
+        "RPCMS only FLAGS expiry; renewal happens in ProGres v4. Drives demo step 7.",
+    )
+
+    # --- household composition (given to RPCMS directly, not from ProGres) --
+    household_size: Mapped[int] = mapped_column(Integer, nullable=True)
+    number_of_children: Mapped[int] = mapped_column(Integer, nullable=True)
+    number_of_female_members: Mapped[int] = mapped_column(Integer, nullable=True)
+    number_of_male_members: Mapped[int] = mapped_column(Integer, nullable=True)
+
+    # --- where they are ------------------------------------------------------
+    # AUTHORITY: `geo_lowest_level_value_id`, inherited from G2PGeo, which
+    # references the Master Data Service geo hierarchy (district -> settlement
+    # -> zone -> village). Setting it makes the platform populate
+    # `geo_code_hierarchy_json` from the Master Data API automatically — see
+    # G2PGeo.update_geo_hierarchy and G2PGeoHierarchyService.
+    #
+    # The four columns below are DERIVED copies, flattened out of that
+    # hierarchy for dashboards and for the duplicate advisory text. They are
+    # never authored by hand and never the source of truth; if they disagree
+    # with the hierarchy, the hierarchy wins. See C2 in docs/DECISIONS.md.
+    region: Mapped[str] = mapped_column(
+        String, nullable=True, index=True,
+        comment="DERIVED from the Master Data geo hierarchy. Not authoritative.",
+    )
+    settlement: Mapped[str] = mapped_column(
+        String, nullable=True, index=True,
+        comment="DERIVED from the Master Data geo hierarchy. Not authoritative.",
+    )
+    zone: Mapped[str] = mapped_column(
+        String, nullable=True, index=True,
+        comment="DERIVED from the Master Data geo hierarchy. Not authoritative.",
+    )
+    village: Mapped[str] = mapped_column(
+        String, nullable=True,
+        comment="DERIVED from the Master Data geo hierarchy. Not authoritative.",
+    )
+    district: Mapped[str] = mapped_column(
+        String, nullable=True, index=True,
+        comment="DERIVED from the Master Data geo hierarchy. Not authoritative.",
+    )
+
+    # --- registration context (workflow step 6) -----------------------------
+    # A household is registered BY a partner linked to a programme, UNDER that
+    # programme. PBMS eligibility is scoped by programme_code, so a programme
+    # only ever evaluates the households registered for it.
+    programme_code: Mapped[str] = mapped_column(
+        String, nullable=True, index=True,
+        comment="PBMS programme mnemonic the household was registered under.",
+    )
+    registered_by_partner: Mapped[str] = mapped_column(
+        String, nullable=True, index=True,
+        comment="functional_record_id of the NGOPartner that registered it.",
+    )
+
+    # --- last ProGres authentication (result only) --------------------------
+    last_auth_outcome: Mapped[str] = mapped_column(
+        String, nullable=True,
+        comment="AuthOutcomeEnum. The ONLY thing ProGres returns, besides ref+time.",
+    )
+    last_auth_reference: Mapped[str] = mapped_column(
+        String, nullable=True,
+        comment="ProGres transaction reference, e.g. 'PGV4-AUTH-20260305-9A61C2'.",
+    )
+    last_auth_at: Mapped[Date] = mapped_column(Date, nullable=True)
+
+
+class G2PRegisterRefugeeHousehold(G2PRegister, G2PGeo, G2PRefugeeHousehold):
+    __tablename__ = "g2p_register_refugee_households"
+
+    def get_search_text_fields(self) -> list[str]:
+        return [self.progres_id or "", self.settlement or "", self.zone or ""]
+
+    def get_record_name_fields(self) -> list[str]:
+        return [self.progres_id or ""]
+
+
+class G2PRegisterHistoryRefugeeHousehold(
+    G2PRegisterHistory, G2PGeoHistory, G2PRefugeeHousehold
+):
+    __tablename__ = "g2p_register_history_refugee_households"
+
+
+class G2PIntakeFormRefugeeHousehold(
+    G2PIntakeForm, G2PRegister, G2PGeo, G2PRefugeeHousehold
+):
+    __tablename__ = "g2p_intake_form_refugee_households"
+
+    def get_search_text_fields(self) -> list[str]:
+        return [self.progres_id or "", self.settlement or "", self.zone or ""]
+
+    def get_record_name_fields(self) -> list[str]:
+        return [self.progres_id or ""]

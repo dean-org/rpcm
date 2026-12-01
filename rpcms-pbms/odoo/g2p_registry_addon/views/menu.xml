@@ -1,0 +1,9 @@
+<odoo>
+    <!-- RPCMS serves refugee households only. Upstream's Farmer, Household and
+         Disability registry menus were removed with their models. -->
+    <menuitem id="menu_g2p_register_refugee_household"
+              name="Refugee Households (RPCMS)"
+              parent="g2p_pbms.menu_g2p_registry"
+              action="action_g2p_register_refugee_household"
+              sequence="1"/>
+</odoo>

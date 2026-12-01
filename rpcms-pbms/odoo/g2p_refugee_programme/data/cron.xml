@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+  <!-- Read eligibility results and entitlements back from PBMS's worker. -->
+  <record id="cron_rpcms_collect" model="ir.cron">
+    <field name="name">RPCMS: collect eligibility results and entitlements</field>
+    <field name="model_id" ref="g2p_pbms.model_g2p_beneficiary_list"/>
+    <field name="state">code</field>
+    <field name="code">model._cron_rpcms_collect()</field>
+    <field name="interval_number">1</field>
+    <field name="interval_type">minutes</field>
+    <field name="numbercall">-1</field>
+    <field name="active" eval="True"/>
+  </record>
+  <!-- Locations from Master Data; programme / partner lists to Master Data. -->
+  <record id="cron_rpcms_sync" model="ir.cron">
+    <field name="name">RPCMS: sync locations and publish programme lists</field>
+    <field name="model_id" ref="g2p_pbms.model_g2p_program_definition"/>
+    <field name="state">code</field>
+    <field name="code">model._cron_rpcms_sync()</field>
+    <field name="interval_number">1</field>
+    <field name="interval_type">hours</field>
+    <field name="numbercall">-1</field>
+    <field name="active" eval="True"/>
+  </record>
+</odoo>

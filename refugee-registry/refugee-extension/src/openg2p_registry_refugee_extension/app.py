@@ -1,0 +1,240 @@
+# ruff: noqa: E402
+"""RPCMS registry extension initializer.
+
+Mirrors farmer-extension/app.py: the platform base image supplies the runtime,
+and this module is selected at run time by
+
+    REGISTRY_EXTENSION_MODULE=openg2p_registry_refugee_extension
+
+`migrate_database` creates each register's three tables (register, history,
+intake form) in dependency order: the two top-level REGISTERs first, then the
+shared ledger that references them, then the child TABLEs.
+"""
+
+import asyncio
+import logging
+
+from .config import Settings
+
+_config = Settings.get_config()
+
+from openg2p_fastapi_common.app import Initializer as BaseInitializer
+from openg2p_fastapi_common.context import component_registry
+from openg2p_registry_core.app import Initializer as CoreInitializer
+from openg2p_registry_core.services.intake_form_data_service import (
+    G2PIntakeFormDataService,
+)
+
+from .register_domain.models import (
+    G2PIntakeFormAssistanceLedger,
+    G2PIntakeFormHouseholdMember,
+    G2PRegisterHistoryHouseholdMember,
+    G2PRegisterHouseholdMember,
+    G2PIntakeFormAssistanceReferral,
+    G2PIntakeFormIdRenewalRequest,
+    G2PIntakeFormNGOPartner,
+    G2PIntakeFormRefugeeHousehold,
+    G2PIntakeFormSelfRelianceSurvey,
+    G2PRegisterAssistanceLedger,
+    G2PRegisterAssistanceReferral,
+    G2PRegisterHistoryAssistanceLedger,
+    G2PRegisterHistoryAssistanceReferral,
+    G2PRegisterHistoryIdRenewalRequest,
+    G2PRegisterHistoryNGOPartner,
+    G2PRegisterHistoryRefugeeHousehold,
+    G2PRegisterHistorySelfRelianceSurvey,
+    G2PRegisterIdRenewalRequest,
+    G2PRegisterNGOPartner,
+    G2PRegisterRefugeeHousehold,
+    G2PRegisterSelfRelianceSurvey,
+)
+from .register_domain.services import (
+    DuplicateAssistanceCheckService,
+    G2PRefugeeIntakeFormDataService,
+    SelfRelianceScoreService,
+)
+from .assignment import (
+    G2PRpcmsAssignment,
+    RpcmsAssignmentController,
+    RpcmsAssignmentService,
+)
+from .bulk_import import (
+    G2PRpcmsImportBatch,
+    G2PRpcmsImportHousehold,
+    G2PRpcmsImportMapping,
+    G2PRpcmsImportMember,
+    RpcmsBulkImportService,
+    RpcmsHouseholdImportController,
+)
+
+_logger = logging.getLogger(_config.logging_default_logger_name)
+
+
+async def _add_missing_columns(models) -> None:
+    """Add columns introduced after a table was first created.
+
+    The platform's `create_migrate` is `metadata.create_all`, which creates a
+    missing TABLE but never adds a missing COLUMN to one that exists. Without
+    this, a registry created before a field was added would fail on its first
+    insert. Additive only: nothing is ever dropped or altered.
+    """
+    from openg2p_fastapi_common.context import dbengine
+    from sqlalchemy import inspect as sa_inspect
+
+    def sync(sconn):
+        inspector = sa_inspect(sconn)
+        for model in models:
+            table = model.__table__
+            if not inspector.has_table(table.name):
+                continue
+            existing = {c["name"] for c in inspector.get_columns(table.name)}
+            for column in table.columns:
+                if column.name in existing:
+                    continue
+                coltype = column.type.compile(dialect=sconn.dialect)
+                _logger.info("adding column %s.%s", table.name, column.name)
+                sconn.exec_driver_sql(
+                    f'ALTER TABLE "{table.name}" ADD COLUMN IF NOT EXISTS '
+                    f'"{column.name}" {coltype}'
+                )
+
+    async with dbengine.get().begin() as conn:
+        await conn.run_sync(sync)
+
+
+async def _backfill(sql: str) -> None:
+    """Run one idempotent data backfill statement."""
+    from openg2p_fastapi_common.context import dbengine
+    from sqlalchemy import text
+
+    async with dbengine.get().begin() as conn:
+        result = await conn.execute(text(sql))
+        if result.rowcount:
+            _logger.info("backfilled %s row(s): %s", result.rowcount, sql)
+
+
+def _install_component_override(instance, base_cls) -> None:
+    """Place `instance` ahead of every other registered `base_cls` component.
+
+    `get_component()` returns the FIRST registered instance of a class, and the
+    API main constructs the core initializer before this one, so the subclass
+    has to be moved in front of the core instance or it is never used. Same
+    approach as farmer-registry.
+    """
+    registry = component_registry
+    if instance in registry:
+        registry.remove(instance)
+    first = next(
+        (i for i, c in enumerate(registry) if isinstance(c, base_cls)), len(registry)
+    )
+    registry.insert(first, instance)
+
+
+class Initializer(BaseInitializer):
+    def initialize(self, **kwargs):
+        super().initialize()
+        CoreInitializer().initialize()
+
+        # External verification on intake: ProGres for households, URSB and the
+        # NGO Bureau for partners. Must sit AHEAD of the core intake service.
+        _install_component_override(
+            G2PRefugeeIntakeFormDataService(), G2PIntakeFormDataService
+        )
+
+        # Register the domain services with the component registry.
+        DuplicateAssistanceCheckService()
+        SelfRelianceScoreService()
+
+        # Bulk household import from a CSV. The service must exist before the
+        # controller, which resolves it in its constructor. The controller
+        # mounts its own router, so the endpoints appear in whichever API
+        # process loaded this extension.
+        RpcmsBulkImportService()
+        # post_init() is what mounts the router: BaseController only builds it,
+        # and the platform calls post_init() on each controller by hand (see
+        # openg2p_registry_staff_api/app.py). Without it the endpoints exist as
+        # methods and appear nowhere in the API.
+        RpcmsHouseholdImportController().post_init()
+
+        # Assigning registered households to a partner, then to a programme.
+        # Separate from the import on purpose: the pool is the REGISTER, not an
+        # upload, so a household that arrived through the staff form is
+        # assigned on the same screen as one that came from a file.
+        RpcmsAssignmentService()
+        RpcmsAssignmentController().post_init()
+
+    def migrate_database(self, args):
+        async def migrate():
+            _logger.info("Migrating RPCMS registry extension database")
+
+            # 1. Top-level registers.
+            await G2PRegisterRefugeeHousehold.create_migrate()
+            await G2PRegisterHistoryRefugeeHousehold.create_migrate()
+            await G2PIntakeFormRefugeeHousehold.create_migrate()
+
+            await G2PRegisterNGOPartner.create_migrate()
+            await G2PRegisterHistoryNGOPartner.create_migrate()
+            await G2PIntakeFormNGOPartner.create_migrate()
+
+            # 2. The shared assistance ledger. Carries the national duplicate
+            #    UNIQUE constraint; references household and partner.
+            await G2PRegisterAssistanceLedger.create_migrate()
+            await G2PRegisterHistoryAssistanceLedger.create_migrate()
+            await G2PIntakeFormAssistanceLedger.create_migrate()
+
+            # Referrals hang off the ledger: a blocked attempt references the
+            # ledger row it collided with.
+            await G2PRegisterAssistanceReferral.create_migrate()
+            await G2PRegisterHistoryAssistanceReferral.create_migrate()
+            await G2PIntakeFormAssistanceReferral.create_migrate()
+
+            # 3. Child tables of RefugeeHousehold.
+            await G2PRegisterSelfRelianceSurvey.create_migrate()
+            await G2PRegisterHistorySelfRelianceSurvey.create_migrate()
+            await G2PIntakeFormSelfRelianceSurvey.create_migrate()
+
+            await G2PRegisterIdRenewalRequest.create_migrate()
+            await G2PRegisterHistoryIdRenewalRequest.create_migrate()
+            await G2PIntakeFormIdRenewalRequest.create_migrate()
+
+            await G2PRegisterHouseholdMember.create_migrate()
+            await G2PRegisterHistoryHouseholdMember.create_migrate()
+            await G2PIntakeFormHouseholdMember.create_migrate()
+
+            # 4. Bulk-import staging. Not registers: a CSV is checked and
+            #    authenticated here before it becomes submissions. Independent
+            #    of the registers, so the order does not matter.
+            await G2PRpcmsImportBatch.create_migrate()
+            await G2PRpcmsImportHousehold.create_migrate()
+            await G2PRpcmsImportMember.create_migrate()
+            await G2PRpcmsImportMapping.create_migrate()
+
+            # 4b. The assignment trail. Independent of everything above: it
+            #     records decisions about register rows that already exist.
+            await G2PRpcmsAssignment.create_migrate()
+
+            # 5. Columns added since the tables were first created.
+            await _add_missing_columns([
+                G2PRegisterRefugeeHousehold,
+                G2PRegisterHistoryRefugeeHousehold,
+                G2PIntakeFormRefugeeHousehold,
+                G2PRegisterNGOPartner,
+                G2PRegisterHistoryNGOPartner,
+                G2PIntakeFormNGOPartner,
+                # The batch gained the programme it is mapped to, which is not
+                # in the CSV. An existing staging table has to grow those
+                # columns or the first upload after an upgrade fails.
+                G2PRpcmsImportBatch,
+                G2PRpcmsImportHousehold,
+                G2PRpcmsImportMember,
+                G2PRpcmsImportMapping,
+                G2PRpcmsAssignment,
+            ])
+            # A partner registered before validation existed has not been
+            # validated: its status is PENDING, not blank.
+            await _backfill(
+                "UPDATE g2p_register_ngo_partners SET validation_status = 'PENDING' "
+                "WHERE validation_status IS NULL"
+            )
+
+        asyncio.run(migrate())

@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+  <record id="view_rpcms_disbursement_cycle_form" model="ir.ui.view">
+    <field name="name">g2p.disbursement.cycle.rpcms.form</field>
+    <field name="model">g2p.disbursement.cycle</field>
+    <field name="inherit_id" ref="g2p_pbms.view_g2p_disbursement_cycle_form"/>
+    <field name="arch" type="xml">
+      <xpath expr="//header" position="inside">
+        <field name="is_refugee_cycle" invisible="1"/>
+        <button name="action_rpcms_activate" type="object" string="Activate" class="btn-primary" invisible="not is_refugee_cycle or rpcms_state != 'draft'"/>
+        <button name="action_rpcms_assign" type="object" string="Assign entitlements" class="btn-primary" invisible="not is_refugee_cycle or rpcms_state != 'active'"/>
+        <button name="action_rpcms_refresh" type="object" string="Refresh entitlements" invisible="not is_refugee_cycle or rpcms_state == 'draft'"/>
+        <button name="action_rpcms_close" type="object" string="Close cycle" invisible="not is_refugee_cycle or rpcms_state != 'active'"/>
+        <field name="rpcms_state" widget="statusbar" invisible="not is_refugee_cycle"/>
+      </xpath>
+      <xpath expr="//sheet" position="inside">
+        <group string="Refugee cycle (RPCMS)" invisible="not is_refugee_cycle">
+          <group>
+            <field name="rpcms_name"/>
+            <field name="rpcms_end_date"/>
+          </group>
+          <group>
+            <field name="rpcms_assignment_state"/>
+            <field name="rpcms_entitlement_count"/>
+            <field name="rpcms_entitlement_total"/>
+          </group>
+        </group>
+        <field name="rpcms_entitlement_ids" readonly="1" invisible="not is_refugee_cycle"
+               context="{'tree_view_ref': 'g2p_refugee_programme.view_rpcms_entitlement_tree'}"/>
+      </xpath>
+    </field>
+  </record>
+</odoo>

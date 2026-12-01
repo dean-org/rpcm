@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+  <record id="view_rpcms_link_partner_wizard" model="ir.ui.view">
+    <field name="name">g2p.refugee.link.partner.wizard.form</field>
+    <field name="model">g2p.refugee.link.partner.wizard</field>
+    <field name="arch" type="xml">
+      <form string="Link a partner">
+        <field name="program_id" invisible="1"/>
+        <p class="text-muted">
+          Partners come from the RPCMS registry. Tick the ones to link — only a compliant
+          partner that is not linked yet can be ticked. Each one serves only households
+          inside its own operating area.
+        </p>
+        <!-- A LIST, not a dropdown: a selection's options are cached with the
+             view, so a partner validated after the dialog was first opened did
+             not appear until the page was reloaded. These rows are built fresh
+             each time (see default_get). -->
+        <field name="line_ids" nolabel="1">
+          <tree create="false" delete="false" editable="bottom">
+            <field name="linkable" column_invisible="1"/>
+            <field name="selected" string=" " widget="boolean_toggle"
+                   readonly="not linkable"/>
+            <field name="name" readonly="1"/>
+            <field name="partner_ref" string="Reference" readonly="1"/>
+            <field name="operating_area" readonly="1"/>
+            <field name="status" readonly="1" widget="badge"
+                   decoration-success="status == 'compliant'"
+                   decoration-muted="status == 'linked'"
+                   decoration-warning="status == 'not_compliant'"/>
+          </tree>
+        </field>
+        <footer>
+          <button name="action_link" type="object" string="Link partners" class="btn-primary"/>
+          <button string="Cancel" class="btn-secondary" special="cancel"/>
+        </footer>
+      </form>
+    </field>
+  </record>
+</odoo>

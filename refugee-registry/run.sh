@@ -1,0 +1,512 @@
+#!/usr/bin/env bash
+# Refugee Registry — run it locally.
+#
+#   ./run.sh                  start everything (platform, registry, real PBMS, mocks)
+#   ./run.sh stop             stop everything (data kept)
+#   ./run.sh status           what is running, and the URLs
+#   ./run.sh pbms             start only the real PBMS stack
+#   ./run.sh seed             re-apply the register metadata (forms, sections)
+#   ./run.sh seed-master-data re-apply locations + code lists (idempotent)
+#   ./run.sh demo-seed        load the demo dataset (idempotent, non-destructive)
+#   ./run.sh reset-demo       show what a reset would remove (changes nothing)
+#   ./run.sh reset-demo --yes remove the demo data and start over
+#   ./run.sh reset-demo --orphans [--yes]   clear only stale approval tasks
+#   ./run.sh test             run the test suite inside the registry image
+#   ./run.sh import ...       bulk household import from a CSV
+#                             (template|fields|upload|columns|list|show|lines|
+#                              auth|submit|discard)
+#   ./run.sh assign ...       assign registered households to a partner, then
+#                             to a programme (overview|partners|locations|pool|
+#                             to-partner|programmes|held|to-programme|history)
+#   ./run.sh ui               build and run the staff UI with the RPCMS screens
+#
+# The extension needs the OpenG2P platform stack underneath (postgres,
+# keycloak, minio, master-data, IAM, AWE, id-generator). PLATFORM_DIR points at
+# a registry-platform checkout whose functional-testing compose provides it.
+set -euo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PLATFORM_DIR="${PLATFORM_DIR:-$HERE/../dev/ref-stack/registry-platform}"
+PLATFORM_PROJECT="${PLATFORM_PROJECT:-func-gate-rp}"
+GATE="$PLATFORM_DIR/functional-testing/docker/docker-compose.gate.yaml"
+PBMS_COMPOSE="$HERE/docker-compose.pbms.yaml"
+PG=func-gate-rp-postgres-1
+DB=refugee_registry
+MD="$HERE/refugee-extension/src/openg2p_registry_refugee_extension/meta_data/register-metadata"
+
+psql_() { docker exec "$PG" psql -U postgres "$@"; }
+
+platform_up() {
+  if docker ps --format '{{.Names}}' | grep -q "^${PG}$"; then
+    echo "==> platform stack already running"
+    return
+  fi
+  [ -f "$GATE" ] || {
+    echo "No platform stack at $PLATFORM_DIR" >&2
+    echo "Run ./setup.sh in the project root first (or set PLATFORM_DIR)." >&2
+    exit 1; }
+
+  # A STOPPED stack is started again, never rebuilt. The platform's own
+  # run-compose-gate.sh begins with `docker compose down -v`, which would
+  # DESTROY the volumes: the refugee registry database (partners, households,
+  # the ledger), Keycloak's users and all of Master Data. That is only
+  # acceptable the very first time, when there is nothing to lose.
+  if docker ps -a --format '{{.Names}}' | grep -q "^${PG}$"; then
+    echo "==> starting the existing platform stack (all data kept)"
+    docker compose -p "$PLATFORM_PROJECT" -f "$GATE" start
+    echo "    waiting for postgres"
+    for _ in $(seq 1 60); do
+      docker exec "$PG" pg_isready -U postgres >/dev/null 2>&1 && return
+      sleep 2
+    done
+    echo "    postgres did not come up: docker logs $PG" >&2
+    return
+  fi
+
+  echo "==> creating the OpenG2P platform stack (a few minutes, first run only)"
+  ( cd "$PLATFORM_DIR" && FUNC_SKIP_API=1 FUNC_SKIP_UI=1 FUNC_SKIP_TEARDOWN=1 \
+      ./functional-testing/docker/run-compose-gate.sh )
+}
+
+db_up() {
+  echo "==> database $DB"
+  psql_ -tAc "select 1 from pg_database where datname='$DB'" | grep -q 1 \
+    || psql_ -q -c "CREATE DATABASE $DB OWNER registry_user"
+  # pg_trgm backs the platform's search_text index.
+  psql_ -d "$DB" -q -c "CREATE EXTENSION IF NOT EXISTS pg_trgm"
+}
+
+seed_master_data() {
+  # Locations (Region > District > Settlement > Zone) and the SECTOR /
+  # ASSISTANCE_TYPE code lists. The platform stack wipes Master Data whenever it
+  # is recreated, so this runs on every start. Idempotent.
+  echo "==> seeding Master Data (locations + code lists)"
+  docker cp "$HERE/seed/master_data.sql" "$PG:/tmp/md.sql" >/dev/null
+  docker exec "$PG" psql -U master_data_user -d master_data -q -v ON_ERROR_STOP=1 -f /tmp/md.sql
+  docker exec "$PG" rm -f /tmp/md.sql
+  docker exec "$PG" psql -U master_data_user -d master_data -tAc \
+    "select '    locations: '||count(*) from g2p_geo_level_values"
+}
+
+pbms_stale() {
+  # Does any PBMS container still run an older build than the image we just
+  # made? `build` produces a new image but `docker compose start` reuses the
+  # existing container, so without this check an edit to the RPCMS addon is
+  # built and then silently NOT loaded - Odoo keeps serving the old code.
+  local name image want have
+  while read -r name image; do
+    [ -n "$name" ] || continue
+    want=$(docker image inspect -f '{{.Id}}' "$image" 2>/dev/null) || continue
+    have=$(docker inspect -f '{{.Image}}' "$name" 2>/dev/null) || continue
+    [ "$want" != "$have" ] && return 0
+  done <<'SERVICES'
+refugee-pbms-odoo refugee-pbms-odoo:local
+refugee-pbms-staff-api refugee-pbms-staff-api:local
+refugee-pbms-celery-worker refugee-pbms-celery:local
+refugee-pbms-celery-beat refugee-pbms-celery:local
+SERVICES
+  return 1
+}
+
+pbms_up() {
+  echo "==> the real OpenG2P PBMS (Odoo :18069, staff API :18070)"
+  for svc in pbms-odoo pbms-staff-api pbms-celery-worker; do
+    docker compose -f "$PBMS_COMPOSE" build "$svc" >/dev/null
+  done
+  if docker ps -a --format '{{.Names}}' | grep -q '^refugee-pbms-odoo$' \
+     && ! docker ps --format '{{.Names}}' | grep -q '^refugee-pbms-odoo$' \
+     && ! pbms_stale; then
+    # Stopped, not gone, and the images have not changed: start it. `up
+    # --force-recreate` would be fine for the data (named volumes survive), but
+    # recreating Odoo costs minutes.
+    docker compose -f "$PBMS_COMPOSE" start >/dev/null 2>&1 || \
+      docker compose -f "$PBMS_COMPOSE" up -d >/dev/null
+  else
+    pbms_stale && echo "    the code changed: recreating the PBMS containers"
+    docker compose -f "$PBMS_COMPOSE" up -d >/dev/null
+  fi
+  echo "    waiting for Odoo (first start bootstraps the database: a few minutes)"
+  for _ in $(seq 1 90); do
+    [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 4 http://localhost:18069/web/login)" = "200" ] && break
+    sleep 4
+  done
+}
+
+pbms_addon() {
+  # Install (first time) or upgrade the RPCMS addons in PBMS's Odoo, then pull
+  # locations from Master Data and publish the programme / partner lists the
+  # registry's household form offers.
+  #
+  # ALL FOUR THAT THE IMAGE CARRIES, in dependency order. Only
+  # g2p_refugee_programme used to be upgraded here, so an edit to the registry
+  # type enum or to the registry addon's menus and views was built into the
+  # image and then never applied to the database - the old menus and selection
+  # values simply stayed. pbms_theme_extension was missed the same way: its CSS
+  # and JS are assets, and Odoo only rebuilds an asset bundle when the module
+  # that owns it is upgraded, so a theme fix sat in the image unused.
+  echo "==> PBMS addons (install / upgrade)"
+  python3 - <<'PY'
+import json, urllib.request
+def rpc(service, method, *args):
+    req = urllib.request.Request("http://localhost:18069/jsonrpc", json.dumps(
+        {"jsonrpc": "2.0", "method": "call", "id": 1,
+         "params": {"service": service, "method": method, "args": list(args)}}).encode(),
+        {"content-type": "application/json"})
+    r = json.load(urllib.request.urlopen(req, timeout=600))
+    if r.get("error"):
+        raise SystemExit("    PBMS: " + ((r["error"].get("data") or {}).get("message") or str(r["error"])))
+    return r.get("result")
+uid = rpc("common", "login", "pbms", "admin", "admin")
+ex = lambda m, f, *a, **k: rpc("object", "execute_kw", "pbms", uid, "admin", m, f, list(a), k)
+ex("ir.module.module", "update_list")
+for name in ("pbms_theme_extension", "g2p_registry_type_addon",
+             "g2p_registry_addon", "g2p_refugee_programme"):
+    found = ex("ir.module.module", "search_read", [["name", "=", name]], fields=["state"])
+    if not found:
+        raise SystemExit(f"    PBMS: addon {name} is not in the image")
+    mod = found[0]
+    ex("ir.module.module", "button_immediate_upgrade" if mod["state"] == "installed"
+       else "button_immediate_install", [mod["id"]])
+    print(f"    {name}: {'upgraded' if mod['state'] == 'installed' else 'installed'}")
+# A fresh Odoo gives `admin` the Odoo settings but NO PBMS role, so on a new
+# machine the sync below was refused and the whole start stopped here. These
+# roles imply every viewer / editor / approver group under them.
+roles = ["program_super_administration", "program_administration",
+         "enrolment_operation", "enrolment_approval", "disbursement_operation",
+         "disbursement_approval", "service_provider_operation"]
+groups = ex("ir.model.data", "search_read",
+            [["module", "=", "g2p_pbms"], ["model", "=", "res.groups"],
+             ["name", "in", ["group_" + r for r in roles]]], fields=["res_id"])
+if len(groups) != len(roles):
+    raise SystemExit("    PBMS: some PBMS roles are missing, cannot set up admin")
+ex("res.users", "write", [uid], {"groups_id": [[4, g["res_id"]] for g in groups]})
+print("    admin has the PBMS roles")
+ex("g2p.refugee.location", "rpcms_sync_from_master_data")
+ex("g2p.program.definition", "rpcms_publish_to_master_data")
+print("    locations synced; programme lists published")
+PY
+}
+
+reset_demo() {
+  # Removes the RPCMS demo data: partners, households, submissions, and every
+  # refugee programme in PBMS with its cycles and results. Keeps the registers,
+  # the forms, the approval policies, Master Data and the logins.
+  # Without --yes it only reports what it would remove.
+  in_registry /s/reset_demo.py "$@"
+}
+
+in_registry() {
+  # Run one of scripts/ inside the registry image: the extension, its
+  # connectors and the database drivers are all installed there.
+  local script="$1"; shift
+  docker run --rm --network "$(docker inspect refugee-registry-staff-api \
+      --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}}{{end}}')" \
+    -v "$HERE/scripts:/s:ro" \
+    -e REFUGEE_PROGRES_BASE_URL=http://refugee-mock-progres:8000 \
+    -e REFUGEE_URSB_BASE_URL=http://refugee-mock-ursb:8000 \
+    -e REFUGEE_NGO_BUREAU_BASE_URL=http://refugee-mock-ngo-bureau:8000 \
+    -e PBMS_ODOO_URL=http://refugee-pbms-odoo:8069 \
+    --entrypoint python3 refugee-registry-staff-api:local -W ignore "$script" "$@"
+}
+
+bulk_import() {
+  # Same image and network as in_registry. `upload` additionally needs the CSV
+  # itself inside the container, so its directory is mounted at /data.
+  local mount=() args=("$@")
+  if [ "${1:-}" = "upload" ] && [ -n "${2:-}" ]; then
+    local dir file
+    dir=$(cd "$(dirname "$2")" && pwd) || { echo "no such file: $2" >&2; return 2; }
+    file=$(basename "$2")
+    mount=(-v "$dir:/data:ro")
+    shift 2
+    args=(upload "/data/$file" "$@")
+  fi
+  docker run --rm --network "$(docker inspect refugee-registry-staff-api \
+      --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}}{{end}}')" \
+    -v "$HERE/scripts:/s:ro" ${mount[@]+"${mount[@]}"} \
+    -e PYTHONWARNINGS=ignore \
+    -e REFUGEE_PROGRES_BASE_URL=http://refugee-mock-progres:8000 \
+    --entrypoint python3 refugee-registry-staff-api:local \
+    -W ignore /s/bulk_import.py ${args[@]+"${args[@]}"}
+}
+
+assignment() {
+  # Assigning registered households to a partner, then to a programme. Same
+  # image and network as the import CLI; it reads PBMS as well as the registry,
+  # so it needs the PBMS DSN the extension's own default points at.
+  docker run --rm --network "$(docker inspect refugee-registry-staff-api \
+      --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}}{{end}}')" \
+    -v "$HERE/scripts:/s:ro" \
+    -e PYTHONWARNINGS=ignore \
+    --entrypoint python3 refugee-registry-staff-api:local \
+    -W ignore /s/assignment.py "$@"
+}
+
+UI_BUILD="$HERE/.ui-build"
+
+staff_ui() {
+  # The staff portal UI with the RPCMS import screens.
+  #
+  # The platform's UI is built from source in this stack, so the screens can be
+  # real screens rather than a page bolted on beside it. refugee-registry/ui is
+  # an OVERLAY: the platform UI is copied into a scratch build context and our
+  # files are laid on top, so the platform checkout is never written to. Only
+  # ONE upstream file is replaced (the register intake menu) - see ui/README.md.
+  #
+  # package.json and package-lock.json are untouched by the overlay, so Docker
+  # reuses the cached `npm ci` layer and only the Next build runs again.
+  [ -d "$PLATFORM_DIR/ui/staff-ui" ] || {
+    echo "no platform UI at $PLATFORM_DIR/ui/staff-ui" >&2; return 2; }
+
+  echo "==> composing the build context (platform UI + RPCMS overlay)"
+  rm -rf "$UI_BUILD"; mkdir -p "$UI_BUILD"
+  tar -C "$PLATFORM_DIR/ui/staff-ui" --exclude=node_modules --exclude=.next \
+    -cf - . | tar -C "$UI_BUILD" -xf -
+  tar -C "$HERE/ui" --exclude=README.md -cf - . | tar -C "$UI_BUILD" -xf -
+
+  echo "==> building refugee-registry-staff-ui:local (the Next build takes a few minutes)"
+  docker compose -f "$HERE/docker-compose.yaml" --profile ui build staff-ui
+
+  # Port 3000 belongs to whichever UI is running, so the platform's own has to
+  # stop. Nothing calls the UI by name; only the browser talks to it.
+  echo "==> stopping the platform's own staff UI (we take port 3000)"
+  docker compose -p "$PLATFORM_PROJECT" -f "$GATE" stop staff-ui >/dev/null 2>&1 || true
+  docker compose -f "$HERE/docker-compose.yaml" --profile ui up -d staff-ui
+
+  echo "==> waiting for the UI"
+  for _ in $(seq 1 40); do
+    [ -n "$(curl -s -o /dev/null -w '%{http_code}' --max-time 4 http://localhost:3000/ \
+            | grep -E '200|30[0-9]')" ] && break
+    sleep 3
+  done
+  echo
+  echo "  Registry UI   http://localhost:3000"
+  echo "  The import screens: a register > Import households from CSV,"
+  echo "  or go straight to  http://localhost:3000/en/rpcms-import"
+}
+
+demo_seed() {
+  echo "==> loading the demo dataset (idempotent; never overwrites existing records)"
+  in_registry /s/demo_seed.py
+}
+
+seed_admin_user() {
+  # The platform's realm ships func-ft-e2e; grant the same staff roles to a
+  # plain admin/admin so nobody has to remember a test account name.
+  echo "==> granting staff roles to admin/admin"
+  local s="$PLATFORM_DIR/functional-testing/scripts/keycloak_seed.py"
+  [ -f "$s" ] || { echo "    keycloak_seed.py not found - skipped"; return 0; }
+  # The script needs httpx. The platform's own venv has it (run-compose-gate.sh
+  # creates it); the system python3 normally does not, and the failure was
+  # swallowed below - on a new machine admin/admin silently got no roles.
+  local py="$PLATFORM_DIR/functional-testing/.venv/bin/python"
+  [ -x "$py" ] || py=python3
+  FUNC_KEYCLOAK_BASE=http://localhost:18080 FUNC_KEYCLOAK_REALM=staff \
+  FUNC_OIDC_CLIENT_ID=registry-staff-portal \
+  FUNC_KEYCLOAK_ADMIN_USER=admin FUNC_KEYCLOAK_ADMIN_PASSWORD=admin \
+  FUNC_OIDC_USERNAME=admin FUNC_OIDC_PASSWORD=admin \
+    "$py" "$s" >/dev/null 2>&1 \
+      || echo "    WARNING: admin/admin was not granted its roles - log in as func-ft-e2e / func-ft-e2e-pass"
+
+  # Give it a human display name rather than a bare 'admin'.
+  local at uid
+  at=$(curl -s --max-time 10 -X POST "http://localhost:18080/realms/master/protocol/openid-connect/token" \
+       -d grant_type=password -d client_id=admin-cli -d username=admin -d password=admin \
+       | python3 -c 'import sys,json;print(json.load(sys.stdin).get("access_token",""))' 2>/dev/null) || return 0
+  [ -n "$at" ] || return 0
+  uid=$(curl -s --max-time 10 -H "Authorization: Bearer $at" \
+        "http://localhost:18080/admin/realms/staff/users?username=admin&exact=true" \
+        | python3 -c 'import sys,json;u=json.load(sys.stdin);print(u[0]["id"] if u else "")' 2>/dev/null)
+  [ -n "$uid" ] && curl -s --max-time 10 -X PUT -H "Authorization: Bearer $at" \
+      -H 'content-type: application/json' \
+      "http://localhost:18080/admin/realms/staff/users/$uid" \
+      -d '{"firstName":"OPM Registry","lastName":"Administrator","email":"admin@opm.example.org","emailVerified":true,"enabled":true}' >/dev/null
+  return 0
+}
+
+seed() {
+  echo "==> seeding register metadata"
+  # ORDER MATTERS. definitions declare the registers; sections carry the field
+  # layout; the intake form is what you actually type into. Without sections
+  # and a form a register exists but cannot be filled in.
+  for f in g2p_register_definitions g2p_register_sections g2p_register_schemas \
+           g2p_register_ui_tabs g2p_register_ui_tab_sections \
+           g2p_intake_form_definitions g2p_intake_form_ui_tabs \
+           g2p_intake_form_ui_tab_sections g2p_registry_languages; do
+    [ -f "$MD/$f.sql" ] || continue
+    docker cp "$MD/$f.sql" "$PG:/tmp/m.sql" >/dev/null
+    psql_ -d "$DB" -q -v ON_ERROR_STOP=1 -f /tmp/m.sql
+  done
+  # The AWE policy mapping lives in the registry DB too.
+  local awe_map="$MD/../awe-integration/g2p_registry_awe_policy_configurations.sql"
+  if [ -f "$awe_map" ]; then
+    docker cp "$awe_map" "$PG:/tmp/m.sql" >/dev/null
+    psql_ -d "$DB" -q -v ON_ERROR_STOP=1 -f /tmp/m.sql
+  fi
+
+  # The approval policies themselves live in the SEPARATE `awe` database, not
+  # the registry one. Seeding them into the registry DB would silently do
+  # nothing and every submission would stay PENDING with no policy to route to.
+  local awe_dir="$HERE/refugee-extension/src/openg2p_registry_refugee_extension/awe_meta_data"
+  if [ -d "$awe_dir" ]; then
+    echo "    seeding approval policies (awe database)"
+    for f in "$awe_dir"/[0-9]*.sql; do
+      [ -f "$f" ] || continue
+      docker cp "$f" "$PG:/tmp/a.sql" >/dev/null
+      psql_ -d awe -q -v ON_ERROR_STOP=1 -f /tmp/a.sql
+    done
+    docker exec "$PG" rm -f /tmp/a.sql
+    psql_ -d awe -tAc "select '    policies: '||string_agg(policy_key, ', ')
+                       from approval_policy where created_by='seed'"
+  fi
+
+  docker exec "$PG" rm -f /tmp/m.sql
+  psql_ -d "$DB" -tAc \
+    "select '    registers: '||string_agg(register_mnemonic, ', ' order by register_rank)
+     from g2p_register_definitions"
+}
+
+start() {
+  platform_up
+  db_up
+  seed_master_data
+  echo "==> stopping the platform's own registry services"
+  # Ours take the staff-api / partner-api network aliases; two containers on
+  # one alias would round-robin between two different registries.
+  docker compose -p "$PLATFORM_PROJECT" -f "$GATE" \
+    stop staff-api partner-api celery-worker celery-beat >/dev/null 2>&1 || true
+
+  echo "==> building and starting the refugee registry + mocks"
+  # The platform recreates its network on every start, so containers created
+  # against the old one must be recreated, not merely started.
+  docker compose -f "$HERE/docker-compose.yaml" down --remove-orphans >/dev/null 2>&1 || true
+  # Build SEQUENTIALLY. Building all of these at once reliably exhausts the
+  # network on this machine: apt/apk and PyPI reads time out and the whole
+  # image fails. One at a time is slower and always works.
+  for svc in staff-api partner-api celery mock-progres; do
+    echo "    building $svc"
+    docker compose -f "$HERE/docker-compose.yaml" build "$svc"
+  done
+  pbms_up
+  pbms_addon
+  docker compose -f "$HERE/docker-compose.yaml" up -d
+
+  echo "==> waiting for the staff API (it migrates on first start)"
+  for _ in $(seq 1 45); do
+    [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 4 http://localhost:18082/docs)" = "200" ] && break
+    sleep 4
+  done
+  seed
+  seed_admin_user
+  # Port 3000: the RPCMS UI serves it once that image has been BUILT, and the
+  # platform's own serves it otherwise. Either way the UI is restarted, because
+  # it caches the staff-api address and has to pick ours up.
+  #
+  # DECIDE ON THE IMAGE, NOT ON WHAT IS RUNNING. `down --remove-orphans` above
+  # removes our staff-ui (it is in the `ui` profile, and the `up -d` that
+  # follows does not include that profile, so it never comes back by itself).
+  # An earlier version of this checked for a RUNNING refugee-registry-staff-ui,
+  # which at this point in start() can never be true - so every ./run.sh
+  # silently handed :3000 back to the platform's stock UI and the RPCMS import
+  # screens disappeared.
+  if docker image inspect refugee-registry-staff-ui:local >/dev/null 2>&1; then
+    echo "==> the RPCMS staff UI takes port 3000"
+    docker compose -p "$PLATFORM_PROJECT" -f "$GATE" stop staff-ui >/dev/null 2>&1 || true
+    docker compose -f "$HERE/docker-compose.yaml" --profile ui up -d staff-ui >/dev/null
+    docker restart refugee-registry-staff-ui >/dev/null 2>&1 || true
+  else
+    echo "==> the platform's staff UI on port 3000 (./run.sh ui builds the RPCMS one)"
+    docker compose -p "$PLATFORM_PROJECT" -f "$GATE" restart staff-ui >/dev/null 2>&1 || true
+  fi
+  status
+  echo
+  echo "  Load the demo dataset with:  ./run.sh demo-seed"
+}
+
+run_tests() {
+  # Run the suite INSIDE the registry image. The extension depends on
+  # openg2p-fastapi-common 1.2.1 and openg2p-registry-core, neither of which is
+  # on PyPI - they ship in the platform base image. A local virtualenv
+  # therefore drifts (1.1.6 vs 1.2.1) and the imports break. The image is the
+  # only faithful place to run these.
+  echo "==> tests (inside refugee-registry-staff-api:local)"
+  docker image inspect refugee-registry-staff-api:local >/dev/null 2>&1 \
+    || docker compose -f "$HERE/docker-compose.yaml" build staff-api
+  docker run --rm --entrypoint sh \
+    -v "$HERE/refugee-extension:/w/refugee-extension:ro" \
+    -v "$HERE/docker:/w/docker:ro" \
+    -v "$HERE/helm:/w/helm:ro" \
+    -v "$HERE/test:/w/test:ro" \
+    -v "$HERE/scripts:/w/scripts:ro" \
+    -v "$HERE/mocks:/w/mocks:ro" \
+    -v "$HERE/seed:/w/seed:ro" \
+    -w /w refugee-registry-staff-api:local -c '
+      pip install -q pytest pytest-asyncio >/dev/null 2>&1
+      PYTHONPATH=/w/refugee-extension/src python -m pytest \
+        refugee-extension/tests test -q -p no:cacheprovider'
+}
+
+status() {
+  echo
+  docker ps --format '{{.Names}}\t{{.Status}}' | grep -E 'refugee-|func-gate' | sort | sed 's/^/  /' || true
+  # WHICH UI is on :3000 is the difference between having the RPCMS import
+  # screens and not having them. Say it plainly: when the platform's own UI
+  # holds the port, "Import from file" offers nothing and it looks like the
+  # feature was lost.
+  echo
+  if docker ps --format '{{.Names}}' | grep -qx refugee-registry-staff-ui; then
+    echo "  :3000 serves the RPCMS staff UI - the CSV import screens are there."
+  elif docker ps --format '{{.Names}}' | grep -qx func-gate-rp-staff-ui-1; then
+    echo "  :3000 serves the PLATFORM's staff UI - NO RPCMS import screens."
+    echo "        Run ./run.sh ui to put the RPCMS one back (about a minute)."
+  else
+    echo "  :3000 serves nothing - no staff UI is running."
+  fi
+  cat <<'URLS'
+
+  Registry UI    http://localhost:3000      admin / admin
+  Staff API      http://localhost:18082/docs
+  Partner API    http://localhost:18083/docs
+  PBMS (Odoo)    http://localhost:18069/web  admin / admin   programmes: PBMS › Programs
+  PBMS staff API http://localhost:18070/docs
+  MOCK ProGres   http://localhost:18101/docs
+  MOCK URSB      http://localhost:18102/docs
+  MOCK NGO Bur.  http://localhost:18103/docs
+  MOCK UGPass    http://localhost:18104/docs
+  Postgres       localhost:15432 (registry, master data)  localhost:15433 (PBMS)
+URLS
+  getent hosts keycloak >/dev/null 2>&1 || cat <<'MSG'
+
+  ! Browser login needs one /etc/hosts line (the platform issues
+    http://keycloak:8080 URLs, which only containers can resolve):
+
+      grep -q '^127.0.0.1[[:space:]]\+keycloak$' /etc/hosts || \
+        echo '127.0.0.1 keycloak' | sudo tee -a /etc/hosts
+MSG
+}
+
+case "${1:-start}" in
+  start)  start ;;
+  stop)   docker compose -f "$HERE/docker-compose.yaml" --profile ui stop
+          docker compose -f "$PBMS_COMPOSE" stop
+          docker compose -p "$PLATFORM_PROJECT" -f "$GATE" stop 2>/dev/null || true
+          echo "stopped (data kept)" ;;
+  pbms)   pbms_up; pbms_addon ;;
+  seed)   seed; seed_admin_user
+          # The staff API caches register metadata (tabs, sections) in-process:
+          # without a restart a changed form keeps serving the old one.
+          echo "==> restarting the staff API so it serves the new metadata"
+          docker restart refugee-registry-staff-api >/dev/null
+          for _ in $(seq 1 45); do
+            [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 4 http://localhost:18082/docs)" = "200" ] && break
+            sleep 3
+          done ;;
+  seed-master-data) seed_master_data ;;
+  demo-seed) demo_seed ;;
+  reset-demo) shift; reset_demo "$@" ;;
+  test)   run_tests ;;
+  status) status ;;
+  import) shift; bulk_import "$@" ;;
+  assign) shift; assignment "$@" ;;
+  ui)     staff_ui ;;
+  *) echo "usage: $0 [start|stop|status|pbms|seed|seed-master-data|demo-seed|reset-demo [--yes]|test|ui|import ...|assign ...]" >&2; exit 1 ;;
+esac

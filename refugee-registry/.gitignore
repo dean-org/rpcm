@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+*.egg-info/
+helm/*/charts/
+helm/*/Chart.lock
+.env
+
+# Scratch build context for ./run.sh ui: the platform UI plus the ui/ overlay.
+# Generated, never edited by hand.
+.ui-build/

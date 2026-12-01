@@ -1,0 +1,24 @@
+apiVersion: v2
+name: openg2p-refugee-registry
+description: |
+  RPCMS — Refugee Partnership Coordination & Monitoring System registry.
+  A thin values overlay on the openg2p-registry chart. No templates of its own.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+
+keywords:
+  - openg2p
+  - refugee
+  - refugee
+  - registry
+
+# The openg2p-registry version is HARDCODED and pinned in lockstep with
+# ARG RP_VERSION in every docker/*/Dockerfile. Move both together with
+# scripts/bump-rp-version.sh; test/test_rp_pin_lockstep.py fails if they split.
+# Aliased to `registry` so the overlay nests under a hyphen-free key.
+dependencies:
+  - name: openg2p-registry
+    alias: registry
+    version: 1.2.2-rc.700
+    repository: https://openg2p.github.io/openg2p-helm

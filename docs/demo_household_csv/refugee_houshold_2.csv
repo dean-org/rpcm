@@ -1,0 +1,5 @@
+id,location_code,member_name,sex,age,relationship_to_head
+UGA-00600014,UG-WN-YUM-BDB-Z1,Peter Okello,MALE,50,HEAD
+UGA-00600014,UG-WN-YUM-BDB-Z1,Mary Okello,FEMALE,48,SPOUSE
+UGA-00600014,UG-WN-YUM-BDB-Z1,James Okello,MALE,20,CHILD
+UGA-00600014,UG-WN-YUM-BDB-Z1,Susan Okello,FEMALE,18,CHILD

@@ -1,0 +1,223 @@
+# Refugee PBMS — the REAL OpenG2P PBMS, with the refugee-household register.
+#
+# This replaces the old mock PBMS (refugee-mock-pbms on :18105, now deleted).
+#
+#   images   openg2p/openg2p-pbms-*-base:4.0.0-rc.22  (pinned, see docs/PINS.md)
+#            + ../rpcms-pbms  (our pbms-connectors fork: the `refugee_household`
+#              registry type in Odoo and the RefugeeHouseholdDB adapter)
+#
+#   Odoo       http://localhost:18069/web   admin / admin
+#   Staff API  http://localhost:18070/docs
+#   Postgres   localhost:15433              pbms_user / pbmspass  (dbs: pbms, pbms_bgtask)
+#
+# HOW PBMS READS REFUGEE HOUSEHOLDS
+#   PBMS evaluates eligibility and entitlements ITSELF, inside its celery worker,
+#   through the registry adapter. With connector `db` the adapter reads the
+#   registry's table g2p_register_refugee_households directly, so the worker and
+#   the staff API join the platform network to reach `postgres`. The registry
+#   database is only ever READ by PBMS.
+#
+# DELIBERATELY ABSENT: G2P Bridge and the disbursement path. RPCMS records
+#   assistance and makes no payments. BRIDGE_BASE_URL points at a black hole so
+#   anything that tried to disburse would FAIL LOUDLY. The Refugee PBMS service
+#   never approves a disbursement list, so nothing ever tries.
+#
+#   ./run.sh pbms        start it on its own
+#   ./run.sh             starts it with everything else
+
+name: refugee-pbms
+
+networks:
+  pbms: {}
+  platform:
+    name: ${PLATFORM_NETWORK:-func-gate-rp_default}
+    external: true
+
+x-adapters: &adapters
+  # Only the refugee register is configured. The other three registers stay
+  # empty, which leaves them unconfigured: only a programme on them would fail.
+  REGISTRY_ADAPTERS_FARMER_CONNECTOR: db
+  REGISTRY_ADAPTERS_FARMER_CONNECTION_STRING: ""
+  REGISTRY_ADAPTERS_HOUSEHOLD_CONNECTOR: db
+  REGISTRY_ADAPTERS_HOUSEHOLD_CONNECTION_STRING: ""
+  REGISTRY_ADAPTERS_DISABILITY_CONNECTOR: db
+  REGISTRY_ADAPTERS_DISABILITY_CONNECTION_STRING: ""
+  REGISTRY_ADAPTERS_REFUGEE_HOUSEHOLD_CONNECTOR: db
+  REGISTRY_ADAPTERS_REFUGEE_HOUSEHOLD_CONNECTION_STRING: ${PBMS_REFUGEE_REGISTRY_DSN:-postgresql://registry_user:functest123@postgres:5432/refugee_registry}
+  # The cross-partner duplicate rule inside eligibility stays OFF: RPCMS
+  # enforces it in the registry's assistance ledger (UNIQUE constraint).
+  REGISTRY_ADAPTERS_DUPLICATE_ASSISTANCE_TYPE: ""
+  REGISTRY_ADAPTERS_DUPLICATE_CYCLE_CODE: ""
+
+services:
+  pbms-postgres:
+    image: postgres:16-alpine
+    container_name: refugee-pbms-postgres
+    restart: unless-stopped
+    # On the platform network too: the registry reads programmes, partner links
+    # and target areas from PBMS when a household is registered (read-only).
+    networks: [pbms, platform]
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: pbmspass
+      POSTGRES_DB: postgres
+    volumes:
+      - pbms_pgdata:/var/lib/postgresql/data
+      - ./docker/pbms/init-db.sql:/docker-entrypoint-initdb.d/00-init.sql:ro
+    ports: ["15433:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  pbms-redis:
+    image: redis:7-alpine
+    container_name: refugee-pbms-redis
+    restart: unless-stopped
+    networks: [pbms]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # The Odoo image runs as uid 101; a fresh named volume is root-owned.
+  pbms-odoo-init:
+    image: busybox:1.36
+    container_name: refugee-pbms-odoo-init
+    command: sh -c "mkdir -p /bitnami/odoo && chown -R 101:101 /bitnami/odoo"
+    volumes:
+      - pbms_odoo_data:/bitnami/odoo
+    restart: "no"
+
+  pbms-odoo:
+    image: refugee-pbms-odoo:local
+    build: {context: ../rpcms-pbms, dockerfile: docker/odoo/Dockerfile}
+    container_name: refugee-pbms-odoo
+    restart: unless-stopped
+    # On the platform network too: the RPCMS addon reads the registry and
+    # writes the programme lists to Master Data, both on the platform Postgres.
+    networks: [pbms, platform]
+    depends_on:
+      pbms-postgres: {condition: service_healthy}
+      pbms-odoo-init: {condition: service_completed_successfully}
+    environment:
+      ODOO_DATABASE_HOST: pbms-postgres
+      ODOO_DATABASE_PORT_NUMBER: "5432"
+      ODOO_DATABASE_NAME: pbms
+      ODOO_DATABASE_USER: pbms_user
+      ODOO_DATABASE_PASSWORD: pbmspass
+      ODOO_EMAIL: admin@rpcms.local
+      ODOO_PASSWORD: admin
+      ODOO_SKIP_BOOTSTRAP: "no"
+      ODOO_BOOTSTRAP_MODULES: g2p_pbms
+      ODOO_SKIP_MODULES_UPDATE: "yes"
+      ODOO_SERVER_WIDE_MODULES: web,queue_job
+      ODOO_LIST_DB: "False"
+      ODOO_WITHOUT_DEMO: "True"
+      WITHOUT_DEMO: "True"
+      ODOO_WORKERS: "0"
+      ODOO_MAX_CRON_THREADS: "1"
+      ODOO_LIMIT_TIME_REAL: "5000"
+      ODOO_LOG_HANDLER: "':INFO'"
+      WAIT_FOR_POSTGRES: "120"
+      # g2p_refugee_programme (the RPCMS addon) reads the registry and PBMS's
+      # bg-task DB, and publishes programme / partner lists to Master Data.
+      RPCMS_REGISTRY_DSN: ${PBMS_REFUGEE_REGISTRY_DSN:-postgresql://registry_user:functest123@postgres:5432/refugee_registry}
+      RPCMS_MASTER_DATA_DSN: postgresql://master_data_user:functest123@postgres:5432/master_data
+      RPCMS_BGTASK_DSN: postgresql://pbms_user:pbmspass@pbms-postgres:5432/pbms_bgtask
+    volumes:
+      - pbms_odoo_data:/bitnami/odoo
+    ports: ["18069:8069"]
+
+  pbms-staff-api:
+    image: refugee-pbms-staff-api:local
+    build: {context: ../rpcms-pbms, dockerfile: docker/staff-portal-api/Dockerfile}
+    container_name: refugee-pbms-staff-api
+    restart: unless-stopped
+    networks:
+      pbms: {}
+      platform: {aliases: [refugee-pbms-staff-api]}
+    depends_on:
+      pbms-postgres: {condition: service_healthy}
+    environment:
+      <<: *adapters
+      STAFF_PORTAL_API_OPENAPI_ROOT_PATH: /
+      STAFF_PORTAL_API_DB_HOSTNAME: pbms-postgres
+      STAFF_PORTAL_API_DB_PORT: "5432"
+      STAFF_PORTAL_API_DB_DBNAME: pbms_bgtask
+      STAFF_PORTAL_API_DB_USERNAME: pbms_user
+      STAFF_PORTAL_API_DB_PASSWORD: pbmspass
+      BG_TASK_NO_OF_WORKERS: "2"
+    ports: ["18070:8000"]
+
+  pbms-celery-worker:
+    image: refugee-pbms-celery:local
+    build: {context: ../rpcms-pbms, dockerfile: docker/celery/Dockerfile}
+    container_name: refugee-pbms-celery-worker
+    restart: unless-stopped
+    networks: [pbms, platform]
+    depends_on:
+      pbms-postgres: {condition: service_healthy}
+      pbms-redis: {condition: service_healthy}
+    environment:
+      <<: *adapters
+      CELERY_APP: openg2p_bg_task_celery_workers.main.celery_app
+      CELERY_OPTS: worker -Q bg_task_worker_queue --loglevel=info
+      BG_TASK_CELERY_WORKERS_CELERY_BROKER_URL: redis://pbms-redis:6379/0
+      BG_TASK_CELERY_WORKERS_CELERY_BACKEND_URL: redis://pbms-redis:6379/0
+      BG_TASK_CELERY_WORKERS_BATCH_SIZE: "500"
+      BG_TASK_CELERY_WORKERS_DB_HOSTNAME: pbms-postgres
+      BG_TASK_CELERY_WORKERS_DB_PORT: "5432"
+      BG_TASK_CELERY_WORKERS_DB_DBNAME: pbms_bgtask
+      BG_TASK_CELERY_WORKERS_DB_USERNAME: pbms_user
+      BG_TASK_CELERY_WORKERS_DB_PASSWORD: pbmspass
+      BG_TASK_CELERY_WORKERS_DB_HOSTNAME_PBMS: pbms-postgres
+      BG_TASK_CELERY_WORKERS_DB_PORT_PBMS: "5432"
+      BG_TASK_CELERY_WORKERS_DB_DBNAME_PBMS: pbms
+      BG_TASK_CELERY_WORKERS_DB_USERNAME_PBMS: pbms_user
+      BG_TASK_CELERY_WORKERS_DB_PASSWORD_PBMS: pbmspass
+      BG_TASK_CELERY_WORKERS_DB_DRIVER_ASYNC: postgresql+asyncpg
+      BG_TASK_CELERY_WORKERS_DB_HOSTNAME_ASYNC: pbms-postgres
+      BG_TASK_CELERY_WORKERS_DB_PORT_ASYNC: "5432"
+      BG_TASK_CELERY_WORKERS_DB_DBNAME_ASYNC: pbms_bgtask
+      BG_TASK_CELERY_WORKERS_DB_USERNAME_ASYNC: pbms_user
+      BG_TASK_CELERY_WORKERS_DB_PASSWORD_ASYNC: pbmspass
+      BG_TASK_CELERY_WORKERS_G2P_BRIDGE_BASE_URL: http://bridge-disabled.invalid
+      BG_TASK_CELERY_WORKERS_KEYMANAGER_AUTH_ENABLED: "false"
+
+  pbms-celery-beat:
+    image: refugee-pbms-celery:local
+    container_name: refugee-pbms-celery-beat
+    restart: unless-stopped
+    networks: [pbms]
+    depends_on:
+      pbms-postgres: {condition: service_healthy}
+      pbms-redis: {condition: service_healthy}
+    environment:
+      CELERY_APP: openg2p_bg_task_celery_beat_producers.main.celery_app
+      CELERY_OPTS: worker --beat -Q celery --loglevel=info --schedule=/tmp/celery-beat-schedule.db
+      # How often PBMS looks for queued eligibility / entitlement work, seconds.
+      BG_TASK_CELERY_BEAT_PRODUCER_FREQUENCY: "5"
+      BG_TASK_CELERY_BEAT_CELERY_BROKER_URL: redis://pbms-redis:6379/0
+      BG_TASK_CELERY_BEAT_CELERY_BACKEND_URL: redis://pbms-redis:6379/0
+      BG_TASK_CELERY_BEAT_BATCH_SIZE: "500"
+      BG_TASK_CELERY_BEAT_NO_OF_TASKS_TO_PROCESS: "4"
+      BG_TASK_CELERY_BEAT_DB_HOSTNAME: pbms-postgres
+      BG_TASK_CELERY_BEAT_DB_PORT: "5432"
+      BG_TASK_CELERY_BEAT_DB_DBNAME: pbms_bgtask
+      BG_TASK_CELERY_BEAT_DB_USERNAME: pbms_user
+      BG_TASK_CELERY_BEAT_DB_PASSWORD: pbmspass
+      BG_TASK_CELERY_BEAT_DB_HOSTNAME_PBMS: pbms-postgres
+      BG_TASK_CELERY_BEAT_DB_PORT_PBMS: "5432"
+      BG_TASK_CELERY_BEAT_DB_DBNAME_PBMS: pbms
+      BG_TASK_CELERY_BEAT_DB_USERNAME_PBMS: pbms_user
+      BG_TASK_CELERY_BEAT_DB_PASSWORD_PBMS: pbmspass
+
+volumes:
+  # Explicit names: these are the volumes the earlier dev/compose PBMS created,
+  # so an existing Odoo install (minutes to bootstrap) is reused. On a clean
+  # machine Compose simply creates them.
+  pbms_pgdata: {name: rpcms-pbms_pbms_pgdata}
+  pbms_odoo_data: {name: rpcms-pbms_pbms_odoo_data}

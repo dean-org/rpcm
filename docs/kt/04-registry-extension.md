@@ -1,0 +1,351 @@
+# 04 — The registry extension, module by module
+
+**Package:** `openg2p_registry_refugee_extension`
+**Source:** `refugee-registry/refugee-extension/src/openg2p_registry_refugee_extension/`
+(abbreviated `ext/` below)
+**Built into:** `refugee-registry-staff-api`, `-partner-api`, `-celery` images
+(`pip install refugee-extension/`)
+**Selected by:** `REGISTRY_EXTENSION_MODULE=openg2p_registry_refugee_extension`
+
+## 1. The whole package at a glance
+
+```
+ext/
+├── __init__.py                  __version__ = "0.1.0" (also the package version)
+├── app.py                       ★ Initializer: wires everything in, creates the tables
+├── config.py                    Settings (env prefix registry_extensions_)
+├── connectors/                  the six external systems
+│   ├── base.py                  abstract interfaces + result dataclasses
+│   ├── http.py                  HTTP implementations (used for mocks AND real)
+│   └── factory.py               get_connector(system), is_mock(system)
+├── register_domain/             ★ what the PLATFORM looks up by name
+│   ├── models/                  SQLAlchemy: 7 registers × 3 tables, enums
+│   ├── schemas/                 Pydantic shapes, one set per register
+│   ├── services/                domain hooks, the intake override, helpers
+│   └── id_generator/            G2PIdGeneratorService (functional-ID prefixes)
+├── meta_data/
+│   ├── register-metadata/       9 SQL files: registers, sections, forms, tabs, labels
+│   └── awe-integration/         which AWE policy each form/register uses
+├── awe_meta_data/               the AWE policies themselves (go into the `awe` DB)
+└── bulk_import/                 CSV household import
+    ├── fields.py                what a column maps ONTO - read from the form
+    ├── contract.py              shape check, mapping, the form's rules (pure)
+    ├── models.py                staging tables + remembered mappings
+    ├── service.py               the flow
+    └── controller.py            the HTTP surface
+```
+
+## 2. How the platform finds this package — by NAME
+
+The platform never imports `openg2p_registry_refugee_extension`. It imports a
+**fixed name**, `openg2p_registry_extensions`, which `main.py` aliases to us:
+
+```python
+sys.modules["openg2p_registry_extensions"] = importlib.import_module(
+    os.environ["REGISTRY_EXTENSION_MODULE"])
+```
+
+Then it builds **class names from the register mnemonic** and `getattr`s them.
+This table is the contract. Break a name and nothing fails at startup — it
+fails when that register is first used.
+
+| The platform imports | and looks up | Caller (in `refs/registry-platform/core/.../`) | Our file |
+|---|---|---|---|
+| `openg2p_registry_extensions.app` | `Initializer` | staff API `main.py` | `app.py` |
+| `….register_domain.models` | `G2PRegister<M>`, `G2PRegisterHistory<M>`, `G2PIntakeForm<M>` | `services/intake_form_data_service.py`, `g2p_register_service.py`, `g2p_register_history_service.py`, `g2p_register_domain_service.py`, `helpers/register_export.py`, … | `register_domain/models/*.py` |
+| `….register_domain.schemas` | `G2PRegisterSchema<M>` | `intake_form_data_service.py`, `g2p_register_history_service.py` | `register_domain/schemas/*.py` |
+| `….register_domain.services` | `G2PRegisterDomainService<M>` | `interfaces/g2p_register_domain_factory.py` | `register_domain/services/domain_services.py` |
+| `….register_domain.id_generator` | `G2PIdGeneratorService` | `interfaces/g2p_id_generator_factory.py` | `register_domain/id_generator/` |
+
+`<M>` is `register_mnemonic` from `g2p_register_definitions`, verbatim and
+case-sensitive: `RefugeeHousehold`, `NGOPartner`, `AssistanceLedger`,
+`AssistanceReferral`, `SelfRelianceSurvey`, `IdRenewalRequest`, `HouseholdMember`.
+
+`tests/test_platform_contract.py` asserts every one of these names exists.
+
+**The alias trap.** Import a submodule as `openg2p_registry_refugee_extension.x`
+*and* as `openg2p_registry_extensions.x` in one process and it loads twice —
+every ORM table is declared twice and the next query dies with *"Table … is
+already defined for this MetaData instance"*. Inside the API this cannot happen
+(only the alias is used). In a **script**, alias on the first line and import
+only through the alias — `scripts/bulk_import.py` shows how. (HANDOVER §7.)
+
+## 3. `app.py` — the Initializer (the first RPCMS code that runs)
+
+### 3.1 `Initializer.initialize()` — runs when `main.py` constructs it
+
+```python
+super().initialize()               # openg2p_fastapi_common base
+CoreInitializer().initialize()     # the platform core's services
+_install_component_override(G2PRefugeeIntakeFormDataService(), G2PIntakeFormDataService)
+DuplicateAssistanceCheckService()  # registered; nothing calls it yet (05 §not wired)
+SelfRelianceScoreService()         # registered; nothing calls it yet
+RpcmsBulkImportService()
+RpcmsHouseholdImportController().post_init()   # mounts /rpcms-household-import/*
+```
+
+* **Component registry.** `BaseService()` registers the instance in a global
+  list; `X.get_component()` returns the **first** registered instance of class X.
+  The core registers its `G2PIntakeFormDataService` before ours, so
+  `_install_component_override` **moves ours to the front** of that list.
+  Without it, every intake save would bypass ProGres, URSB and the NGO Bureau.
+* **`post_init()`** is what calls `app.include_router(...)`. A controller
+  constructed without it has methods but no routes (404 everywhere).
+
+### 3.2 `Initializer.migrate_database()` — runs on `main.py migrate`, i.e. every container start
+
+1. `create_migrate()` (SQLAlchemy `create_all`) for each register's three tables,
+   **in dependency order**: households and partners → ledger → referrals →
+   surveys → renewals → members.
+2. The three bulk-import staging tables.
+3. `_add_missing_columns([...])` — `create_all` creates missing *tables* but
+   never missing *columns*; this adds any column the model has and the table
+   lacks (`ALTER TABLE … ADD COLUMN IF NOT EXISTS`). **Additive only**: nothing
+   is ever dropped or altered. Covers households, partners and the import tables.
+4. `_backfill(...)` — one idempotent data fix: partners with NULL
+   `validation_status` become `PENDING`.
+
+**Consequence:** renaming or retyping a column is *not* migrated. You would need
+to write SQL yourself.
+
+## 4. `config.py`
+
+`Settings(CoreSettings)` with env prefix `registry_extensions_`. Only sets the
+OpenAPI title/description/version. **No `REGISTRY_EXTENSIONS_*` variable is set
+anywhere** — in the real process the staff API's own settings
+(`REGISTRY_STAFF_PORTAL_API_*`) supply the database, and its `init_db` runs last.
+
+## 5. `connectors/` — the six external systems
+
+| File | Content |
+|---|---|
+| `base.py` | Abstract classes and frozen result dataclasses: `ProgresConnector` → `ProgresAuthResult(outcome, reference, authenticated_at, is_mock)` — **deliberately no personal fields** (R2); `UrsbConnector`, `NgoBureauConnector` → `ComplianceCheckResult(passed, reference, checked_at, permit_expiry, detail)`; `UgPassConnector` → `SignatureResult`; `AmpConnector`, `NimesConnector` |
+| `http.py` | `HttpProgresConnector`, `HttpUrsbConnector`, … — `httpx`, 10 s timeout. ProGres: `POST /v4/authenticate`; on any HTTP error or timeout returns `UNAVAILABLE` (never a silent YES). URSB: `GET /registrations/{no}`. NGO Bureau: `GET /permits/{no}`. UGPass: `POST /sign`, `GET /verify/{sha}` |
+| `factory.py` | `get_connector("progres"\|"ursb"\|"ngo_bureau"\|"ugpass"\|"amp"\|"nimes")` reads `REFUGEE_<SYSTEM>_BASE_URL`, falling back to `http://refugee-mock-<system>:8000`. `is_mock(system)` reads `REFUGEE_<SYSTEM>_CONNECTOR` (default `mock`) — it only drives the "MOCK" badges |
+
+The same HTTP class talks to the mock and would talk to the real system; going
+live is a URL change (plus credentials the real APIs will need).
+
+Callers: `intake_validation.py` (ProGres, URSB, NGO Bureau), `bulk_import/service.py`
+(ProGres), `scripts/demo_seed.py` (all three). Nothing calls UGPass, AMP or NIMES.
+
+## 6. `register_domain/models/` — the tables
+
+| File | Classes | Notes |
+|---|---|---|
+| `refugee_household.py` | mixin `G2PRefugeeHousehold`; `G2PRegisterRefugeeHousehold`, `…History…`, `G2PIntakeForm…` | `get_search_text_fields` / `get_record_name_fields` use `progres_id`, `settlement`, `zone`. Docstring states R2 |
+| `ngo_partner.py` | `G2PNGOPartner` + 3 | The two compliance checks' results, OPM validation, MoU, operating area, contacts |
+| `household_member.py` | `G2PHouseholdMember` + 3 | Child of the household via `link_internal_record_id`. **Fictional data only** until consent is settled (reverses D18) |
+| `assistance_ledger.py` | `G2PAssistanceLedger` + 3 | **The three constraints** (03 §2.3) are on the register class only — the intake and history tables share the mixin but must accept partial/duplicate drafts |
+| `assistance_referral.py` | + 3 | A blocked duplicate attempt as a reviewable record; `detection` = PRECHECK or RACE |
+| `self_reliance_survey.py` | + 3 | Survey answers + `self_reliance_index` + `index_formula_version` |
+| `id_renewal_request.py` | + 3 | RPCMS flags expiry and books; renewal itself happens in ProGres |
+| `enums.py` | `AuthOutcomeEnum` (YES/NO/UNAVAILABLE), `ComplianceStatusEnum`, `ValidationStatusEnum`, `MoUStatusEnum`, `SexEnum`, `RelationshipEnum`, `SyncStatusEnum`, `CaptureModeEnum`, `DetectionEnum`, `ReferralStateEnum`, `AdapterModeEnum`, `RenewalRequestStatusEnum`; Master Data attribute names `ASSISTANCE_TYPE`, `SECTOR` | Values are stored as plain strings |
+| `__init__.py` | re-exports all of the above | **The platform `getattr`s from this module**, so every class must be exported here |
+
+## 7. `register_domain/schemas/` — Pydantic shapes
+
+One file per register group (`refugee_household.py`, `ngo_partner.py`,
+`household_member.py`, `assistance.py` (ledger + referral),
+`survey_and_renewal.py`). Each defines `G2PSchema<M>` (the fields) and
+`G2PRegisterSchema<M>`, `G2PRegisterHistorySchema<M>`, `G2PIntakeFormSchema<M>`.
+The platform resolves **`G2PRegisterSchema<M>`** by name to serialise records;
+the other two mirror farmer-registry's layout. Re-exported from `schemas/__init__.py`.
+
+## 8. `register_domain/services/` — the behaviour
+
+### 8.1 `domain_services.py` — the platform's hooks into each register
+
+The platform calls these hooks on `G2PRegisterDomainService<M>` (resolved by
+name, see §2). Every RPCMS register has one, **because a missing class makes
+approving a change request on that register fail**.
+
+| Hook | Called by (process) | When |
+|---|---|---|
+| `validate_domain_attributes(records)` | staff API | Every section save, intake **and** change request. Raising `G2PRegistryException` shows the message and saves nothing |
+| `validate_intake_submission(submission, session)` | staff API (`validate_submission_for_approval`) | Before approval: sees all sections at once |
+| `post_ingest(register_id, row, session)` | **celery worker** (`intake_form_register_ingest_worker.py`) | After an approved submission is written to the register |
+| `pre_approve` / `post_approve(change_request, session)` | staff API (`g2p_register_change_request_service.py`) | Around applying an approved change request |
+| `construct_record_name` / `construct_search_text` | both | Builds `record_name` / `search_text` from `name_keys` / `search_keys` |
+
+What each RPCMS service does:
+
+| Class | `validate_domain_attributes` | Other hooks |
+|---|---|---|
+| `G2PRegisterDomainServiceNGOPartner` | Names match `NAME_RE`, email valid, org name ≥ 3 chars; (MoU paused 25 Nov 2026 — the section is on no form, so this is unreachable but kept) if `mou_sign_requested`: the live partner must exist, be `VALIDATED` and not already `SIGNED` | **`post_ingest`**: `compliance_status == COMPLIANT` ⇒ `validation_status = VALIDATED`, else `REJECTED` with a note (**the checks decide, not the click**). **`pre_approve`**: drops `PARTNER_CR_SERVER_OWNED` fields from the change payload. **`post_approve`**: if `mou_sign_requested`, stamps `mou_status = SIGNED`, signer, time, `OPM/DoR/<ref>/<year>` reference, one-year validity |
+| `G2PRegisterDomainServiceRefugeeHousehold` | If the record carries programme **and** partner: `check_programme` | **`check_programme`**: programme exists in PBMS with `target_registry = 'refugee_household'`, is `ACTIVE`, not past `rpcms_end_date`; partner linked in PBMS; partner may operate (`partner_blockers`); location inside the programme's target area (recursive walk up `g2p_refugee_location`). **`validate_intake_submission`**: re-runs `check_programme` on the merged sections. **`post_ingest`**: `recompute_composition` |
+| `G2PRegisterDomainServiceHouseholdMember` | Name, sex, age 0–120, relationship valid; **exactly one HEAD**; same name+age+sex twice is refused | **`post_ingest`**: `recompute_composition` of the parent |
+| Ledger, Referral, Survey, Renewal | none (base class) | record name / search text only |
+
+Module-level helpers used elsewhere:
+
+* `_pbms_rows(sql, *args)` — opens an **asyncpg** connection to
+  `REFUGEE_PBMS_DB_DSN` per call (5 s timeout). PBMS unreachable ⇒ the save fails
+  with "PBMS cannot be reached…".
+* `_registry_rows(sql, params)` — runs SQL on the registry's own engine.
+* `partner_blockers(p)` — the reasons a partner may not operate (not VALIDATED,
+  not COMPLIANT, permit expired; MoU not SIGNED only while `MOU_REQUIRED`, which
+  is `False` since 25 Nov 2026). Where it may operate is a separate rule, in the
+  assignment service (`_partner_area`). **The same rule exists in
+  PBMS** (`rpcms_db.partner_blockers`) for the link gate.
+* `recompute_composition(household_id, session)` — counts ACTIVE members into
+  `household_size`, `number_of_children` (< 18), female, male; copies
+  `progres_id` onto each member. Leaves counts alone if there are no members.
+* `NAME_RE`, `SEXES`, `RELATIONSHIPS` — also imported by `bulk_import/contract.py`
+  so the CSV cannot drift from the form.
+
+### 8.2 `intake_validation.py` — `G2PRefugeeIntakeFormDataService` (the override)
+
+Subclass of the platform's `G2PIntakeFormDataService`. Overrides one method:
+
+```
+save_intake_form_submission_with_session(submission_id, section_id, section_payload,
+                                         section_register_id, form_id, register_id, …)
+  ├─ mnemonic == "RefugeeHousehold"  → _verify_households(payload, submission_id)
+  ├─ mnemonic == "NGOPartner"        → _verify_partners(payload, submission_id)
+  └─ super().save_intake_form_submission_with_session(...)   # the platform stores it
+```
+
+`_verify_households`, per record:
+1. Drop client values for `HOUSEHOLD_SERVER_OWNED` (`last_auth_*`, derived geo).
+2. `_derive_location` — flatten `geo_code_hierarchy_json` into
+   `region/district/settlement/zone/village` (`GeoDerivationService.flatten`).
+3. `_check_composition` — counts fit inside the household size.
+4. `_check_programme_and_location` — programme, partner and location live in
+   **different sections**; merges this payload with what is already saved for
+   the same `internal_record_id` and calls `check_programme` once all three exist.
+5. If the record carries `progres_id`: upper-case it; refuse if already
+   registered or on another PENDING/APPROVED submission (`_already_used`);
+   **`get_connector("progres").authenticate(progres_id)`** — unreachable ⇒ refuse
+   ("needs a connection"), not YES ⇒ refuse.
+6. `functional_record_id = progres_id`; store only `last_auth_outcome`,
+   `last_auth_reference`, `last_auth_at`.
+
+`_verify_partners`, per record: drop `PARTNER_SERVER_OWNED`; derive the operating
+area; refuse a duplicate URSB number; call **URSB** and **NGO Bureau**
+(unreachable is logged, not fatal); set `functional_record_id = PRT-<last 6 URSB
+digits>`; derive `compliance_status` (`_compliance`: NOT_CHECKED / NON_COMPLIANT /
+EXPIRED / COMPLIANT).
+
+**The asymmetry is deliberate:** a refugee ID that does not authenticate is
+refused (the person cannot be served); a partner that fails compliance is saved
+and later REJECTED (OPM wants that record).
+
+**Why here and not the platform's registrant authentication:** that model is
+OIDC/eKYC-shaped and pulls profile claims; ProGres returns none (R2). See the
+module docstring.
+
+### 8.3 The other services
+
+| File | Class | Status |
+|---|---|---|
+| `geo_derivation.py` | `GeoDerivationService.flatten(json)`; `LEVEL_TO_COLUMN` | **Used** by the intake override and by the bulk import's location chains |
+| `duplicate_check.py` | `DuplicateAssistanceCheckService.check(...)` (civil pre-check before a handover); `AssistanceReferralService.from_precheck/from_race/is_retry_not_duplicate`; `DuplicateCheckResult` | **Registered, never called** at runtime. Unit-tested |
+| `self_reliance_score.py` | `SelfRelianceScoreService`; `FORMULA_VERSION = "placeholder-v0"`; `WEIGHTS` | **Registered, never called.** The formula is an invented placeholder |
+
+### 8.4 `register_domain/id_generator/` — `G2PIdGeneratorService`
+
+Gives a prefix per register (`PRT-`, `DST-`, `REF-`, `SR-`, `REQ-`, none for
+households). **Effectively dormant:** every register has
+`functional_id_generation_required = FALSE`, because the platform's external
+id-generator only knows `individual`/`household` and answered 404, leaving
+`TEMP-<uuid>` references. IDs are instead set in `intake_validation.py`.
+
+## 9. `meta_data/` and `awe_meta_data/` — the SQL that defines the screens
+
+### 9.1 `meta_data/register-metadata/` (applied to `refugee_registry` by `run.sh seed`)
+
+| File | Written by | Defines |
+|---|---|---|
+| `g2p_register_definitions.sql` | **hand** | The 7 registers: id, mnemonic, rank, parent (`master_register_id`), `register_purpose` REGISTER/TABLE, flags |
+| `g2p_register_sections.sql` | generator | Each section's fields and widget layout (`section_ui_schema` JSON) |
+| `g2p_register_schemas.sql` | generator | Search-result columns and filters |
+| `g2p_register_ui_tabs.sql`, `…_ui_tab_sections.sql` | generator | How a **saved record** is laid out |
+| `g2p_intake_form_definitions.sql` | generator | The two forms: `refugee_ngo_partner_intake` ("Register an NGO partner"), `refugee_household_intake_form` ("Register a refugee household") |
+| `g2p_intake_form_ui_tabs.sql`, `…_ui_tab_sections.sql` | generator | Which sections each **form** shows, in order. Deletes `VIEW_ONLY` sections from forms |
+| `g2p_registry_languages.sql` | generator | English labels for every key we introduced |
+
+**Generator:** `refugee-registry/scripts/generate_register_metadata.py`. Edit
+its `SECTIONS`, `TABS`, `FORMS`, `SEARCH`, `TRANSLATIONS`, run it, then
+`./run.sh seed`. Do **not** hand-edit the eight generated files.
+
+The household form's sections, in order: `hh_identity` (ProGres ID, expiry),
+`hh_programme` (programme + partner, select widgets fed by Master Data
+`RPCMS_PROGRAMME` / `RPCMS_PARTNER`), `hh_location` (geo-hierarchy widget),
+`hh_members` (a table widget whose section belongs to the **HouseholdMember**
+register). `hh_composition` is **VIEW_ONLY**: shown on the saved record, never on
+the form, because its counts only exist after ingest.
+
+### 9.2 `meta_data/awe-integration/g2p_registry_awe_policy_configurations.sql`
+
+Four rows mapping **(register, form) → AWE `policy_key`**. Without a row,
+finalizing a submission has no policy to route to. Applied to `refugee_registry`.
+
+### 9.3 `awe_meta_data/10_…, 20_…, 30_….sql` — applied to the **`awe`** database
+
+Policies → one "OPM review" stage each → approver `admin`. Seeding these into
+the registry DB by mistake "succeeds" and does nothing.
+
+## 10. `bulk_import/` — CSV household import
+
+**There is no column list.** A partner's own spreadsheet is uploaded as it is;
+its columns are matched to the form's fields, and the *schema* the rows are
+judged against is the intake form itself.
+
+| File | Content |
+|---|---|
+| **`fields.py`** | **What a column can be mapped ONTO**, derived from `g2p_register_sections.section_ui_schema` — the same JSON the staff form renders. Each widget becomes an `ImportField` (id, label, required, kind, options, pattern + its message, lengths, help). **Excluded:** `widget-readonly` (server-owned), `ASSIGNED_LATER`, and VIEW_ONLY sections (never on the form). A `table` widget expands into per-member fields; a `geo-hierarchy` widget becomes the single `location_code`. `GROUP_BY` declares the one thing a form cannot say — which field groups lines into a record |
+| `contract.py` | **Pure** (no DB, no network). `read_any_csv` (shape only) → `suggest_mapping` (scores every field × column: own name/label 100, a `SYNONYMS` entry — what partners actually call it, e.g. *Gender*, *Full name*, *ProGres No*, *Relation* — 90, shared words up to 60; surest pairs first, one column per field, below 30 left blank) → `check_mapping` → `apply_mapping` / `check_values` (driven by the field specs) → `group_records`. `EXTRA_RULES` holds what the form schema does not declare (the name pattern, the age range), imported from the domain service the form itself validates with. `ASSIGNED_LATER` (the programme and the partner — never in a file, and since 24 Nov 2026 not part of the import at all), `Issue`, `RecordDraft`, `template_csv(fields)` |
+| `models.py` | The three staging tables plus `g2p_rpcms_import_mappings` (03 §2.6); `BatchState` (`UNMAPPED` → `STAGED` → …; the old `MAPPED` is gone), `HouseholdState` |
+| `service.py` | `RpcmsBulkImportService`: `form_fields`, `template`, `stage` (shape only), `columns`, `apply_columns`, `_saved_mapping`/`_remember_mapping`/`mappings`, `_reference_checks`, `_location_chains`, `authenticate`, `_awe_bearer`, `approval_workflow_note`, `submit`, `_submit_one`, **`_approval_rows`/`approve`** (approve the batch's submissions from the import screen, through the platform's own AWE proxy service — 25 Nov 2026), `_recount`, `summary`, `households`, `members`, `batches`, `discard`. `HOUSEHOLD_SECTIONS` is `hh_identity, hh_location` — **not** `hh_programme` |
+| `controller.py` | `RpcmsHouseholdImportController`, prefix `/rpcms-household-import`, every route `@require_permissions({"intakeSubmission:edit"})`; `_or_error` maps LookupError→404, ValueError→409, ConnectionError→503 |
+| `__init__.py` | re-exports |
+
+Execution trace: **05 Trace F**.
+
+## 10b. `assignment/` — who serves the household, and under which programme
+
+Two decisions the import used to make for a whole file, moved onto the
+**register**. See 05 Trace G for the execution path and the location rule.
+
+| File | Content |
+|---|---|
+| `models.py` | `g2p_rpcms_assignments` (03 §2.7) and `AssignmentKind` (`PARTNER`, `PROGRAMME`). The TRAIL only — the answer to "who serves this household" is the household's own `registered_by_partner` / `programme_code` on the register row. Not the platform's register history, because a history row belongs to a change request and inventing one would put a fabricated approval in the audit trail |
+| `service.py` | `RpcmsAssignmentService`: `partners` (with `partner_blockers`, blocked ones returned not hidden), `locations`, `_chain_up`/`_location_filter` (the two-way location match), `overview`, `households` (the one query both screens read), `assign_partner`, `programmes_for_partner`, `_target_area`, `assign_programme`, `_partner_area` / `_inside` / `_inside_sql` (a partner only takes households at or below its operating area — 25 Nov 2026; `_inside` is also the programme target-area test), `_write` (sets the column after every area check passes, writes the trail), `history`. `AssignmentError` carries words an officer can act on |
+| `controller.py` | `RpcmsAssignmentController`, prefix `/rpcms-assignment`. Reads `@require_permissions({"register:view"})`, writes `{"register:view", "changeRequest:create"}` — there is no `register:edit` in the platform, and the middleware requires **all** listed permissions (`issubset`). `_or_error`: AssignmentError/ValueError→400, LookupError→404, ConnectionError→503 |
+| `__init__.py` | re-exports |
+
+## 11. Who imports whom, inside the package
+
+```
+app.py
+ ├─ config.py
+ ├─ register_domain.models            (all 21 classes, for migrate)
+ ├─ register_domain.services          (override + two registered services)
+ ├─ bulk_import                       (service, controller, staging models)
+ └─ assignment                        (service, controller, the trail table)
+
+register_domain.services.intake_validation
+ ├─ connectors.factory → connectors.http → connectors.base
+ ├─ register_domain.models.enums
+ ├─ register_domain.services.geo_derivation
+ └─ register_domain.services.domain_services  (check_programme, lazily)
+
+register_domain.services.domain_services
+ └─ register_domain.models             (lazily, inside hooks)
+
+bulk_import.service
+ ├─ bulk_import.contract → register_domain.services.domain_services (NAME_RE, SEXES, RELATIONSHIPS)
+ ├─ bulk_import.models
+ ├─ connectors.factory
+ └─ register_domain.services.domain_services (_pbms_rows, _registry_rows)
+
+assignment.service
+ ├─ assignment.models
+ ├─ register_domain.models             (lazily, inside the write)
+ └─ register_domain.services.domain_services (_pbms_rows, _registry_rows, partner_blockers)
+```
+
+Inbound from outside the package: the **platform** (by name, §2) and
+`scripts/demo_seed.py`, `scripts/reset_demo.py`, `scripts/bulk_import.py`,
+`scripts/assignment.py`.

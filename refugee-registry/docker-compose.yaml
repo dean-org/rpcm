@@ -1,0 +1,268 @@
+# Refugee Registry — the extension's own services plus its mocks.
+#
+# These run the platform's published base images with
+# REGISTRY_EXTENSION_MODULE=openg2p_registry_refugee_extension, against their
+# own `refugee_registry` database, so this registry serves the refugee domain
+# instead of the platform's reference one.
+#
+# They attach to the platform stack's network (postgres, keycloak, minio,
+# master-data...), which ./run.sh brings up first.
+#
+#   ./run.sh      start everything
+#   ./run.sh stop stop everything
+
+name: refugee-registry
+
+networks:
+  platform:
+    name: ${PLATFORM_NETWORK:-func-gate-rp_default}
+    external: true
+
+x-registry-env: &registry-env
+  REGISTRY_EXTENSION_MODULE: openg2p_registry_refugee_extension
+
+services:
+  # ----------------------------------------------------------- the registry
+  staff-api:
+    image: refugee-registry-staff-api:local
+    container_name: refugee-registry-staff-api
+    build: {context: ., dockerfile: docker/staff-api/Dockerfile}
+    restart: unless-stopped
+    networks:
+      platform:
+        # The platform's staff UI is configured for http://staff-api:8000.
+        # Taking that alias makes the UI serve THIS registry with no change
+        # to its own config. The platform's own staff-api must be stopped.
+        aliases: [staff-api]
+    ports: ["18082:8000"]
+    environment:
+      <<: *registry-env
+      STAFF_PORTAL_NO_OF_WORKERS: "2"
+      REGISTRY_STAFF_PORTAL_API_DB_HOSTNAME: postgres
+      REGISTRY_STAFF_PORTAL_API_DB_PORT: "5432"
+      REGISTRY_STAFF_PORTAL_API_DB_DBNAME: refugee_registry
+      REGISTRY_STAFF_PORTAL_API_DB_USERNAME: registry_user
+      REGISTRY_STAFF_PORTAL_API_DB_PASSWORD: functest123
+      REGISTRY_STAFF_PORTAL_API_DB_POOL_SIZE: "2"
+      REGISTRY_STAFF_PORTAL_API_DB_POOL_MAX_OVERFLOW: "2"
+      REGISTRY_STAFF_PORTAL_API_MASTER_DATA_API_URL: http://master-data-api:8000
+      REGISTRY_STAFF_PORTAL_API_MASTER_DATA_DB_DRIVER: postgresql+asyncpg
+      REGISTRY_STAFF_PORTAL_API_MASTER_DATA_DB_HOSTNAME: postgres
+      REGISTRY_STAFF_PORTAL_API_MASTER_DATA_DB_PORT: "5432"
+      REGISTRY_STAFF_PORTAL_API_MASTER_DATA_DB_DBNAME: master_data
+      REGISTRY_STAFF_PORTAL_API_MASTER_DATA_DB_USERNAME: master_data_user
+      REGISTRY_STAFF_PORTAL_API_MASTER_DATA_DB_PASSWORD: functest123
+      REGISTRY_STAFF_PORTAL_API_AUTH_PROVIDER_API_URL: http://iam-staff-portal-api:8000
+      REGISTRY_STAFF_PORTAL_API_AUTH_REDIS_URL: redis://redis:6379/0
+      REGISTRY_STAFF_PORTAL_API_AUTH_REFRESH_TOKEN_TTL_SECONDS: "86400"
+      REGISTRY_STAFF_PORTAL_API_KEYCLOAK_CLIENT_ID: registry-staff-portal
+      REGISTRY_STAFF_PORTAL_API_CSRF_ENABLED: "false"
+      # The home dashboard counters (Registers / Form Submissions / Change
+      # Requests) are CACHED. The platform default is 600s, so a submission you
+      # just created does not appear for ten minutes and reloading does not
+      # help - it looks like the counter is stuck at 0. Five seconds keeps the
+      # dashboard honest for a demo. Raise it for production.
+      REGISTRY_STAFF_PORTAL_API_CACHE_SUMMARY_EXPIRES_IN_SECONDS: "5"
+      REGISTRY_STAFF_PORTAL_API_AUDIT_ENABLED: "false"
+      REGISTRY_STAFF_PORTAL_API_MINIO_ENDPOINT: minio:9000
+      REGISTRY_STAFF_PORTAL_API_MINIO_ACCESS_KEY: minioadmin
+      REGISTRY_STAFF_PORTAL_API_MINIO_SECRET_KEY: minioadmin
+      REGISTRY_STAFF_PORTAL_API_MINIO_READ_ACCESS_KEY: minioadmin
+      REGISTRY_STAFF_PORTAL_API_MINIO_READ_SECRET_KEY: minioadmin
+      REGISTRY_STAFF_PORTAL_API_MINIO_SECURE: "false"
+      REGISTRY_STAFF_PORTAL_API_MINIO_BUCKET_NAME: documents
+      REGISTRY_STAFF_PORTAL_API_TEMPLATE_BUCKET_NAME: templates
+      REGISTRY_STAFF_PORTAL_API_AWE_ENABLED: "true"
+      REGISTRY_STAFF_PORTAL_API_AWE_BASE_URL: http://awe:8000
+      REGISTRY_STAFF_PORTAL_API_AWE_CALLBACK_SECRET_ID: func-gate-awe-secret
+      REGISTRY_STAFF_PORTAL_API_AWE_CALLBACK_HMAC_SECRET: func-gate-hmac-secret-value
+      REGISTRY_STAFF_PORTAL_API_AWE_DEFAULT_CALLBACK_URL: http://staff-api:8000/awe/webhooks/decision
+      REGISTRY_STAFF_PORTAL_API_PARTNER_MGMT_API_URL: http://pm-partner-api:8000
+      REGISTRY_STAFF_PORTAL_API_PARTNER_MGMT_ADMIN_API_URL: http://pm-staff-api:8000
+      REGISTRY_STAFF_PORTAL_API_PARTNER_MGMT_ADMIN_CLIENT_ID: partner-management
+      REGISTRY_STAFF_PORTAL_API_PARTNER_MGMT_ADMIN_CLIENT_SECRET: func-gate-pm-admin-secret
+      REGISTRY_STAFF_PORTAL_API_PARTNER_MGMT_ADMIN_TOKEN_URL: http://keycloak:8080/realms/staff/protocol/openid-connect/token
+      # The four mocks share this network, so they resolve by container name.
+      REFUGEE_PROGRES_BASE_URL: http://refugee-mock-progres:8000
+      REFUGEE_URSB_BASE_URL: http://refugee-mock-ursb:8000
+      REFUGEE_NGO_BUREAU_BASE_URL: http://refugee-mock-ngo-bureau:8000
+      REFUGEE_UGPASS_BASE_URL: http://refugee-mock-ugpass:8000
+      # PBMS, read-only: is the programme active, is the partner linked to it,
+      # is the household inside its target area (household form, step 6).
+      REFUGEE_PBMS_DB_DSN: postgresql://pbms_user:pbmspass@refugee-pbms-postgres:5432/pbms
+
+  partner-api:
+    image: refugee-registry-partner-api:local
+    container_name: refugee-registry-partner-api
+    build: {context: ., dockerfile: docker/partner-api/Dockerfile}
+    restart: unless-stopped
+    networks:
+      platform:
+        aliases: [partner-api]
+    ports: ["18083:8000"]
+    environment:
+      <<: *registry-env
+      PARTNER_NO_OF_WORKERS: "2"
+      REGISTRY_PARTNER_API_DB_HOSTNAME: postgres
+      REGISTRY_PARTNER_API_DB_PORT: "5432"
+      REGISTRY_PARTNER_API_DB_DBNAME: refugee_registry
+      REGISTRY_PARTNER_API_DB_USERNAME: registry_user
+      REGISTRY_PARTNER_API_DB_PASSWORD: functest123
+      REGISTRY_PARTNER_API_MASTER_DATA_API_URL: http://master-data-api:8000
+      REGISTRY_PARTNER_API_MASTER_DATA_DB_DRIVER: postgresql+asyncpg
+      REGISTRY_PARTNER_API_MASTER_DATA_DB_HOSTNAME: postgres
+      REGISTRY_PARTNER_API_MASTER_DATA_DB_PORT: "5432"
+      REGISTRY_PARTNER_API_MASTER_DATA_DB_DBNAME: master_data
+      REGISTRY_PARTNER_API_MASTER_DATA_DB_USERNAME: master_data_user
+      REGISTRY_PARTNER_API_MASTER_DATA_DB_PASSWORD: functest123
+      REGISTRY_PARTNER_API_MINIO_ENDPOINT: minio:9000
+      REGISTRY_PARTNER_API_MINIO_ACCESS_KEY: minioadmin
+      REGISTRY_PARTNER_API_MINIO_SECRET_KEY: minioadmin
+      REGISTRY_PARTNER_API_MINIO_READ_ACCESS_KEY: minioadmin
+      REGISTRY_PARTNER_API_MINIO_READ_SECRET_KEY: minioadmin
+      REGISTRY_PARTNER_API_MINIO_SECURE: "false"
+      REGISTRY_PARTNER_API_CONSENT_ENFORCEMENT_ENABLED: "true"
+      REGISTRY_PARTNER_API_CONSENT_MANAGER_URL: http://consent-manager-partner-api:8000
+      REGISTRY_PARTNER_API_CRYPTO_BACKEND: partner-mgmt
+      REGISTRY_PARTNER_API_SIGNATURE_VALIDATION_ENABLED: "true"
+      REGISTRY_PARTNER_API_PARTNER_MGMT_API_URL: http://pm-partner-api:8000
+      REGISTRY_PARTNER_API_PARTNER_MGMT_ADMIN_API_URL: http://pm-staff-api:8000
+      REGISTRY_PARTNER_API_PARTNER_MGMT_ADMIN_CLIENT_ID: partner-management
+      REGISTRY_PARTNER_API_PARTNER_MGMT_ADMIN_CLIENT_SECRET: func-gate-pm-admin-secret
+      REGISTRY_PARTNER_API_PARTNER_MGMT_ADMIN_TOKEN_URL: http://keycloak:8080/realms/staff/protocol/openid-connect/token
+
+  celery:
+    image: refugee-registry-celery:local
+    container_name: refugee-registry-celery
+    build: {context: ., dockerfile: docker/celery/Dockerfile}
+    restart: unless-stopped
+    networks: [platform]
+    environment:
+      <<: *registry-env
+      CELERY_APP: openg2p_registry_celery_worker.main.celery_app
+      CELERY_OPTS: worker -Q registry_worker_queue --loglevel=info --concurrency=2
+      REGISTRY_CELERY_WORKERS_CELERY_BROKER_URL: redis://redis:6379/0
+      REGISTRY_CELERY_WORKERS_CELERY_BACKEND_URL: redis://redis:6379/0
+      REGISTRY_CELERY_WORKERS_WORKER_QUEUE: registry_worker_queue
+      REGISTRY_CELERY_WORKERS_DB_HOSTNAME: postgres
+      REGISTRY_CELERY_WORKERS_DB_PORT: "5432"
+      REGISTRY_CELERY_WORKERS_DB_DBNAME: refugee_registry
+      REGISTRY_CELERY_WORKERS_DB_USERNAME: registry_user
+      REGISTRY_CELERY_WORKERS_DB_PASSWORD: functest123
+      REGISTRY_CELERY_WORKERS_MASTER_DATA_API_URL: http://master-data-api:8000
+      REGISTRY_CELERY_WORKERS_MASTER_DATA_DB_DRIVER: postgresql+asyncpg
+      REGISTRY_CELERY_WORKERS_MASTER_DATA_DB_HOSTNAME: postgres
+      REGISTRY_CELERY_WORKERS_MASTER_DATA_DB_PORT: "5432"
+      REGISTRY_CELERY_WORKERS_MASTER_DATA_DB_DBNAME: master_data
+      REGISTRY_CELERY_WORKERS_MASTER_DATA_DB_USERNAME: master_data_user
+      REGISTRY_CELERY_WORKERS_MASTER_DATA_DB_PASSWORD: functest123
+      REGISTRY_CELERY_WORKERS_MINIO_ENDPOINT: minio:9000
+      REGISTRY_CELERY_WORKERS_MINIO_ACCESS_KEY: minioadmin
+      REGISTRY_CELERY_WORKERS_MINIO_SECRET_KEY: minioadmin
+      REGISTRY_CELERY_WORKERS_MINIO_READ_ACCESS_KEY: minioadmin
+      REGISTRY_CELERY_WORKERS_MINIO_READ_SECRET_KEY: minioadmin
+      REGISTRY_CELERY_WORKERS_MINIO_SECURE: "false"
+      REGISTRY_CELERY_WORKERS_FUNCTIONAL_ID_GENERATION_URL: http://id-generator:8000/v1
+      REGISTRY_CELERY_WORKERS_ID_GENERATION_ALLOCATION_PATH: /idgenerator/{id_type}/id
+
+  # The BEAT producer. Without it an approved submission sits at
+  # register_ingest_process_status = PENDING for ever: the worker above has the
+  # intake_form_register_ingest_worker task, but nothing ever ENQUEUES it.
+  # Beat is what scans for pending work and puts it on the queue.
+  celery-beat:
+    image: refugee-registry-celery:local
+    container_name: refugee-registry-celery-beat
+    restart: unless-stopped
+    networks: [platform]
+    environment:
+      <<: *registry-env
+      CELERY_APP: openg2p_registry_celery_beat.main.celery_app
+      CELERY_OPTS: worker --beat --loglevel=info --schedule=/tmp/celery-beat-schedule.db
+      REGISTRY_CELERY_BEAT_CELERY_BROKER_URL: redis://redis:6379/0
+      REGISTRY_CELERY_BEAT_CELERY_BACKEND_URL: redis://redis:6379/0
+      REGISTRY_CELERY_BEAT_WORKER_QUEUE: registry_worker_queue
+      REGISTRY_CELERY_BEAT_BATCH_SIZE: "500"
+      REGISTRY_CELERY_BEAT_NO_OF_TASKS_TO_PROCESS: "4"
+      # How often each producer looks for work, in seconds.
+      REGISTRY_CELERY_BEAT_INGEST_DATA_BEAT_PRODUCER_FREQUENCY: "20"
+      REGISTRY_CELERY_BEAT_INGEST_DATA_CLASSIFICATION_BEAT_PRODUCER_FREQUENCY: "20"
+      REGISTRY_CELERY_BEAT_DEDUPLICATION_BEAT_PRODUCER_FREQUENCY: "30"
+      REGISTRY_CELERY_BEAT_DATA_TRANSFORMATION_BEAT_PRODUCER_FREQUENCY: "20"
+      REGISTRY_CELERY_BEAT_OUTGEST_DATA_PUBLISH_BEAT_PRODUCER_FREQUENCY: "20"
+      REGISTRY_CELERY_BEAT_OUTGEST_TOPIC_REGISTER_BEAT_PRODUCER_FREQUENCY: "20"
+      REGISTRY_CELERY_BEAT_REGISTER_EXPORT_BEAT_PRODUCER_FREQUENCY: "60"
+      REGISTRY_CELERY_BEAT_DB_HOSTNAME: postgres
+      REGISTRY_CELERY_BEAT_DB_PORT: "5432"
+      REGISTRY_CELERY_BEAT_DB_DBNAME: refugee_registry
+      REGISTRY_CELERY_BEAT_DB_USERNAME: registry_user
+      REGISTRY_CELERY_BEAT_DB_PASSWORD: functest123
+      REGISTRY_CELERY_BEAT_DB_POOL_SIZE: "1"
+      REGISTRY_CELERY_BEAT_DB_POOL_MAX_OVERFLOW: "1"
+
+  # --------------------------------------------------------------- the mocks
+  # EVERY ONE IS A MOCK. None is the real system; none sends anything anywhere.
+  # ------------------------------------------------------------- the staff UI
+  # The platform's staff portal UI with the RPCMS import screens on top.
+  #
+  # Its build context is `.ui-build`, which `./run.sh ui` composes from the
+  # platform UI plus the overlay in `ui/` - so it does not exist until that
+  # command has run, which is why this service sits behind a profile and is
+  # never part of `./run.sh start`.
+  #
+  # Every environment value is the platform staff-ui's own, because the session
+  # cookies and the Keycloak redirects are issued for these exact URLs.
+  # BACKEND_API_URL names `staff-api`, which on this network is OUR staff API:
+  # it holds that alias, and the extension's import routes are mounted on it.
+  staff-ui:
+    profiles: [ui]
+    image: refugee-registry-staff-ui:local
+    container_name: refugee-registry-staff-ui
+    build: {context: .ui-build, dockerfile: Dockerfile}
+    restart: unless-stopped
+    networks: [platform]
+    ports: ["3000:3000"]
+    environment:
+      BACKEND_API_URL: http://staff-api:8000
+      IAM_URL: http://iam-staff-portal-api:8000
+      MASTERDATA_BACKEND_API_URL: http://master-data-api:8000
+      APPLICATION_MNEMONIC: registry-staff-portal
+      APP_MNEMONIC: registry-ui
+      APP_URL: http://localhost:3000
+      COOKIE_DOMAIN: localhost
+      KEYCLOAK_LOGOUT_URL: http://localhost:18080/realms/staff/protocol/openid-connect/logout
+      LOGIN_PROVIDER_ID: "1"
+      NODE_ENV: production
+      REDIRECT_URL: http://localhost:3000
+
+  mock-progres:
+    build: {context: ./mocks, dockerfile: Dockerfile}
+    image: refugee-mocks:local
+    container_name: refugee-mock-progres
+    restart: unless-stopped
+    networks: [platform]
+    environment: {MOCK_SERVICE: progres}
+    ports: ["18101:8000"]
+
+  mock-ursb:
+    image: refugee-mocks:local
+    container_name: refugee-mock-ursb
+    restart: unless-stopped
+    networks: [platform]
+    environment: {MOCK_SERVICE: ursb}
+    ports: ["18102:8000"]
+
+  mock-ngo-bureau:
+    image: refugee-mocks:local
+    container_name: refugee-mock-ngo-bureau
+    restart: unless-stopped
+    networks: [platform]
+    environment: {MOCK_SERVICE: ngo-bureau}
+    ports: ["18103:8000"]
+
+  mock-ugpass:
+    image: refugee-mocks:local
+    container_name: refugee-mock-ugpass
+    restart: unless-stopped
+    networks: [platform]
+    environment: {MOCK_SERVICE: ugpass}
+    ports: ["18104:8000"]

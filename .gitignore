@@ -1,0 +1,43 @@
+# --- fetched by ./setup.sh, never committed -------------------------------
+# OpenG2P upstream checkouts. setup.sh clones them at the pinned commit.
+/dev/ref-stack/
+/refs/
+
+# --- generated ------------------------------------------------------------
+.ui-build/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.venv/
+venv/
+*.egg-info/
+node_modules/
+.next/
+*.log
+
+# --- secrets and local config ---------------------------------------------
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# --- database dumps and backups: may hold data, never commit --------------
+*.dump
+*.sql.gz
+*.tar.gz
+*.bak
+*.bak-*
+
+# --- editors / OS ---------------------------------------------------------
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*~
+*.swp
+.claude/settings.local.json

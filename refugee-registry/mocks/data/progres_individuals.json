@@ -1,0 +1,385 @@
+{
+  "_comment": [
+    "MOCK UNHCR ProGres v4 individuals. ALL FICTIONAL.",
+    "This is the list of ProGres IDs the mock recognises. Use these when",
+    "registering a refugee household: anything else authenticates as NO.",
+    "ProGres returns ONLY yes/no + reference + time. The names and notes below",
+    "exist so a demo audience knows which ID to type; RPCMS never receives them.",
+    "",
+    "Three groups:",
+    "  UGA-004xxxxx  the named cases. FREE to register. One is inactive, so it",
+    "                authenticates as NO; the others show expiry and renewal.",
+    "  UGA-0050xxxx  USED by ./run.sh demo-seed. Already in the register; the",
+    "                form will refuse them as duplicates.",
+    "  UGA-0060xxxx  FREE spares. Use these to register a household LIVE.",
+    "",
+    "The household's size and composition are NOT taken from ProGres: the",
+    "registering partner lists the members on the form, and RPCMS counts them.",
+    "Where a note suggests a household below, it is only a suggestion for the",
+    "operator - type whatever members you like."
+  ],
+  "individuals": [
+    {
+      "progres_id": "UGA-00423318",
+      "active": true,
+      "id_expiry": "2026-10-31",
+      "_note": "Mary Poni. Household of 5, Bidibidi Zone 3. ID expires soon - drives the renewal reminder.",
+      "_demo_household": {
+        "household_size": 5,
+        "children": 4,
+        "zone": "zone_3",
+        "village": "swinga"
+      }
+    },
+    {
+      "progres_id": "UGA-00419907",
+      "active": true,
+      "id_expiry": "2027-02-28",
+      "_note": "Already received cash-for-food in March 2026 from another partner - use this to demonstrate the duplicate block.",
+      "_demo_household": {
+        "household_size": 6,
+        "children": 3,
+        "zone": "zone_3",
+        "village": "nyumanzi"
+      }
+    },
+    {
+      "progres_id": "UGA-00431145",
+      "active": true,
+      "id_expiry": "2027-06-30",
+      "_note": "Clean record, no prior assistance. Use for a straightforward handover.",
+      "_demo_household": {
+        "household_size": 4,
+        "children": 2,
+        "zone": "zone_4",
+        "village": "odrupele"
+      }
+    },
+    {
+      "progres_id": "UGA-00402277",
+      "active": false,
+      "id_expiry": "2025-12-31",
+      "_note": "Record INACTIVE in ProGres. Authenticates as NO - use to show a refused authentication.",
+      "_demo_household": {
+        "household_size": 3,
+        "children": 1,
+        "zone": "zone_1",
+        "village": "ariwa"
+      }
+    },
+    {
+      "progres_id": "UGA-00447781",
+      "active": true,
+      "id_expiry": "2026-12-15",
+      "_note": "ID expires within 60 days - use to show the expiry reminder.",
+      "_demo_household": {
+        "household_size": 7,
+        "children": 5,
+        "zone": "zone_2",
+        "village": "kululu"
+      }
+    },
+    {
+      "progres_id": "UGA-00455012",
+      "active": true,
+      "id_expiry": "2028-01-31",
+      "_note": "Long-dated ID, large household.",
+      "_demo_household": {
+        "household_size": 9,
+        "children": 6,
+        "zone": "zone_5",
+        "village": "yoyo"
+      }
+    },
+    {
+      "progres_id": "UGA-00500001",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - already registered. Registering it again is refused as a duplicate."
+    },
+    {
+      "progres_id": "UGA-00500002",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - already registered. Registering it again is refused as a duplicate."
+    },
+    {
+      "progres_id": "UGA-00500003",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - already registered. Registering it again is refused as a duplicate."
+    },
+    {
+      "progres_id": "UGA-00500004",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - already registered. Registering it again is refused as a duplicate."
+    },
+    {
+      "progres_id": "UGA-00500005",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - already registered. Registering it again is refused as a duplicate."
+    },
+    {
+      "progres_id": "UGA-00500006",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - already registered. Registering it again is refused as a duplicate."
+    },
+    {
+      "progres_id": "UGA-00500007",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - already registered. Registering it again is refused as a duplicate."
+    },
+    {
+      "progres_id": "UGA-00500008",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - already registered. Registering it again is refused as a duplicate."
+    },
+    {
+      "progres_id": "UGA-00500009",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - already registered. Registering it again is refused as a duplicate."
+    },
+    {
+      "progres_id": "UGA-00500010",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - already registered. Registering it again is refused as a duplicate."
+    },
+    {
+      "progres_id": "UGA-00500011",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - already registered. Registering it again is refused as a duplicate."
+    },
+    {
+      "progres_id": "UGA-00500012",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - already registered. Registering it again is refused as a duplicate."
+    },
+    {
+      "progres_id": "UGA-00600001",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600002",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600003",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600004",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600005",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600006",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600007",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600008",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600009",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600010",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600011",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600012",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600013",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600014",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600015",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600016",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600017",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600018",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600019",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600020",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00500013",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - already registered. Registering it again is refused as a duplicate."
+    },
+    {
+      "progres_id": "UGA-00500014",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - already registered. Registering it again is refused as a duplicate."
+    },
+    {
+      "progres_id": "UGA-00500015",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed as a household REGISTERED BUT NOT YET ASSIGNED - the pool the assignment screens work over. Registering it again is refused as a duplicate."
+    },
+    {
+      "progres_id": "UGA-00500016",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed as a household REGISTERED BUT NOT YET ASSIGNED - the pool the assignment screens work over. Registering it again is refused as a duplicate."
+    },
+    {
+      "progres_id": "UGA-00500017",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed as a household REGISTERED BUT NOT YET ASSIGNED - the pool the assignment screens work over. Registering it again is refused as a duplicate."
+    },
+    {
+      "progres_id": "UGA-00500018",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed as a household REGISTERED BUT NOT YET ASSIGNED - the pool the assignment screens work over. Registering it again is refused as a duplicate."
+    },
+    {
+      "progres_id": "UGA-00500019",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed as a household REGISTERED BUT NOT YET ASSIGNED - the pool the assignment screens work over. Registering it again is refused as a duplicate."
+    },
+    {
+      "progres_id": "UGA-00500020",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed as a household REGISTERED BUT NOT YET ASSIGNED - the pool the assignment screens work over. Registering it again is refused as a duplicate."
+    },
+    {
+      "progres_id": "UGA-00500021",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed as a household REGISTERED BUT NOT YET ASSIGNED - the pool the assignment screens work over. Registering it again is refused as a duplicate."
+    },
+    {
+      "progres_id": "UGA-00500022",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed as a household REGISTERED BUT NOT YET ASSIGNED - the pool the assignment screens work over. Registering it again is refused as a duplicate."
+    },
+    {
+      "progres_id": "UGA-00500023",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed as a household REGISTERED BUT NOT YET ASSIGNED - the pool the assignment screens work over. Registering it again is refused as a duplicate."
+    },
+    {
+      "progres_id": "UGA-00500024",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed as a household REGISTERED BUT NOT YET ASSIGNED - the pool the assignment screens work over. Registering it again is refused as a duplicate."
+    }
+  ],
+  "unknown_ids_authenticate_as": "NO",
+  "partners": {
+    "_comment": "URSB registrations and NGO Bureau permits the mocks recognise.",
+    "80020003318742": {
+      "name": "Nile Hope Uganda",
+      "ursb": "ACTIVE",
+      "permit": "NGO/PMT/2025/4418",
+      "permit_status": "VALID",
+      "permit_expiry": "2027-12-31"
+    },
+    "80020004412900": {
+      "name": "West Nile Relief Partners",
+      "ursb": "ACTIVE",
+      "permit": "NGO/PMT/2024/2210",
+      "permit_status": "VALID",
+      "permit_expiry": "2026-12-31"
+    },
+    "80020009988001": {
+      "name": "Yumbe Livelihoods Trust",
+      "ursb": "DISSOLVED",
+      "permit": "NGO/PMT/2022/0907",
+      "permit_status": "EXPIRED",
+      "permit_expiry": "2025-06-30",
+      "_note": "Fails BOTH checks - use to show a rejected partner."
+    }
+  }
+}

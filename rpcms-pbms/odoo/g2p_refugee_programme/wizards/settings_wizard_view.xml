@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+  <record id="view_rpcms_settings_form" model="ir.ui.view">
+    <field name="name">rpcms.settings.form</field>
+    <field name="model">rpcms.settings</field>
+    <field name="arch" type="xml">
+      <form string="RPCMS settings">
+        <sheet>
+          <group>
+            <group string="Currency">
+              <field name="currency_code" placeholder="UGX"/>
+              <field name="preview" readonly="1"/>
+            </group>
+          </group>
+          <!-- Said here and not only in the field help, because an administrator
+               changing this will reasonably assume the figures convert. They do
+               not: there is one currency per deployment. -->
+          <div class="alert alert-info" role="alert">
+            <p class="mb-1">
+              This changes how amounts are <strong>labelled</strong> everywhere in RPCMS —
+              AMP commitments, programme budgets, cycle entitlements. It takes effect
+              immediately, with no restart.
+            </p>
+            <p class="mb-1">
+              It does <strong>not convert</strong> the figures already recorded. A
+              deployment has one currency, and what is stored is already in it.
+            </p>
+            <p class="mb-0">
+              The registry's intake-form labels are set separately, when its metadata is
+              generated (<code>RPCMS_CURRENCY_CODE</code>). Keep the two the same.
+            </p>
+          </div>
+        </sheet>
+        <footer>
+          <button name="action_save" type="object" string="Save" class="btn-primary"/>
+          <button string="Cancel" class="btn-secondary" special="cancel"/>
+        </footer>
+      </form>
+    </field>
+  </record>
+
+  <!-- target="new": this is a dialog, not a page. A transient record left in a
+       breadcrumb trail invites a reader to come back to a row that has since
+       been vacuumed away. -->
+  <record id="action_rpcms_settings" model="ir.actions.act_window">
+    <field name="name">RPCMS Settings</field>
+    <field name="res_model">rpcms.settings</field>
+    <field name="view_mode">form</field>
+    <field name="target">new</field>
+  </record>
+</odoo>
