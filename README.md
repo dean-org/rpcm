@@ -33,14 +33,6 @@ cd refugee-registry
 | Registry | http://localhost:3000 | `admin` / `admin` |
 | PBMS | http://localhost:18069/web | `admin` / `admin` |
 
-## Rules this project must keep
-
-1. **RPCMS records assistance. It never pays.** No disbursement list is approved.
-2. **ProGres v4 is authentication only:** a Yes/No, a reference and a time. No
-   refugee profile data is copied from it.
-3. **Fictional data only.** Never commit or load real refugee, partner or permit data.
-4. **Never run `docker volume prune`.** The databases live in Docker volumes and
-   are not in Git.
 
 ## What is where
 
