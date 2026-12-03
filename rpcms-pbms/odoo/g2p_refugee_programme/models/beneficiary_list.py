@@ -119,6 +119,11 @@ class G2PBeneficiaryList(models.Model):
             if not res or ent["amount"] <= 0:
                 continue
             seen.add(res.household_ref)
+            old = existing.get(res.household_ref)
+            if old and old.collected:
+                # Handed over: what the refugee received is history. A
+                # re-assignment never changes it, whatever the new amount.
+                continue
             vals = {"cycle_id": cycle.id, "list_id": self.id, "household_ref": res.household_ref,
                     "internal_record_id": rid, "location": res.location,
                     "partner_ref": res.partner_ref, "benefit_type": program.rpcms_benefit_type,
@@ -128,7 +133,7 @@ class G2PBeneficiaryList(models.Model):
             else:
                 Ent.create(vals)
         for ref, old in existing.items():
-            if ref not in seen and old.state == "assigned":
+            if ref not in seen and old.state == "assigned" and not old.collected:
                 old.state = "superseded"
         self.rpcms_collected = True
         return True

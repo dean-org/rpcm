@@ -19,6 +19,10 @@
 #                             to a programme (overview|partners|locations|pool|
 #                             to-partner|programmes|held|to-programme|history)
 #   ./run.sh ui               build and run the staff UI with the RPCMS screens
+#   ./run.sh esignet          start eSignet + MOCK BIMS + MOCK scanner (biometric
+#                             authentication at distribution) and register PBMS
+#   ./run.sh esignet-stop     stop them (data kept)
+#   ./run.sh esignet-check [ID [who]]   one biometric login, no browser
 #
 # The extension needs the OpenG2P platform stack underneath (postgres,
 # keycloak, minio, master-data, IAM, AWE, id-generator). PLATFORM_DIR points at
@@ -136,7 +140,7 @@ pbms_addon() {
   # locations from Master Data and publish the programme / partner lists the
   # registry's household form offers.
   #
-  # ALL FOUR THAT THE IMAGE CARRIES, in dependency order. Only
+  # ALL FIVE THAT THE IMAGE CARRIES, in dependency order. Only
   # g2p_refugee_programme used to be upgraded here, so an edit to the registry
   # type enum or to the registry addon's menus and views was built into the
   # image and then never applied to the database - the old menus and selection
@@ -159,7 +163,8 @@ uid = rpc("common", "login", "pbms", "admin", "admin")
 ex = lambda m, f, *a, **k: rpc("object", "execute_kw", "pbms", uid, "admin", m, f, list(a), k)
 ex("ir.module.module", "update_list")
 for name in ("pbms_theme_extension", "g2p_registry_type_addon",
-             "g2p_registry_addon", "g2p_refugee_programme"):
+             "g2p_registry_addon", "g2p_beneficiary_authentication",
+             "g2p_refugee_programme"):
     found = ex("ir.module.module", "search_read", [["name", "=", name]], fields=["state"])
     if not found:
         raise SystemExit(f"    PBMS: addon {name} is not in the image")
@@ -184,6 +189,68 @@ ex("g2p.refugee.location", "rpcms_sync_from_master_data")
 ex("g2p.program.definition", "rpcms_publish_to_master_data")
 print("    locations synced; programme lists published")
 PY
+}
+
+ESIGNET_COMPOSE="$HERE/docker-compose.esignet.yaml"
+
+esignet_up() {
+  # MOSIP eSignet 1.8.0 + MOCK UNHCR BIMS + MOCK scanner, for biometric
+  # authentication at distribution. Then PBMS is (re-)registered as an eSignet
+  # client: PBMS holds the key, eSignet gets the public half.
+  echo "==> eSignet (biometric authentication at distribution)"
+  docker network inspect "${PLATFORM_NETWORK:-func-gate-rp_default}" >/dev/null 2>&1 || {
+    echo "    the platform is not running: start it first with ./run.sh" >&2; exit 1; }
+  echo "    building the mocks image (BIMS and the scanner live in it)"
+  docker compose -f "$ESIGNET_COMPOSE" build mock-bims >/dev/null
+  docker compose -f "$ESIGNET_COMPOSE" up -d >/dev/null
+  # The platform recreates its network on every start: re-attach the login
+  # page (PBMS reaches eSignet through it).
+  docker compose -f "$ESIGNET_COMPOSE" up -d --force-recreate --no-deps esignet-ui >/dev/null
+  echo "    waiting for eSignet"
+  local ok=""
+  for _ in $(seq 1 60); do
+    if [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 4 \
+          http://localhost:18110/.well-known/openid-configuration)" = "200" ]; then ok=1; break; fi
+    sleep 4
+  done
+  [ -n "$ok" ] || { echo "    eSignet did not come up: docker logs refugee-esignet" >&2; exit 1; }
+  echo "==> registering PBMS with eSignet"
+  python3 - <<'PY'
+import json, urllib.request
+def rpc(service, method, *args):
+    req = urllib.request.Request("http://localhost:18069/jsonrpc", json.dumps(
+        {"jsonrpc": "2.0", "method": "call", "id": 1,
+         "params": {"service": service, "method": method, "args": list(args)}}).encode(),
+        {"content-type": "application/json"})
+    r = json.load(urllib.request.urlopen(req, timeout=120))
+    if r.get("error"):
+        raise SystemExit("    PBMS: " + ((r["error"].get("data") or {}).get("message") or str(r["error"])))
+    return r.get("result")
+uid = rpc("common", "login", "pbms", "admin", "admin")
+ex = lambda m, f, *a, **k: rpc("object", "execute_kw", "pbms", uid, "admin", m, f, list(a), k)
+pid = ex("ir.model.data", "search_read", [["module", "=", "g2p_refugee_programme"],
+         ["name", "=", "rpcms_esignet_provider"]], fields=["res_id"])
+if not pid:
+    raise SystemExit("    PBMS: no eSignet provider - run ./run.sh pbms first (installs the addon)")
+client = ex("g2p.beneficiary.auth.provider", "action_register_client", [pid[0]["res_id"]])
+print(f"    PBMS is eSignet client {client}")
+PY
+  cat <<'URLS'
+
+  eSignet login page  http://localhost:18110
+  MOCK scanner        http://127.0.0.1:4501/      choose who is "at the scanner"
+  MOCK BIMS           http://localhost:18112/__mock__/log   (why each match passed / failed)
+
+  In PBMS, open an ACTIVE cycle with entitlements: press Authenticate on a
+  household, type its ProGres ID on the eSignet page, Scan and verify, allow
+  sharing the ID, then Record handover. Check it headless: ./run.sh esignet-check
+URLS
+}
+
+esignet_check() {
+  # One biometric login through the real eSignet, no browser (scripts/esignet_smoke.py).
+  docker run --rm --network refugee-esignet_esignet -v "$HERE/scripts:/s:ro" \
+    refugee-mocks:local python -I /s/esignet_smoke.py "$@"
 }
 
 reset_demo() {
@@ -472,6 +539,8 @@ status() {
   MOCK URSB      http://localhost:18102/docs
   MOCK NGO Bur.  http://localhost:18103/docs
   MOCK UGPass    http://localhost:18104/docs
+  eSignet        http://localhost:18110      (./run.sh esignet; not started by default)
+  MOCK scanner   http://127.0.0.1:4501/      MOCK BIMS http://localhost:18112/docs
   Postgres       localhost:15432 (registry, master data)  localhost:15433 (PBMS)
 URLS
   getent hosts keycloak >/dev/null 2>&1 || cat <<'MSG'
@@ -486,7 +555,8 @@ MSG
 
 case "${1:-start}" in
   start)  start ;;
-  stop)   docker compose -f "$HERE/docker-compose.yaml" --profile ui stop
+  stop)   docker compose -f "$ESIGNET_COMPOSE" stop 2>/dev/null || true
+          docker compose -f "$HERE/docker-compose.yaml" --profile ui stop
           docker compose -f "$PBMS_COMPOSE" stop
           docker compose -p "$PLATFORM_PROJECT" -f "$GATE" stop 2>/dev/null || true
           echo "stopped (data kept)" ;;
@@ -508,5 +578,8 @@ case "${1:-start}" in
   import) shift; bulk_import "$@" ;;
   assign) shift; assignment "$@" ;;
   ui)     staff_ui ;;
-  *) echo "usage: $0 [start|stop|status|pbms|seed|seed-master-data|demo-seed|reset-demo [--yes]|test|ui|import ...|assign ...]" >&2; exit 1 ;;
+  esignet) esignet_up ;;
+  esignet-stop) docker compose -f "$ESIGNET_COMPOSE" stop; echo "eSignet stopped (data kept)" ;;
+  esignet-check) shift; esignet_check "$@" ;;
+  *) echo "usage: $0 [start|stop|status|pbms|seed|seed-master-data|demo-seed|reset-demo [--yes]|test|ui|import ...|assign ...|esignet|esignet-stop|esignet-check [ID [who-is-at-the-scanner]]]" >&2; exit 1 ;;
 esac

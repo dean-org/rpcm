@@ -14,4 +14,14 @@
   <menuitem id="menu_rpcms_settings" name="RPCMS Settings" parent="g2p_pbms.menu_g2p_master_data"
             action="action_rpcms_settings" sequence="21"
             groups="g2p_pbms.group_program_super_administration,g2p_pbms.group_program_administration"/>
+  <!-- Biometric authentication at distribution (g2p_beneficiary_authentication):
+       the eSignet provider, and every authentication attempt. -->
+  <menuitem id="menu_rpcms_auth_providers" name="Authentication (eSignet)"
+            parent="g2p_pbms.menu_g2p_master_data"
+            action="g2p_beneficiary_authentication.action_auth_providers" sequence="22"
+            groups="g2p_pbms.group_program_super_administration"/>
+  <menuitem id="menu_rpcms_auth_log" name="Authentication log"
+            parent="g2p_pbms.menu_g2p_master_data"
+            action="g2p_beneficiary_authentication.action_auth_transactions" sequence="23"
+            groups="g2p_pbms.group_program_super_administration,g2p_pbms.group_program_administration,g2p_pbms.group_disbursement_operation"/>
 </odoo>

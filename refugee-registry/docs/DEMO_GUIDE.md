@@ -160,6 +160,9 @@ grep -q '^127.0.0.1[[:space:]]\+keycloak$' /etc/hosts || echo '127.0.0.1 keycloa
 | 18103 | MOCK NGO Bureau | |
 | 18104 | MOCK UGPass | not called: the MoU is out of the flow |
 | 8080 / 18080 | Keycloak | admin console `admin` / `admin` |
+| 18110 | eSignet login page + API | only after `./run.sh esignet` — biometric authentication at distribution |
+| 127.0.0.1:4501 | MOCK biometric scanner (SBI) | `/` — choose who is "at the scanner" |
+| 18112 | MOCK UNHCR BIMS | `/__mock__/log` — why each match passed or failed |
 
 No host port: AWE, Master Data API, MinIO, id-generator, Redis, the registry and PBMS celery workers.
 
@@ -542,6 +545,16 @@ name `2026-11`, start and end → Save → **Activate** → **Assign entitlement
 **Refresh**. The eligible household gets UGX 120,000; the other gets nothing. "RPCMS
 records entitlements. It does not pay: a refugee disbursement list cannot be approved."
 
+**10 · Distribution: biometric authentication and handover (3 min) — PBMS + eSignet.**
+Needs `./run.sh esignet` (once, before the audience arrives). Open
+**http://127.0.0.1:4501/** in another tab and put a household's ProGres ID "at the
+scanner". In the active cycle, press **Authenticate** on that household's row. On the
+eSignet page type the same ID → **Scan and Verify** → **Allow**. Back on the cycle the row
+says **Authenticated** (valid 30 min), with the BIMS reference. Hand over and press
+**Record handover**: **Collected**. Then put someone else at the scanner and try another
+household: *Biometric authentication failed*. Full detail:
+`docs/kt/13-biometric-distribution-esignet.md`.
+
 **Close:** PRG-2026-001 shows the finished state.
 
 ### Bulk household import from a CSV
@@ -761,6 +774,9 @@ writes also `changeRequest:create`.
 | **OpenG2P PBMS 4.0.0-rc.22** | **REAL** — programmes, agencies, rules, cycles, eligibility and entitlement computation; RPCMS screens are an addon inside it |
 | **OpenG2P registry 1.2.2** | **REAL** — registers, intake forms, AWE approvals, change requests, Master Data, Keycloak |
 | UNHCR ProGres v4 | MOCK — authentication only (Yes/No, reference, time) |
+| **MOSIP eSignet 1.8.0** | **REAL** (`./run.sh esignet`) — the biometric login at distribution, with MOSIP's own mock plugin |
+| UNHCR BIMS | MOCK — biometric match behind eSignet; FICTIONAL templates; returns match + reference only |
+| Biometric scanner (SBI) | MOCK — the operator chooses who is "at the scanner"; nothing is captured |
 | URSB | MOCK — company registration check |
 | NGO Bureau | MOCK — permit check and expiry |
 | UGPass | not used — the MoU is out of the flow (paused, code kept) |
@@ -796,8 +812,13 @@ writes also `changeRequest:create`.
   household and disability registers; they were removed from this fork, with their
   models, views and Registry Models menus. Nothing in RPCMS could use them, and a
   programme pointed at one would have had no data behind it.
-* **Assigning an entitlement does not write the assistance ledger.** Recording the actual
-  handover is a separate step.
+* **Assigning an entitlement does not write the assistance ledger, and neither does a
+  handover recorded in PBMS** (3 Dec 2026). **Record handover** marks the PBMS entitlement
+  *Collected* only: the AMP *delivered* figure and the cross-partner duplicate rule read
+  the registry's ledger, which PBMS does not write. Open decision — see
+  `docs/kt/13-biometric-distribution-esignet.md`.
+* **Biometric authentication is mocked behind a real eSignet.** BIMS and the scanner are
+  mocks; captures are not encrypted; the 30-minute validity is a placeholder.
 * **Upstream PBMS bug fixed only in our fork:** `pbms-connectors`' `_combine_db` failed for
   any programme with three or more eligibility rules. Fixed in `../rpcms-pbms` with a test;
   worth reporting to OpenG2P.

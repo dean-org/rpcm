@@ -23,13 +23,39 @@
     <field name="name">g2p.refugee.entitlement.tree</field>
     <field name="model">g2p.refugee.entitlement</field>
     <field name="arch" type="xml">
-      <tree string="Entitlements" create="0" edit="0" delete="0" decoration-muted="state == 'superseded'">
+      <!-- Distribution happens here: Authenticate sends the officer's browser to
+           eSignet (fingerprint / face, matched against the household's ProGres
+           ID); Record handover then marks the entitlement Collected. -->
+      <tree string="Entitlements" create="0" edit="0" delete="0"
+            decoration-muted="distribution_status == 'superseded'"
+            decoration-success="distribution_status == 'collected'">
         <field name="household_ref"/>
         <field name="location"/>
         <field name="partner_ref"/>
         <field name="benefit_type"/>
         <field name="amount" sum="Total"/>
-        <field name="state" widget="badge" decoration-success="state == 'assigned'"/>
+        <field name="state" column_invisible="1"/>
+        <field name="cycle_state" column_invisible="1"/>
+        <field name="collected" column_invisible="1"/>
+        <field name="distribution_status" widget="badge"
+               decoration-muted="distribution_status in ('not_authenticated', 'superseded')"
+               decoration-info="distribution_status == 'authenticated'"
+               decoration-warning="distribution_status == 'expired'"
+               decoration-success="distribution_status == 'collected'"/>
+        <field name="beneficiary_auth_expires_at" string="Valid until" optional="show"
+               invisible="distribution_status != 'authenticated'"/>
+        <button name="action_rpcms_authenticate" type="object" string="Authenticate"
+                icon="fa-id-card" class="btn-link"
+                invisible="cycle_state != 'active' or distribution_status not in ('not_authenticated', 'expired')"
+                groups="g2p_pbms.group_disbursement_operation,g2p_pbms.group_program_administration,g2p_pbms.group_program_super_administration"/>
+        <button name="action_rpcms_record_handover" type="object" string="Record handover"
+                icon="fa-check" class="btn-primary"
+                invisible="cycle_state != 'active' or distribution_status != 'authenticated'"
+                confirm="Hand the assistance over to this household now and record it as collected?"
+                groups="g2p_pbms.group_disbursement_operation,g2p_pbms.group_program_administration,g2p_pbms.group_program_super_administration"/>
+        <field name="beneficiary_auth_reference" string="Authentication" optional="show"/>
+        <field name="collected_at" optional="show"/>
+        <field name="collected_by_id" optional="hide"/>
         <field name="assigned_at" optional="hide"/>
       </tree>
     </field>

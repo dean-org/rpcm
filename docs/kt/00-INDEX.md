@@ -22,13 +22,14 @@ celery container"*, that is where its log lines are.
 | 03 | [Databases](03-databases.md) | Both Postgres servers, every database, every RPCMS table, the three-table register pattern |
 | 04 | [Registry extension — module by module](04-registry-extension.md) | Every file in `refugee-extension/` and **how the platform finds it by name** |
 | 05 | [Registry — execution traces](05-registry-traces.md) | Boot, partner registration, approval, ingest, MoU signing, household registration, bulk import, **assigning households to a partner and a programme** — step by step |
-| 06 | [PBMS — module by module](06-pbms.md) | Our PBMS fork: four Odoo addons, the registry adapter, the images |
+| 06 | [PBMS — module by module](06-pbms.md) | Our PBMS fork: five Odoo addons (the fifth, `g2p_beneficiary_authentication`, is in 13), the registry adapter, the images |
 | 07 | [PBMS — execution traces](07-pbms-traces.md) | AMP commitments, programme creation, partner linking, eligibility, cycles, entitlements, what was delivered — step by step |
 | 08 | [How the registry and PBMS are connected](08-registry-pbms-integration.md) | Every cross-system read and write, with the env var and the file that does it |
 | 09 | [The staff UI overlay](09-staff-ui-overlay.md) | How the RPCMS import screens are built into the platform UI, and the auth chain |
-| 10 | [Mocks](10-mocks.md) | The six mocked external systems, their data files and fault switches |
+| 10 | [Mocks](10-mocks.md) | The six mocked external systems, their data files and fault switches (BIMS and the scanner, behind eSignet, are in 13) |
 | 11 | [Tests, scripts, pins, Helm](11-tests-tooling-pins.md) | What each test guards, every script, version pinning |
 | 12 | [Debugging playbook](12-debugging-playbook.md) | Symptom → where to look; logs; SQL; and **every inconsistency found while writing this** |
+| 13 | [Biometric authentication at distribution](13-biometric-distribution-esignet.md) | eSignet 1.8.0 + MOCK BIMS + MOCK scanner; the reusable OIDC addon; Not authenticated → Authenticated → Collected; the plugin seams |
 
 ## What else exists, and when to read it
 

@@ -26,6 +26,14 @@ class G2PDisbursementCycle(models.Model):
                                            string="Total", digits=(16, 0))
     rpcms_assignment_state = fields.Char(compute="_compute_rpcms_assignment",
                                          string="Assignment")
+    # Distribution: of the households entitled in this cycle, how many have
+    # been authenticated and how many have collected.
+    rpcms_authenticated_count = fields.Integer(compute="_compute_rpcms_distribution",
+                                               string="Authenticated now")
+    rpcms_collected_count = fields.Integer(compute="_compute_rpcms_distribution",
+                                           string="Collected")
+    rpcms_collected_total = fields.Float(compute="_compute_rpcms_distribution",
+                                         string="Collected value", digits=(16, 0))
 
     @api.depends("rpcms_entitlement_ids.amount", "rpcms_entitlement_ids.state")
     def _compute_rpcms_totals(self):
@@ -33,6 +41,15 @@ class G2PDisbursementCycle(models.Model):
             live = rec.rpcms_entitlement_ids.filtered(lambda e: e.state == "assigned")
             rec.rpcms_entitlement_count = len(live)
             rec.rpcms_entitlement_total = sum(live.mapped("amount"))
+
+    def _compute_rpcms_distribution(self):
+        for rec in self:
+            ents = rec.rpcms_entitlement_ids
+            done = ents.filtered("collected")
+            rec.rpcms_collected_count = len(done)
+            rec.rpcms_collected_total = sum(done.mapped("amount"))
+            rec.rpcms_authenticated_count = len(ents.filtered(
+                lambda e: e.distribution_status == "authenticated"))
 
     def _rpcms_latest_list(self):
         self.ensure_one()

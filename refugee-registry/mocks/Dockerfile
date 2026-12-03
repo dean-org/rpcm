@@ -1,4 +1,4 @@
-# RPCMS external-system mocks. ONE image, six services (MOCK_SERVICE selects).
+# RPCMS external-system mocks. ONE image, eight services (MOCK_SERVICE selects).
 # These mocks exist so the demo can show failure as well as success, and so the
 # connector seam is exercised for real. They are NOT any real system.
 FROM python:3.11-slim

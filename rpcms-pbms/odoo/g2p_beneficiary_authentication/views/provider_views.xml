@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+  <record id="view_auth_provider_tree" model="ir.ui.view">
+    <field name="name">g2p.beneficiary.auth.provider.tree</field>
+    <field name="model">g2p.beneficiary.auth.provider</field>
+    <field name="arch" type="xml">
+      <tree string="Authentication providers">
+        <field name="sequence" widget="handle"/>
+        <field name="name"/>
+        <field name="kind"/>
+        <field name="issuer"/>
+        <field name="client_id"/>
+        <field name="acr_values"/>
+        <field name="validity_minutes" string="Valid (min)"/>
+        <field name="active" column_invisible="1"/>
+      </tree>
+    </field>
+  </record>
+
+  <record id="view_auth_provider_form" model="ir.ui.view">
+    <field name="name">g2p.beneficiary.auth.provider.form</field>
+    <field name="model">g2p.beneficiary.auth.provider</field>
+    <field name="arch" type="xml">
+      <form string="Authentication provider">
+        <header>
+          <button name="action_register_client" type="object" string="Register client with eSignet"
+                  class="btn-primary" invisible="kind != 'esignet'" groups="base.group_system"
+                  help="eSignet's development profile only. A production eSignet onboards clients through MOSIP partner management."/>
+          <button name="action_generate_key" type="object" string="Generate new key"
+                  groups="base.group_system"
+                  confirm="A new key makes a new client: it must be registered with the provider again. Continue?"/>
+          <button name="action_fetch_endpoints" type="object" string="Read endpoints from discovery"/>
+        </header>
+        <sheet>
+          <widget name="web_ribbon" title="Archived" bg_color="text-bg-danger" invisible="active"/>
+          <div class="oe_title"><h1><field name="name" placeholder="e.g. eSignet (biometric)"/></h1></div>
+          <group>
+            <group string="Provider">
+              <field name="kind"/>
+              <field name="issuer" placeholder="http://localhost:18110"/>
+              <field name="internal_base_url" placeholder="http://refugee-esignet-ui:3000"/>
+              <field name="active" invisible="1"/>
+              <field name="sequence" invisible="1"/>
+            </group>
+            <group string="What is asked">
+              <field name="acr_values"/>
+              <field name="scope"/>
+              <field name="subject_claim"/>
+              <field name="reference_claim"/>
+              <field name="prompt"/>
+              <field name="ui_locales"/>
+              <field name="validity_minutes"/>
+            </group>
+          </group>
+          <notebook>
+            <page string="Client" name="client">
+              <group>
+                <group>
+                  <field name="client_name"/>
+                  <field name="client_id"/>
+                  <field name="client_id_prefix"/>
+                  <field name="relying_party_id" invisible="kind != 'esignet'"/>
+                  <field name="redirect_uri" placeholder="empty: this server's URL + /g2p_beneficiary_auth/callback"/>
+                  <field name="key_id"/>
+                </group>
+                <group>
+                  <field name="public_jwk" widget="text" readonly="1"/>
+                </group>
+              </group>
+            </page>
+            <page string="Claims" name="claims">
+              <field name="claims" widget="text"/>
+            </page>
+            <page string="Endpoints" name="endpoints">
+              <p class="text-muted">Empty: read from the provider's discovery document
+                (issuer + /.well-known/openid-configuration).</p>
+              <group>
+                <field name="authorization_endpoint"/>
+                <field name="token_endpoint"/>
+                <field name="userinfo_endpoint"/>
+                <field name="jwks_uri"/>
+              </group>
+            </page>
+          </notebook>
+        </sheet>
+      </form>
+    </field>
+  </record>
+
+  <record id="action_auth_providers" model="ir.actions.act_window">
+    <field name="name">Authentication providers</field>
+    <field name="res_model">g2p.beneficiary.auth.provider</field>
+    <field name="view_mode">tree,form</field>
+  </record>
+
+  <menuitem id="menu_beneficiary_auth_root" name="Beneficiary authentication"
+            parent="base.menu_administration" sequence="60" groups="base.group_system"/>
+  <menuitem id="menu_auth_providers" name="Providers" parent="menu_beneficiary_auth_root"
+            action="action_auth_providers" sequence="1"/>
+</odoo>

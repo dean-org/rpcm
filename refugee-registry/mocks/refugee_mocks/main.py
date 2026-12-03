@@ -1,6 +1,6 @@
-"""Entrypoint. One image, six services, selected by MOCK_SERVICE.
+"""Entrypoint. One image, eight services, selected by MOCK_SERVICE.
 
-    MOCK_SERVICE=progres|ursb|ngo-bureau|ugpass|amp|nimes
+    MOCK_SERVICE=progres|ursb|ngo-bureau|ugpass|amp|nimes|bims|sbi
 
 Each runs on its own container and port so a connector points at exactly one
 system, exactly as it would in production.
@@ -10,9 +10,11 @@ import os
 
 from fastapi import FastAPI
 
+from .bims import create_app as create_bims_app
 from .compliance import create_ngo_bureau_app, create_ursb_app
 from .progres import create_app as create_progres_app
 from .reporting import create_amp_app, create_nimes_app
+from .sbi import create_app as create_sbi_app
 from .ugpass import create_app as create_ugpass_app
 
 FACTORIES = {
@@ -22,6 +24,9 @@ FACTORIES = {
     "ugpass": create_ugpass_app,
     "amp": create_amp_app,
     "nimes": create_nimes_app,
+    # Behind eSignet (docker-compose.esignet.yaml), not called by the registry.
+    "bims": create_bims_app,
+    "sbi": create_sbi_app,
 }
 
 

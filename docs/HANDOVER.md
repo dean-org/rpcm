@@ -157,6 +157,13 @@ Resetting: `./run.sh reset-demo` (dry run) / `--yes`. Stale approval tasks only:
 all nine steps, the partner gate, eligibility with rule edits and re-runs
 without duplicates, cycles, entitlements, and the validators.
 
+**Distribution with biometric authentication** (branch `abhay_develop`, 3 Dec
+2026): in an active cycle each entitlement goes Not authenticated →
+Authenticated (fingerprint or face through the **real eSignet 1.8.0**, matched
+by a **MOCK UNHCR BIMS** against the household's ProGres ID) → Collected
+(**Record handover**). Opt-in: `./run.sh esignet`. Verified in a real browser
+against a throwaway PBMS. Everything about it: `docs/kt/13-biometric-distribution-esignet.md`.
+
 Two things were built and then **retired** — do not resurrect them without
 reading why:
 
@@ -322,10 +329,13 @@ US-format dates on date inputs.
   added at the client's request. It reverses decision **D18**. It is captured by
   the partner and never copied from ProGres, but holding it is a consent
   question for OPM and UNHCR. **Fictional data only until that is settled.**
-* Assigning an entitlement does **not** write the assistance ledger. Recording
-  the actual handover is a separate, unbuilt step. The ledger, its duplicate
-  constraint and the referral flow exist and are tested, but nothing in the
-  9-step flow writes to them yet.
+* Assigning an entitlement does **not** write the assistance ledger, and neither
+  does **Record handover** (3 Dec 2026): it marks the PBMS entitlement
+  *Collected* only, so the AMP *delivered* figure and the cross-partner
+  duplicate rule do not see it. Writing the ledger needs a registry endpoint
+  PBMS can call (PBMS only reads the registry today) - an open decision. The
+  ledger, its duplicate constraint and the referral flow exist and are tested,
+  but nothing in the 9-step flow writes to them yet.
 * The partner dropdown on the household form is not filtered by programme (the
   platform's code-list widget cannot cascade from another list); the server
   refuses a partner that is not linked.
@@ -373,6 +383,15 @@ US-format dates on date inputs.
 ## 7. Gotchas that cost real time
 
 These are not obvious and each one cost hours.
+
+**eSignet / biometrics** (details in `docs/kt/13-biometric-distribution-esignet.md`)
+
+* The MOCK scanner must run under `uvicorn --http h11`, and its CORS must name
+  the SBI verbs: otherwise eSignet's page finds no device, with no clear error.
+* eSignet's CSRF header takes the masked token from the body of
+  `/v1/esignet/csrf/token`, not the cookie. eSignet signs with PS256.
+* `refugee-esignet_esignet_pgdata` and `refugee-esignet_esignet_keystore` go
+  together: the keystore unlocks the keys stored in the database.
 
 **Registry / platform**
 

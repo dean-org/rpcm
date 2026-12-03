@@ -20,17 +20,23 @@ Refugee programmes for RPCMS (Uganda OPM), on the refugee_household register.
 * Disbursement cycles: Draft -> Active -> Closed
 * Per-household eligibility results with the reason for each rule, and the
   entitlements PBMS computed per cycle
+* Distribution: each entitlement is Not authenticated -> Authenticated (the
+  refugee's fingerprint or face, through eSignet, matched against the
+  household's ProGres ID; valid for a set time) -> Collected (handover
+  recorded with who, when and the authentication reference). Built on the
+  reusable g2p_beneficiary_authentication addon
 
 RPCMS records assistance and makes no payments: disbursement lists of refugee
 programmes are never meant to be approved for disbursement.
 """,
     "category": "G2P",
     "license": "LGPL-3",
-    "depends": ["g2p_pbms", "g2p_registry_type_addon"],
+    "depends": ["g2p_pbms", "g2p_registry_type_addon", "g2p_beneficiary_authentication"],
     "external_dependencies": {"python": ["psycopg2"]},
     "data": [
         "security/ir.model.access.csv",
         "data/amp_sequence.xml",
+        "data/auth_provider.xml",
         "wizards/link_partner_wizard_view.xml",
         "wizards/settings_wizard_view.xml",
         "views/amp_record_view.xml",

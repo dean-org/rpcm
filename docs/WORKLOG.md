@@ -2789,3 +2789,60 @@ containers, volumes, images and row counts were unchanged.
 
 **Not tested:** downloading every image on a machine with an empty Docker cache
 (not enough free disk here), and Windows or macOS.
+
+## 3 December 2026 — biometric authentication at distribution (eSignet)
+
+**Asked:** after eligibility, show entitled households as *not authenticated*; a
+button sends the officer to eSignet, the refugee is authenticated by fingerprint
+or face against mock biometric data matching the ProGres data, and the
+entitlement is then recorded as handed over. Configurable, as a plugin, so other
+projects and other identity systems can reuse it.
+
+**Feasibility, settled first.** eSignet can do biometric login (SBI devices, ACR
+`mosip:idp:acr:biometrics`), but it does not match biometrics itself: an
+authenticator plugin asks an identity system. For UNHCR that means BIMS, which
+has no public API for third parties today. So: the **real eSignet 1.8.0** with
+MOSIP's own mock plugin, pointed at **our own mock BIMS** that does real template
+matching (MOSIP's mock identity system accepts any biometric), and a **mock SBI
+scanner**. Swapping in UNHCR later is a plugin and URL change in eSignet only.
+
+**Where:** PBMS, not the registry. The registry's upstream registrant
+authentication is built for 730-day KYC re-verification and stores claims; a
+handover needs a minutes-long proof on the cycle screen, and PBMS only reads the
+registry.
+
+**Built:**
+* `rpcms-pbms/odoo/g2p_beneficiary_authentication/` — a generic addon: OIDC
+  provider (private_key_jwt, PKCE, ACR, claims, subject claim, validity),
+  authentication log, callback, and a mixin any model can inherit.
+* `g2p_refugee_programme` — entitlement statuses Not authenticated /
+  Authenticated / Authentication expired / Collected / Superseded,
+  **Authenticate** and **Record handover** on each row, distribution counters
+  on the cycle. A re-assignment never changes or supersedes a collected
+  entitlement.
+* `refugee-registry/docker-compose.esignet.yaml`, `./run.sh esignet`,
+  `esignet-stop`, `esignet-check`; mocks `bims` and `sbi`;
+  `mocks/data/bims_biometrics.json` (fictional, one per ProGres ID).
+* `docs/kt/13-biometric-distribution-esignet.md`.
+
+**Bugs found only by running it for real** (the unit tests could not see them):
+uvicorn's default parser rejects the SBI verbs (`--http h11`); Starlette's CORS
+`*` leaves the SBI verbs out; eSignet wants the masked CSRF token; eSignet signs
+with PS256.
+
+**How it was tested:** eSignet ran as its own compose project. PBMS was **not**
+installed into the live database: the new image was built under another tag and
+run against a throwaway database, attached to eSignet's network only, with the
+registry DSNs pointed nowhere. Then, in a real headless Chrome: PBMS login →
+Authenticate → eSignet page discovered the mock scanner → Scan and Verify →
+Allow → back in PBMS as Authenticated (reference `BIMS-AUTH-…`) → Record
+handover → Collected. Refused as they should be: a different person at the
+scanner, an unknown person, the inactive ProGres record, and an officer typing
+and scanning a different valid refugee (eSignet accepts; PBMS refuses the
+mismatch). Tests: registry 293 passed, 6 skipped (18 new); PBMS static 41
+passed; Odoo 32 passed (new).
+
+**Not done:** the national assistance ledger is not written by a handover (open
+decision: PBMS only reads the registry); the live PBMS has not been upgraded
+(`./run.sh pbms`, then `./run.sh esignet`); proxy collection, offline
+distribution and the real validity window are undecided.

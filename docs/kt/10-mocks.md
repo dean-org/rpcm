@@ -8,7 +8,10 @@ and so the connector code (`ext/connectors/http.py`) is exercised over real HTTP
 
 `refugee-registry/mocks/` builds **one** image, `refugee-mocks:local`
 (`python:3.11-slim`, pinned `fastapi`, `uvicorn`, `pydantic`, `cryptography`).
-`MOCK_SERVICE` picks which app `refugee_mocks/main.py` builds:
+`MOCK_SERVICE` picks which app `refugee_mocks/main.py` builds. Two more,
+`bims` (UNHCR BIMS biometric matching) and `sbi` (the biometric scanner), run
+behind eSignet in `docker-compose.esignet.yaml` and are described in
+[13](13-biometric-distribution-esignet.md):
 
 | Container | `MOCK_SERVICE` | Host port | App factory | Endpoints the registry calls |
 |---|---|---|---|---|

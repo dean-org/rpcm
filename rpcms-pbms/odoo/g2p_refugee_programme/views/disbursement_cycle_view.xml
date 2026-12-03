@@ -25,6 +25,21 @@
             <field name="rpcms_entitlement_total"/>
           </group>
         </group>
+        <group string="Distribution" invisible="not is_refugee_cycle or rpcms_state == 'draft'">
+          <group>
+            <field name="rpcms_authenticated_count"/>
+            <field name="rpcms_collected_count"/>
+          </group>
+          <group>
+            <field name="rpcms_collected_total"/>
+          </group>
+          <div colspan="2" class="text-muted">
+            The refugee comes to the office: press <strong>Authenticate</strong> on their row
+            (fingerprint or face through eSignet, matched against the household's ProGres ID),
+            hand the assistance over, then press <strong>Record handover</strong>. RPCMS records
+            the handover; it makes no payment.
+          </div>
+        </group>
         <field name="rpcms_entitlement_ids" readonly="1" invisible="not is_refugee_cycle"
                context="{'tree_view_ref': 'g2p_refugee_programme.view_rpcms_entitlement_tree'}"/>
       </xpath>

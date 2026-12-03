@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+  <!-- The eSignet that authenticates refugees at distribution: the one
+       docker-compose.esignet.yaml runs (./run.sh esignet), whose identity
+       system is the MOCK UNHCR BIMS. noupdate: an administrator's changes
+       (another eSignet, another validity) survive upgrades. The key and the
+       client id are generated on first use and registered by ./run.sh esignet. -->
+  <data noupdate="1">
+    <record id="rpcms_esignet_provider" model="g2p.beneficiary.auth.provider">
+      <field name="name">eSignet - biometric (UNHCR BIMS, MOCK)</field>
+      <field name="kind">esignet</field>
+      <field name="issuer">http://localhost:18110</field>
+      <field name="internal_base_url">http://refugee-esignet-ui:3000</field>
+      <field name="client_name">RPCMS distribution (PBMS)</field>
+      <field name="client_id_prefix">rpcms-pbms</field>
+      <field name="relying_party_id">rpcms</field>
+      <field name="acr_values">mosip:idp:acr:biometrics</field>
+      <field name="subject_claim">individual_id</field>
+      <field name="reference_claim">auth_reference</field>
+      <field name="prompt">login</field>
+      <field name="validity_minutes">30</field>
+      <field name="redirect_uri">http://localhost:18069/g2p_beneficiary_auth/callback</field>
+    </record>
+  </data>
+</odoo>

@@ -1,0 +1,141 @@
+# MOSIP eSignet 1.8.0 for biometric authentication at distribution.
+#
+#   ./run.sh esignet         start it and register PBMS as an eSignet client
+#   ./run.sh esignet-stop    stop it (data kept)
+#
+#   eSignet login page   http://localhost:18110        (the browser is sent here)
+#   MOCK scanner         http://127.0.0.1:4501/        choose who is "at the scanner"
+#   MOCK BIMS            http://localhost:18112/docs   match log: /__mock__/log
+#
+# THE CHAIN
+#   PBMS (Odoo) --OIDC--> eSignet --esignet-mock-plugin--> MOCK BIMS
+#                            ^
+#   officer's browser: eSignet's page <--SBI 0.9.5--> MOCK scanner (127.0.0.1:4501)
+#
+# eSignet and its login page are the REAL MOSIP images, unmodified. Only the
+# identity system behind them (BIMS) and the scanner are mocks. eSignet's own
+# mock plugin is pointed at our BIMS by MOSIP_ESIGNET_MOCK_DOMAIN_URL: a real
+# deployment replaces that plugin and URL with UNHCR's, and nothing in PBMS
+# changes. All biometric data is FICTIONAL (mocks/data/bims_biometrics.json).
+#
+# WHY A SEPARATE PROJECT: about 1 GB of memory that only the distribution step
+# needs, so `./run.sh` does not start it. PBMS works without it; only the
+# "Authenticate" button needs it.
+
+name: refugee-esignet
+
+networks:
+  esignet: {}
+  platform:
+    name: ${PLATFORM_NETWORK:-func-gate-rp_default}
+    external: true
+
+services:
+  esignet-postgres:
+    image: postgres:16-alpine
+    container_name: refugee-esignet-postgres
+    restart: unless-stopped
+    networks: [esignet]
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    volumes:
+      - esignet_pgdata:/var/lib/postgresql/data
+      - ./docker/esignet/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d mosip_esignet"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  esignet-redis:
+    image: redis:7-alpine
+    container_name: refugee-esignet-redis
+    restart: unless-stopped
+    networks: [esignet]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # The identity system eSignet asks: does this capture match this ID?
+  mock-bims:
+    image: refugee-mocks:local
+    build: {context: ./mocks, dockerfile: Dockerfile}
+    container_name: refugee-mock-bims
+    restart: unless-stopped
+    networks: [esignet]
+    environment: {MOCK_SERVICE: bims}
+    ports: ["18112:8000"]
+
+  # The "scanner" the officer's browser talks to. It must be on 127.0.0.1:4501:
+  # eSignet's page looks for a device on the officer's own machine.
+  mock-sbi:
+    image: refugee-mocks:local
+    container_name: refugee-mock-sbi
+    restart: unless-stopped
+    networks: [esignet]
+    environment: {MOCK_SERVICE: sbi, SBI_PORT: "4501"}
+    # h11, not the default httptools parser: httptools rejects the SBI verbs
+    # (MOSIPDISC, MOSIPDINFO, CAPTURE) as "Invalid HTTP request" before the app
+    # ever sees them.
+    command: ["uvicorn", "refugee_mocks.main:app", "--host", "0.0.0.0", "--port", "8000", "--http", "h11"]
+    ports: ["127.0.0.1:4501:8000"]
+
+  esignet:
+    image: mosipid/esignet-with-plugins:1.8.0
+    container_name: refugee-esignet
+    restart: unless-stopped
+    # As in MOSIP's own compose: the start script installs the HSM client as root.
+    user: root
+    networks: [esignet]
+    depends_on:
+      esignet-postgres: {condition: service_healthy}
+      esignet-redis: {condition: service_healthy}
+      mock-bims: {condition: service_started}
+    environment:
+      container_user: mosip
+      active_profile_env: default,local
+      plugin_name_env: esignet-mock-plugin.jar
+      JAVA_TOOL_OPTIONS: -Xms256m -Xmx1g
+      # The public origin: issuer, authorize, token and user-info URLs all use it.
+      MOSIP_ESIGNET_DOMAIN_URL: http://localhost:18110
+      MOSIP_ESIGNET_DATABASE_URL: jdbc:postgresql://esignet-postgres:5432/mosip_esignet?currentSchema=esignet
+      MOSIP_ESIGNET_DATABASE_USERNAME: postgres
+      MOSIP_ESIGNET_DATABASE_PASSWORD: postgres
+      # THE PLUGIN SEAM: eSignet's mock plugin, pointed at our mock BIMS.
+      MOSIP_ESIGNET_MOCK_DOMAIN_URL: http://refugee-mock-bims:8000
+      MOSIP_ESIGNET_INTEGRATION_KEY_BINDER: MockKeyBindingWrapperService
+      # Keep the key store across container re-creation: eSignet's signing keys
+      # live in its database, encrypted under this file.
+      MOSIP_KERNEL_KEYMANAGER_HSM_CONFIG_PATH: /home/mosip/keystore/esignet_local.p12
+      SPRING_CACHE_TYPE: redis
+      SPRING_DATA_REDIS_HOST: refugee-esignet-redis
+      SPRING_DATA_REDIS_PASSWORD: ""
+      KAFKA_ENABLED: "false"
+      SPRING_AUTOCONFIGURE_EXCLUDE: org.springframework.boot.autoconfigure.kafka.KafkaAutoConfiguration
+    volumes:
+      - esignet_keystore:/home/mosip/keystore
+
+  esignet-ui:
+    image: mosipid/oidc-ui:1.8.0
+    container_name: refugee-esignet-ui
+    restart: unless-stopped
+    user: root
+    # On the platform network too: PBMS's Odoo calls the token and user-info
+    # endpoints server-to-server, as http://refugee-esignet-ui:3000.
+    networks:
+      esignet: {}
+      platform: {aliases: [refugee-esignet-ui]}
+    depends_on: [esignet]
+    environment:
+      container_user: mosip
+      DEFAULT_WELLKNOWN: "%5B%7B%22name%22%3A%22OpenID%20Configuration%22%2C%22value%22%3A%22%2F.well-known%2Fopenid-configuration%22%7D%2C%7B%22name%22%3A%22Jwks%20Json%22%2C%22value%22%3A%22%2F.well-known%2Fjwks.json%22%7D%5D"
+    volumes:
+      - ./docker/esignet/nginx.conf:/etc/nginx/nginx.conf:ro
+    ports: ["18110:3000"]
+
+volumes:
+  esignet_pgdata: {}
+  esignet_keystore: {}

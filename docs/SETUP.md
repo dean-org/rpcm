@@ -53,6 +53,10 @@ sudo usermod -aG docker $USER
 `3000`, `8080`, `15432`, `15433`, `18069`, `18070`, `18080`–`18083`,
 `18090`–`18093`, `18101`–`18104`
 
+Only for `./run.sh esignet` (biometric authentication at distribution):
+`18110`, `18112` and `4501` (on 127.0.0.1). eSignet needs about 1 GB more memory
+and 700 MB of images.
+
 ---
 
 ## 2. First run
@@ -140,11 +144,18 @@ After `demo-seed` you should find:
 Run the tests:
 
 ```bash
-./run.sh test                    # registry: 275 passed, 6 skipped
+./run.sh test                    # registry: 293 passed, 6 skipped
 
 cd ../rpcms-pbms                 # PBMS: 41 passed
 docker run --rm -v "$PWD:/w:ro" -w /w --entrypoint sh refugee-pbms-celery:local \
   -c 'pip install -q pytest pyyaml && python -m pytest test -q -p no:cacheprovider'
+
+# PBMS addons, inside Odoo (32 tests: the eSignet callback's checks and the
+# distribution rules). Each test rolls back; -u is the same upgrade ./run.sh pbms does.
+docker exec refugee-pbms-odoo odoo -c /etc/odoo/odoo.conf -d pbms --no-http --workers 0 \
+  --max-cron-threads 0 --stop-after-init --test-enable \
+  -u g2p_beneficiary_authentication,g2p_refugee_programme \
+  --test-tags /g2p_beneficiary_authentication,/g2p_refugee_programme 2>&1 | grep tests.result
 ```
 
 ---
@@ -163,6 +174,9 @@ Run these from `refugee-registry/`.
 | `./run.sh seed` | Apply changed forms and sections |
 | `./run.sh test` | Run the registry tests |
 | `./run.sh reset-demo` | Show what a demo reset would remove. Add `--yes` to do it |
+| `./run.sh esignet` | Start eSignet + MOCK BIMS + MOCK scanner and register PBMS with it (not started by `./run.sh`) |
+| `./run.sh esignet-check` | One biometric login through eSignet, without a browser |
+| `./run.sh esignet-stop` | Stop eSignet. Data is kept |
 
 ### After changing code
 
@@ -175,7 +189,8 @@ The code is **copied into the images**, so an edit does nothing until you rebuil
 | `refugee-registry/ui/` | `./run.sh ui` |
 | `rpcms-pbms/odoo/` (PBMS addons) | `./run.sh pbms` |
 | `rpcms-pbms/extensions/` (registry adapter) | `./run.sh pbms` |
-| `refugee-registry/mocks/` | `./run.sh` |
+| `refugee-registry/mocks/` | `./run.sh` (and `./run.sh esignet` for BIMS and the scanner) |
+| `mocks/data/progres_individuals.json` (IDs added) | `python3 scripts/make_mock_biometrics.py`, then the above |
 | `refugee-registry/seed/master_data.sql` | `./run.sh seed-master-data`, then `./run.sh pbms` |
 
 ---
@@ -185,7 +200,9 @@ The code is **copied into the images**, so an edit does nothing until you rebuil
 The databases live in Docker volumes on your machine. They are not in Git, and
 there is no other copy.
 
-- **Never run `docker volume prune`.** It can delete the databases.
+- **Never run `docker volume prune`.** It can delete the databases. eSignet's
+  two volumes (`refugee-esignet_esignet_pgdata`, `refugee-esignet_esignet_keystore`)
+  belong together: losing only the keystore leaves eSignet's keys unreadable.
 - **Never run OpenG2P's `run-compose-gate.sh` yourself.** It begins by deleting
   the platform's volumes. `run.sh` calls it only the first time.
 - To stop, use `./run.sh stop`, not `docker compose down`. If the platform's
