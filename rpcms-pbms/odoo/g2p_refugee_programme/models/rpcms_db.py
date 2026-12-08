@@ -112,6 +112,17 @@ def registry_partners():
     return out
 
 
+def partner_area_code(p) -> str:
+    """Where a partner works: the lowest level it recorded (zone, settlement,
+    district, then region). The registry's assignment screens use the same
+    place (geo_lowest_level_value_id) and give it only households inside it."""
+    for key in ("operating_zones", "operating_settlements",
+                "operating_districts", "operating_region"):
+        if p and p.get(key):
+            return p[key]
+    return ""
+
+
 # THE MoU IS OUT OF THE FLOW (25 Nov 2026, client decision): RPCMS cannot hold
 # a signed MoU, so linking no longer requires one. The check stays; flip this
 # to True to bring it back. The registry has the same switch

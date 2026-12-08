@@ -2789,3 +2789,60 @@ containers, volumes, images and row counts were unchanged.
 
 **Not tested:** downloading every image on a machine with an empty Docker cache
 (not enough free disk here), and Windows or macOS.
+
+## 3 December 2026 — AMP form, Funding dropdown, Link a partner (fixes on `main`)
+
+**Asked:** (1) adding a donor on a new AMP record should not show funding,
+only an AMP record opened after saving; (2) the programme's AMP dropdown showed
+only the reference; (3) *Link partner* failed with "a mandatory field is not
+set … Model: RPCMS partner to link … Field: Wizard (wizard_id)".
+
+**Done** (`rpcms-pbms/odoo/g2p_refugee_programme/`):
+
+* `views/amp_record_view.xml`: *Funding*, *Where this money has gone*, the
+  *Programme* tab and *Open programme* are `invisible="not id"`.
+* `models/amp_record.py`: the record reads "Donor · AMP-UG-2026-00731" and
+  `_rec_names_search` finds it by either. `views/program_view.xml`: the Funding
+  dropdown is `no_create` (its *Create "…"* made a record from the typed text
+  and failed on the required donor).
+* `wizards/link_partner_wizard_view.xml`, two bugs:
+  * Odoo 17's `boolean_toggle` saves its record when clicked (`autosave`
+    defaults to true). Here the record is an unsaved dialog row, so it was
+    created on its own without `wizard_id`. Now `autosave: false`.
+  * With that fixed, the save still dropped every read-only column (the client
+    leaves them out), so a ticked row reached *Link partners* with no partner
+    reference and `linkable=False`, and nothing could be linked. Now
+    `force_save="1"` on them.
+* **Found while testing, older:** `data/amp_sequence.xml` had no `noupdate`, so
+  every module upgrade (`./run.sh pbms`) restarted the AMP counter at 731, and
+  the next new record failed with "That AMP reference already exists". Now
+  `noupdate="1"`; version 17.0.1.0.1 with `migrations/17.0.1.0.1/pre-migrate.py`
+  sets the flag on existing installs (Odoo reads the flag stored on the XMLID,
+  not the file); and `_next_reference()` skips references already in use, so a
+  database whose counter was already reset recovers by itself.
+* `tests/test_amp_and_link.py`: 8 tests.
+
+**Verified** in a throwaway Odoo (image built from this tree, its own Postgres,
+a fake registry table of two fictional partners; the live stack untouched):
+8/8 Odoo tests, PBMS static 41 passed. Real headless Chrome: the new AMP form
+has none of the funding parts and the saved one has them; the dropdown lists
+"Donor · reference" and typing the donor finds it; one click ticks a partner,
+the save carries the row with its reference, and *Link partners* proceeds (it
+then stopped at the benefit check, which the throwaway could not satisfy
+without Master Data). A second upgrade left the counter where it was.
+
+**Then asked:** do not show, at step 5, partners that cannot serve the
+programme's area. **Done:** the *Link a partner* dialog lists a partner only
+if its operating area overlaps the programme's target area, i.e. one is at or
+below the other (`program._rpcms_area_overlaps`; the area is the partner's
+lowest recorded level, `rpcms_db.partner_area_code`, the same place the
+registry's assignment screens use). A partner for all of West Nile is listed
+for a Bidibidi programme, and so is one in a Bidibidi zone; one in South
+Western, one with no area, or one whose area PBMS's location copy does not
+know (Master Data not synced) is not. A note names those left out. Partners
+already linked are always listed. The link's `create()` refuses a
+non-overlapping partner too, so no other path gets one in. The demo seed's
+partners all overlap their programmes (PRT-412900 is all of West Nile;
+PRT-812045 is in Bidibidi). Tests: 12 in `test_amp_and_link.py`, passing in the
+throwaway Odoo; the dialog checked in headless Chrome (2 of 4 fictional
+partners listed, the other 2 named in the note).

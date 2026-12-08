@@ -40,8 +40,11 @@
              read-only as soon as a record is chosen. -->
         <group string="Funding" invisible="not is_refugee_programme">
           <group>
+            <!-- no_create: an AMP record is made in the AMP menu, where its
+                 donor (required) is entered. "Create" here offered to make one
+                 from the typed text alone, which failed on the missing donor. -->
             <field name="rpcms_amp_record_id" required="is_refugee_programme"
-                   options="{'no_create_edit': True}"
+                   options="{'no_create': True}"
                    domain="['&amp;', ('state', '=', 'committed'), '|', ('is_available', '=', True), ('id', '=', rpcms_amp_record_id)]"/>
             <field name="rpcms_donor_name"/>
           </group>

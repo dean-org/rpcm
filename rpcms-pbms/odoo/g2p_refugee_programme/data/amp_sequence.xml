@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<odoo>
+<!-- noupdate (3 Dec 2026): without it every module upgrade wrote
+     number_next=731 back, restarting the counter, and the next AMP record
+     collided with an existing reference ("That AMP reference already exists").
+     Installs made before this carry the old flag on the XMLID; the 17.0.1.0.1
+     migration sets it. -->
+<odoo noupdate="1">
   <!-- The AMP reference is generated, never typed: it cannot be mistyped and
        cannot be duplicated. `%(year)s` is Odoo's own placeholder, so the
        prefix follows the calendar year without anyone maintaining it.

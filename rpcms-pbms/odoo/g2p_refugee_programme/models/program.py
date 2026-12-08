@@ -239,6 +239,28 @@ class G2PProgramDefinition(models.Model):
                     n = 0
             rec.rpcms_household_count = n
 
+    def _rpcms_area_overlaps(self, code):
+        """Could a partner working at `code` ever serve a household under this
+        programme?
+
+        A household must be inside the programme's target area AND inside its
+        partner's operating area (the registry checks both). So the two areas
+        must share some place: one is at or below the other. A partner for all
+        of West Nile overlaps a programme targeting Bidibidi, and so does one
+        working in a zone of Bidibidi; one in South Western does not. A partner
+        with no area, or one this PBMS does not know (Master Data not synced
+        yet), cannot be shown to overlap.
+        """
+        self.ensure_one()
+        targets = self.rpcms_target_location_ids
+        if not code or not targets:
+            return False
+        area = self.env["g2p.refugee.location"].sudo().search([("code", "=", code)], limit=1)
+        if not area:
+            return False
+        return (area.is_within(set(targets.mapped("code")))
+                or any(t.is_within({code}) for t in targets))
+
     def _compute_rpcms_next_step(self):
         for rec in self:
             rec.rpcms_next_step = rec._rpcms_next_step() if rec.is_refugee_programme else False

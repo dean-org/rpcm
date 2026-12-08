@@ -8,22 +8,36 @@
         <field name="program_id" invisible="1"/>
         <p class="text-muted">
           Partners come from the RPCMS registry. Tick the ones to link — only a compliant
-          partner that is not linked yet can be ticked. Each one serves only households
-          inside its own operating area.
+          partner that is not linked yet can be ticked. Only partners whose operating area
+          overlaps this programme's target area
+          (<field name="target_area" readonly="1" class="oe_inline fw-bold"/>) are listed:
+          a partner serves only households inside its own area.
         </p>
+        <div class="alert alert-info py-2" role="status" invisible="not hidden_note">
+          <field name="hidden_note" readonly="1" nolabel="1"/>
+        </div>
         <!-- A LIST, not a dropdown: a selection's options are cached with the
              view, so a partner validated after the dialog was first opened did
              not appear until the page was reloaded. These rows are built fresh
              each time (see default_get). -->
         <field name="line_ids" nolabel="1">
           <tree create="false" delete="false" editable="bottom">
-            <field name="linkable" column_invisible="1"/>
+            <!-- force_save on every read-only column: the client leaves
+                 read-only fields out when it saves, so without it a ticked row
+                 reached "Link partners" with no partner reference and
+                 linkable=False, and nothing could be linked. -->
+            <field name="linkable" column_invisible="1" force_save="1"/>
+            <!-- autosave OFF: Odoo 17's toggle saves its row the moment it
+                 is clicked. A row of an unsaved dialog then reaches the server
+                 on its own, without its wizard_id, and the create fails
+                 ("a mandatory field is not set ... Field: Wizard"). The rows
+                 are saved with the dialog when "Link partners" is pressed. -->
             <field name="selected" string=" " widget="boolean_toggle"
-                   readonly="not linkable"/>
-            <field name="name" readonly="1"/>
-            <field name="partner_ref" string="Reference" readonly="1"/>
-            <field name="operating_area" readonly="1"/>
-            <field name="status" readonly="1" widget="badge"
+                   options="{'autosave': false}" readonly="not linkable"/>
+            <field name="name" force_save="1" readonly="1"/>
+            <field name="partner_ref" force_save="1" string="Reference" readonly="1"/>
+            <field name="operating_area" force_save="1" readonly="1"/>
+            <field name="status" force_save="1" readonly="1" widget="badge"
                    decoration-success="status == 'compliant'"
                    decoration-muted="status == 'linked'"
                    decoration-warning="status == 'not_compliant'"/>

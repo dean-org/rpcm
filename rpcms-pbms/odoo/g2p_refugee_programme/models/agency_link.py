@@ -5,6 +5,7 @@ from .program import _notify
 
 from .rpcms_db import (
     count_partner_programme_households,
+    partner_area_code,
     partner_blockers,
     registry_partners,
 )
@@ -14,7 +15,8 @@ class G2PAgencyProgramBenefitCodes(models.Model):
     """Step 5 gate: a partner goes on a refugee programme only if the RPCMS
     registry says it may operate - VALIDATED by OPM, compliant (a signed MoU is
     no longer required: MOU_REQUIRED in rpcms_db.py),
-    permit current. Enforced on create, so every path into PBMS is covered,
+    permit current, and working somewhere that overlaps the programme's target
+    area (3 Dec 2026). Enforced on create, so every path into PBMS is covered,
     not just the Link partner button."""
 
     _inherit = "g2p.agency.program.benefit.codes"
@@ -44,7 +46,16 @@ class G2PAgencyProgramBenefitCodes(models.Model):
             agency = self.env["g2p.agency"].browse(vals.get("agency_id"))
             if partners is None:
                 partners = registry_partners()
-            blockers = partner_blockers(partners.get(agency.agency_mnemonic or ""))
+            partner = partners.get(agency.agency_mnemonic or "")
+            blockers = partner_blockers(partner)
+            # Outside the target area it could never be given a household
+            # under this programme (the link dialog does not offer it either).
+            if partner and program.rpcms_target_location_ids \
+                    and not program._rpcms_area_overlaps(partner_area_code(partner)):
+                blockers.append(
+                    "it works outside the programme's target area ("
+                    + ", ".join(program.rpcms_target_location_ids.mapped("complete_name"))
+                    + "), so it could never be given a household under it")
             if blockers:
                 raise UserError(f"{agency.name} ({agency.agency_mnemonic}) cannot be linked to "
                                 f"{program.program_mnemonic}: {'; '.join(blockers)}.")

@@ -34,7 +34,7 @@
           <button name="action_close" type="object" string="Close" class="btn-secondary"
                   invisible="state == 'closed'"/>
           <button name="action_open_programme" type="object" string="Open programme"
-                  class="btn-secondary" invisible="is_available"/>
+                  class="btn-secondary" invisible="not id or is_available"/>
           <field name="state" widget="statusbar" statusbar_visible="draft,committed,closed"/>
         </header>
         <sheet>
@@ -52,7 +52,9 @@
             <group>
               <!-- `state` is NOT repeated here: it is the statusbar in the
                    header, and one field appears once in a form. -->
-              <field name="programme_id" readonly="1"
+              <!-- Funding and everything below it describe what has become of
+                   a SAVED commitment, so a new record does not show them. -->
+              <field name="programme_id" readonly="1" invisible="not id"
                      placeholder="— not drawn on by any programme yet"/>
             </group>
             <div colspan="2" class="text-muted">
@@ -65,7 +67,7 @@
           <!-- Nothing in this group is entered by a person. Assigned comes from
                PBMS's own entitlements; delivered comes from the registry's
                shared assistance ledger. -->
-          <group string="Where this money has gone">
+          <group string="Where this money has gone" invisible="not id">
             <!-- The commitment itself is NOT repeated here. The web client keeps
                  one entry per field name in a form, so a second readonly="1"
                  node would make the editable one above readonly too. -->
@@ -89,7 +91,7 @@
           </group>
 
           <notebook>
-            <page string="Programme" name="amp_programme">
+            <page string="Programme" name="amp_programme" invisible="not id">
               <field name="programme_ids" nolabel="1" readonly="1">
                 <tree>
                   <field name="program_mnemonic" string="Programme code"/>

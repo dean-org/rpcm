@@ -1,7 +1,7 @@
 # ruff: noqa: B018
 {
     "name": "RPCMS Refugee Programmes",
-    "version": "17.0.1.0.0",
+    "version": "17.0.1.0.1",
     "summary": "Refugee programmes on PBMS: targeting, rule builder, partner gate, cycles, results",
     "description": """
 Refugee programmes for RPCMS (Uganda OPM), on the refugee_household register.

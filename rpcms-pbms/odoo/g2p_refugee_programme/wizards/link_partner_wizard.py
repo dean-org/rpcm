@@ -13,6 +13,15 @@ WHY THIS IS A LIST AND NOT A DROPDOWN (25 Nov 2026)
   that moment. It also means several partners can be linked in one go, and
   each row can carry its own status.
 
+ONLY PARTNERS THAT CAN SERVE THE PROGRAMME'S AREA (3 Dec 2026)
+  A partner is listed only if its operating area overlaps the programme's
+  target area - one is at or below the other (program._rpcms_area_overlaps).
+  Any other partner could be linked but never given a household: the registry
+  gives a partner only households inside its own area, and a programme only
+  households inside its target area. Partners left out are named in a note at
+  the top rather than disappearing without a word. Already-linked partners are
+  always listed. The link's own create() makes the same check.
+
 WHAT THE STATUS SAYS
   `Compliant`, `Not compliant`, or `Already linked` - and nothing else. The
   reasons a partner is not compliant are the registry's business and are on the
@@ -24,7 +33,7 @@ from odoo import api, fields, models
 from odoo.exceptions import UserError
 
 from ..models.program import _notify
-from ..models.rpcms_db import partner_blockers, registry_partners
+from ..models.rpcms_db import partner_area_code, partner_blockers, registry_partners
 
 
 class G2PRefugeeLinkPartnerWizardLine(models.TransientModel):
@@ -53,6 +62,8 @@ class G2PRefugeeLinkPartnerWizard(models.TransientModel):
     program_id = fields.Many2one("g2p.program.definition", required=True, readonly=True)
     line_ids = fields.One2many("g2p.refugee.link.partner.wizard.line", "wizard_id",
                                string="Partners")
+    target_area = fields.Char(readonly=True)
+    hidden_note = fields.Char(readonly=True)
 
     @api.model
     def default_get(self, fields_list):
@@ -65,37 +76,50 @@ class G2PRefugeeLinkPartnerWizard(models.TransientModel):
         # Codes mean nothing on screen: resolve them against PBMS's mirror of
         # the Master Data hierarchy, which is where every other screen gets its
         # place names.
-        codes = [self._area_code(p) for p in partners.values()]
+        codes = [partner_area_code(p) for p in partners.values()]
         places = {
             loc.code: loc.complete_name
             for loc in self.env["g2p.refugee.location"].sudo().search(
                 [("code", "in", [c for c in codes if c])])
         }
-        lines = []
+        lines, hidden = [], []
         for ref, partner in partners.items():
             is_linked = ref in linked
+            area = partner_area_code(partner)
+            name = partner["name"] or ref
+            if not is_linked and not program._rpcms_area_overlaps(area):
+                hidden.append(name)
+                continue
             blockers = partner_blockers(partner)
             lines.append((0, 0, {
                 "partner_ref": ref,
-                "name": partner["name"] or ref,
-                "operating_area": places.get(self._area_code(partner))
-                                  or self._area_code(partner) or "",
+                "name": name,
+                "operating_area": places.get(area) or area or "",
                 "status": ("linked" if is_linked
                            else "compliant" if not blockers else "not_compliant"),
                 "linkable": not is_linked and not blockers,
             }))
         values["line_ids"] = lines
+        values["target_area"] = ", ".join(
+            program.rpcms_target_location_ids.mapped("complete_name"))
+        values["hidden_note"] = self._hidden_note(hidden)
         return values
 
     @staticmethod
-    def _area_code(partner) -> str:
-        """Where the partner works, at the lowest level it recorded. A partner
-        may only be given households inside it, so it belongs beside the name."""
-        for key in ("operating_zones", "operating_settlements",
-                    "operating_districts", "operating_region"):
-            if partner.get(key):
-                return partner[key]
-        return ""
+    def _hidden_note(names, shown=5):
+        """Who is not listed, so a missing partner is not a mystery."""
+        if not names:
+            return False
+        names = sorted(names)
+        listed = ", ".join(names[:shown])
+        if len(names) > shown:
+            listed += f" and {len(names) - shown} more"
+        many = len(names) > 1
+        return (f"{len(names)} partner{'s' if many else ''} not listed ({listed}): "
+                f"{'they work' if many else 'it works'} outside this target area, "
+                f"or {'have' if many else 'has'} no operating area recorded, so "
+                f"{'they' if many else 'it'} could never be given households under this "
+                f"programme.")
 
     def action_link(self):
         self.ensure_one()
