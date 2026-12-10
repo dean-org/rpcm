@@ -11,7 +11,13 @@
     "                authenticates as NO; the others show expiry and renewal.",
     "  UGA-0050xxxx  USED by ./run.sh demo-seed. Already in the register; the",
     "                form will refuse them as duplicates.",
+    "  UGA-0051xxxx  USED by ./run.sh demo-seed: the other members of the",
+    "                0050xxxx households, each with their own ID (8 Dec 2026).",
     "  UGA-0060xxxx  FREE spares. Use these to register a household LIVE.",
+    "                Every member needs their own ID, so a household of four",
+    "                takes four of them.",
+    "  UGA-0070xxxx  the sample import sheets, docs/demo_household_csv/batch_*.csv.",
+    "                FREE until one of those files is imported.",
     "",
     "The household's size and composition are NOT taken from ProGres: the",
     "registering partner lists the members on the form, and RPCMS counts them.",
@@ -354,6 +360,1620 @@
       "active": true,
       "id_expiry": "2028-06-30",
       "_note": "USED by ./run.sh demo-seed as a household REGISTERED BUT NOT YET ASSIGNED - the pool the assignment screens work over. Registering it again is refused as a duplicate."
+    },
+    {
+      "progres_id": "UGA-00511501",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Okello Opio, a member of household UGA-00500015. Already registered."
+    },
+    {
+      "progres_id": "UGA-00511502",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Brenda Aber, a member of household UGA-00500015. Already registered."
+    },
+    {
+      "progres_id": "UGA-00511503",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Denis Ocen, a member of household UGA-00500015. Already registered."
+    },
+    {
+      "progres_id": "UGA-00511601",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Winnie Candiru, a member of household UGA-00500016. Already registered."
+    },
+    {
+      "progres_id": "UGA-00511602",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Gift Ayikoru, a member of household UGA-00500016. Already registered."
+    },
+    {
+      "progres_id": "UGA-00511701",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Patrick Oyet, a member of household UGA-00500017. Already registered."
+    },
+    {
+      "progres_id": "UGA-00511702",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Immaculate Lamwaka, a member of household UGA-00500017. Already registered."
+    },
+    {
+      "progres_id": "UGA-00511703",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Bosco Komakech, a member of household UGA-00500017. Already registered."
+    },
+    {
+      "progres_id": "UGA-00511801",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Jane Nakato, a member of household UGA-00500018. Already registered."
+    },
+    {
+      "progres_id": "UGA-00511901",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Shafik Mugisha, a member of household UGA-00500019. Already registered."
+    },
+    {
+      "progres_id": "UGA-00511902",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Zainab Namara, a member of household UGA-00500019. Already registered."
+    },
+    {
+      "progres_id": "UGA-00512001",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Morris Oryema, a member of household UGA-00500020. Already registered."
+    },
+    {
+      "progres_id": "UGA-00512002",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Trevor Oryema, a member of household UGA-00500020. Already registered."
+    },
+    {
+      "progres_id": "UGA-00512003",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Mercy Akidi, a member of household UGA-00500020. Already registered."
+    },
+    {
+      "progres_id": "UGA-00512101",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Fatuma Hassan, a member of household UGA-00500021. Already registered."
+    },
+    {
+      "progres_id": "UGA-00512102",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Amina Hassan, a member of household UGA-00500021. Already registered."
+    },
+    {
+      "progres_id": "UGA-00512103",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Yusuf Hassan, a member of household UGA-00500021. Already registered."
+    },
+    {
+      "progres_id": "UGA-00512104",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Nasra Hassan, a member of household UGA-00500021. Already registered."
+    },
+    {
+      "progres_id": "UGA-00512201",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Simon Odong, a member of household UGA-00500022. Already registered."
+    },
+    {
+      "progres_id": "UGA-00512301",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Harriet Lalam, a member of household UGA-00500023. Already registered."
+    },
+    {
+      "progres_id": "UGA-00512302",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Baby Aliker, a member of household UGA-00500023. Already registered."
+    },
+    {
+      "progres_id": "UGA-00512401",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Edgar Tumwine, a member of household UGA-00500024. Already registered."
+    },
+    {
+      "progres_id": "UGA-00512402",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Pearl Kebirungi, a member of household UGA-00500024. Already registered."
+    },
+    {
+      "progres_id": "UGA-00512403",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Arnold Tumwine, a member of household UGA-00500024. Already registered."
+    },
+    {
+      "progres_id": "UGA-00510101",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - James Lado, a member of household UGA-00500001. Already registered."
+    },
+    {
+      "progres_id": "UGA-00510102",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Rose Kiden, a member of household UGA-00500001. Already registered."
+    },
+    {
+      "progres_id": "UGA-00510103",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - John Wani, a member of household UGA-00500001. Already registered."
+    },
+    {
+      "progres_id": "UGA-00510104",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Sarah Ajonye, a member of household UGA-00500001. Already registered."
+    },
+    {
+      "progres_id": "UGA-00510105",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - David Jada, a member of household UGA-00500001. Already registered."
+    },
+    {
+      "progres_id": "UGA-00510106",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Esther Gune, a member of household UGA-00500001. Already registered."
+    },
+    {
+      "progres_id": "UGA-00510201",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Betty Akello, a member of household UGA-00500002. Already registered."
+    },
+    {
+      "progres_id": "UGA-00510202",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Peter Loku, a member of household UGA-00500002. Already registered."
+    },
+    {
+      "progres_id": "UGA-00510203",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Lucy Keji, a member of household UGA-00500002. Already registered."
+    },
+    {
+      "progres_id": "UGA-00510204",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Simon Lemi, a member of household UGA-00500002. Already registered."
+    },
+    {
+      "progres_id": "UGA-00510205",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Anna Juan, a member of household UGA-00500002. Already registered."
+    },
+    {
+      "progres_id": "UGA-00510301",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Martin Kenyi, a member of household UGA-00500003. Already registered."
+    },
+    {
+      "progres_id": "UGA-00510302",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Joy Achan, a member of household UGA-00500003. Already registered."
+    },
+    {
+      "progres_id": "UGA-00510303",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Daniel Modi, a member of household UGA-00500003. Already registered."
+    },
+    {
+      "progres_id": "UGA-00510304",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Grace Sunday, a member of household UGA-00500003. Already registered."
+    },
+    {
+      "progres_id": "UGA-00510401",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Rebecca Ayaa, a member of household UGA-00500004. Already registered."
+    },
+    {
+      "progres_id": "UGA-00510402",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Charles Ladu, a member of household UGA-00500004. Already registered."
+    },
+    {
+      "progres_id": "UGA-00510403",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Viola Poni, a member of household UGA-00500004. Already registered."
+    },
+    {
+      "progres_id": "UGA-00510404",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Isaac Gala, a member of household UGA-00500004. Already registered."
+    },
+    {
+      "progres_id": "UGA-00510501",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Robert Soro, a member of household UGA-00500005. Already registered."
+    },
+    {
+      "progres_id": "UGA-00510502",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Alice Mogga, a member of household UGA-00500005. Already registered."
+    },
+    {
+      "progres_id": "UGA-00510503",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Samuel Wani, a member of household UGA-00500005. Already registered."
+    },
+    {
+      "progres_id": "UGA-00510601",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Margaret Ikwe, a member of household UGA-00500006. Already registered."
+    },
+    {
+      "progres_id": "UGA-00510602",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Stella Lagu, a member of household UGA-00500006. Already registered."
+    },
+    {
+      "progres_id": "UGA-00510701",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Brian Juma, a member of household UGA-00500007. Already registered."
+    },
+    {
+      "progres_id": "UGA-00510801",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Christine Dawa, a member of household UGA-00500008. Already registered."
+    },
+    {
+      "progres_id": "UGA-00510802",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Patrick Lasu, a member of household UGA-00500008. Already registered."
+    },
+    {
+      "progres_id": "UGA-00510803",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Mercy Ojja, a member of household UGA-00500008. Already registered."
+    },
+    {
+      "progres_id": "UGA-00510804",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Henry Kose, a member of household UGA-00500008. Already registered."
+    },
+    {
+      "progres_id": "UGA-00510805",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Florence Nyoka, a member of household UGA-00500008. Already registered."
+    },
+    {
+      "progres_id": "UGA-00510901",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Achol Deng, a member of household UGA-00500009. Already registered."
+    },
+    {
+      "progres_id": "UGA-00510902",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Mabior Deng, a member of household UGA-00500009. Already registered."
+    },
+    {
+      "progres_id": "UGA-00510903",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Nyandeng Deng, a member of household UGA-00500009. Already registered."
+    },
+    {
+      "progres_id": "UGA-00510904",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Kuol Deng, a member of household UGA-00500009. Already registered."
+    },
+    {
+      "progres_id": "UGA-00510905",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Ayen Deng, a member of household UGA-00500009. Already registered."
+    },
+    {
+      "progres_id": "UGA-00510906",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Majok Deng, a member of household UGA-00500009. Already registered."
+    },
+    {
+      "progres_id": "UGA-00510907",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Abuk Deng, a member of household UGA-00500009. Already registered."
+    },
+    {
+      "progres_id": "UGA-00511001",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Chol Akech, a member of household UGA-00500010. Already registered."
+    },
+    {
+      "progres_id": "UGA-00511002",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Adut Akech, a member of household UGA-00500010. Already registered."
+    },
+    {
+      "progres_id": "UGA-00511003",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Bol Akech, a member of household UGA-00500010. Already registered."
+    },
+    {
+      "progres_id": "UGA-00511004",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Ajak Akech, a member of household UGA-00500010. Already registered."
+    },
+    {
+      "progres_id": "UGA-00511101",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Akuol Lual, a member of household UGA-00500011. Already registered."
+    },
+    {
+      "progres_id": "UGA-00511102",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Garang Lual, a member of household UGA-00500011. Already registered."
+    },
+    {
+      "progres_id": "UGA-00511103",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Aluel Lual, a member of household UGA-00500011. Already registered."
+    },
+    {
+      "progres_id": "UGA-00511201",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Peter Kuol, a member of household UGA-00500012. Already registered."
+    },
+    {
+      "progres_id": "UGA-00511202",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Mary Ajok, a member of household UGA-00500012. Already registered."
+    },
+    {
+      "progres_id": "UGA-00511301",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Nyakuoth Ater, a member of household UGA-00500013. Already registered."
+    },
+    {
+      "progres_id": "UGA-00511302",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Thon Ater, a member of household UGA-00500013. Already registered."
+    },
+    {
+      "progres_id": "UGA-00511303",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Akon Ater, a member of household UGA-00500013. Already registered."
+    },
+    {
+      "progres_id": "UGA-00511304",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Mayen Ater, a member of household UGA-00500013. Already registered."
+    },
+    {
+      "progres_id": "UGA-00511305",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Achan Mading, a member of household UGA-00500013. Already registered."
+    },
+    {
+      "progres_id": "UGA-00511401",
+      "active": true,
+      "id_expiry": "2028-06-30",
+      "_note": "USED by ./run.sh demo-seed - Kur Bior, a member of household UGA-00500014. Already registered."
+    },
+    {
+      "progres_id": "UGA-00600021",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600022",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600023",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600024",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600025",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600026",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600027",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600028",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600029",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600030",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600031",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600032",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600033",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600034",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600035",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600036",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600037",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600038",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600039",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600040",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600041",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600042",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600043",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600044",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600045",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600046",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600047",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600048",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600049",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600050",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600051",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600052",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600053",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600054",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600055",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600056",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600057",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600058",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600059",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00600060",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "FREE - register a household live in the demo. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700001",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700002",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700003",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700004",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700005",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700006",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700007",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700008",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700009",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700010",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700011",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700012",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700013",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700014",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700015",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700016",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700017",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700018",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700019",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700020",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700021",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700022",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700023",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700024",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700025",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700026",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700027",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700028",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700029",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700030",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700031",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700032",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700033",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700034",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700035",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700036",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700037",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700038",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700039",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700040",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700041",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700042",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700043",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700044",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700045",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700046",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700047",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700048",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700049",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700050",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700051",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700052",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700053",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700054",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700055",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700056",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700057",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700058",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700059",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700060",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700061",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700062",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700063",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700064",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700065",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700066",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700067",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700068",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700069",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700070",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700071",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700072",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700073",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700074",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700075",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700076",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700077",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700078",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700079",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700080",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700081",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700082",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700083",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700084",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700085",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700086",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700087",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700088",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700089",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700090",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700091",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700092",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700093",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700094",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700095",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700096",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700097",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700098",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700099",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700100",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700101",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700102",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700103",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700104",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700105",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700106",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700107",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700108",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700109",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700110",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700111",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700112",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700113",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700114",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700115",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700116",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700117",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700118",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700119",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700120",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700121",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700122",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700123",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700124",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700125",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700126",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700127",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700128",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700129",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700130",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700131",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700132",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700133",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700134",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700135",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700136",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700137",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700138",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700139",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700140",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700141",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700142",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700143",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700144",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700145",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700146",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700147",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700148",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700149",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700150",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700151",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700152",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
+    },
+    {
+      "progres_id": "UGA-00700153",
+      "active": true,
+      "id_expiry": "2028-12-31",
+      "_note": "Sample import sheet in docs/demo_household_csv/batch_*.csv. Authenticates YES."
     }
   ],
   "unknown_ids_authenticate_as": "NO",

@@ -70,7 +70,7 @@ Register IDs are fixed uuids; they appear in several SQL files, so do not change
 
 | Mnemonic | register_id | Kind | Parent | Intake form? | Key business columns |
 |---|---|---|---|---|---|
-| `RefugeeHousehold` | `b1f0a2c4-5d36-4e71-9a08-2c7e5d1f3a90` | REGISTER | — | **yes** `refugee_household_intake_form` | `progres_id`, `id_expiry_date` (column kept; **off every screen and the import since 25 Nov 2026**), `household_size`, `number_of_children/_female_members/_male_members`, `region/district/settlement/zone/village` (derived), `programme_code`, `registered_by_partner`, `last_auth_outcome/_reference/_at` |
+| `RefugeeHousehold` | `b1f0a2c4-5d36-4e71-9a08-2c7e5d1f3a90` | REGISTER | — | **yes** `refugee_household_intake_form` | `progres_id`, `id_expiry_date` (column kept; **off every screen and the import since 25 Nov 2026**), `household_size`, `number_of_children/_female_members/_male_members/_elderly_members` (aged 60+, since 8 Dec 2026), `region/district/settlement/zone/village` (derived), `programmes` (read-only copy of the ACTIVE enrolments, §2.7), `programme_code` (superseded, §2.7), `registered_by_partner`, `last_auth_outcome/_reference/_at` |
 | `NGOPartner` | `c2a1b3d5-6e47-4f82-8b19-3d8f6e2a4b01` | REGISTER | — | **yes** `refugee_ngo_partner_intake` | `organisation_name`, `ursb_*`, `ngo_bureau_*`, `permit_expiry_date`, `compliance_status`, `validation_status`, `mou_*`, `operating_*`, `sectors`, contacts |
 | `AssistanceLedger` | `d3b2c4e6-7f58-4093-9c2a-4e907f3b5c12` | REGISTER | — | no | `household_progres_id`, `assistance_type`, `cycle_code`, `partner_functional_id`, `value_ugx`, `handover_at`, `client_event_uuid`, `capture_mode`, `sync_status` |
 | `AssistanceReferral` | `a6e5f719-a28b-4306-be5d-71239c6e8f45` | TABLE | ledger | no | the attempted key, `conflicting_ledger_record_id`, `detection` (PRECHECK/RACE), `value_ugx_avoided`, `state` |
@@ -137,19 +137,36 @@ existing database still has the columns**, empty and unread: `create_migrate`
 adds columns and never drops them, and dropping one by hand would be the only
 destructive step in an otherwise additive migration.
 
-### 2.7 The assignment trail (ours, not a register)
+### 2.7 Programme enrolments and the assignment trail (ours, not registers)
 
 | Table | One row per | Key columns |
 |---|---|---|
-| `g2p_rpcms_assignments` | **change**, not per household | `internal_record_id`, `progres_id`, `kind` (`PARTNER` / `PROGRAMME`), `previous_value`, `new_value`, `partner_ref`, `location_code/_name` (copied at the time — the target-area check was made against *that*), `assigned_by`, `assigned_at` |
+| `g2p_rpcms_programme_enrolments` (since 8 Dec 2026) | **household per programme** | `enrolment_id`, `internal_record_id`, `progres_id`, `programme_code`, `status` (`ACTIVE` / `WITHDRAWN`), `enrolled_by/_at`, `withdrawn_by/_at`, `withdrawn_reason`. **`ux_rpcms_enrolment_active`**: UNIQUE `(internal_record_id, programme_code) WHERE status = 'ACTIVE'` — one live enrolment per pair, while withdrawn ones stay beside it as history. Index `ix_rpcms_enrolment_programme_status` serves PBMS's "households in programme X" |
+| `g2p_rpcms_assignments` | **change**, not per household | `internal_record_id`, `progres_id`, `kind` (`PROGRAMME`; `PARTNER` rows only from before 8 Dec 2026), `previous_value`, `new_value` (enrol: `None → code`; withdraw: `code → None`), `note` (the withdrawal reason), `partner_ref` (since 8 Dec 2026: the partners serving it at that moment, joined, or empty), `location_code/_name` (copied at the time — the target-area check was made against *that*), `assigned_by`, `assigned_at` |
 
-This is the TRAIL. The **answer** to "who serves this household" is the
-household's own `registered_by_partner` / `programme_code` on
-`g2p_register_refugee_households`, which the assignment service writes in
-place. It is not the platform's register history, because a history row belongs
-to a change request (`G2PRegisterHistoryService._create_history_record` — every
-row carries `change_request_id`, `tab_id`, `section_id`), and inventing one
-would put a fabricated approval in the register's audit trail. See 05 Trace G.
+The enrolments table is the **answer** to "which programmes is this household
+in". A household may have several ACTIVE rows — never two whose programmes
+have the same benefit type and overlapping dates; that rule needs PBMS's terms,
+so it is enforced by the assignment service (05 Trace G), not by a constraint.
+Two columns on `g2p_register_refugee_households` sit beside it:
+
+* **`programmes`** — a read-only, comma-joined copy of the ACTIVE codes, kept by
+  the assignment service, for the record screen and the list's search. Never
+  the source of truth.
+* **`programme_code`** — **superseded**. Until 8 Dec 2026 it was the one
+  programme. The staff API's startup (`app.py`, `_backfill`) copies it into an
+  enrolment once, only where the pair has **no** enrolment of any status (so a
+  withdrawal is never undone), and fills `programmes` and
+  `number_of_elderly_members` where empty. Nothing reads or writes it after
+  that; it is kept because `create_migrate` never drops a column.
+
+"Who serves it" is **not stored anywhere** (8 Dec 2026): it is worked out on
+every read from each programme's partner links in PBMS and the household's
+zone. `registered_by_partner` only records who registered it. The trail is not
+the platform's register history, because a history row belongs to a change
+request (`G2PRegisterHistoryService._create_history_record` — every row carries
+`change_request_id`, `tab_id`, `section_id`), and inventing one would put a
+fabricated approval in the register's audit trail. See 05 Trace G.
 
 ### 2.8 Platform tables RPCMS does not use
 
@@ -250,6 +267,13 @@ order by s.first_created_at;
 select h.functional_record_id, h.household_size, m.member_name, m.relationship_to_head
 from g2p_register_refugee_households h
 left join g2p_register_household_members m on m.link_internal_record_id = h.internal_record_id;
+
+-- refugee_registry: which programmes each household is in (and was withdrawn from)
+select h.functional_record_id, e.programme_code, e.status, e.enrolled_at,
+       e.withdrawn_at, e.withdrawn_reason
+from g2p_rpcms_programme_enrolments e
+join g2p_register_refugee_households h on h.internal_record_id = e.internal_record_id
+order by 1, 2, e.enrolled_at;
 
 -- pbms: the state of every eligibility / entitlement run
 select id, program_id, list_stage, eligibility_process_status,

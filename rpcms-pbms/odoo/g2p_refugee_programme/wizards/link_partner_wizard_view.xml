@@ -40,7 +40,8 @@
             <field name="status" force_save="1" readonly="1" widget="badge"
                    decoration-success="status == 'compliant'"
                    decoration-muted="status == 'linked'"
-                   decoration-warning="status == 'not_compliant'"/>
+                   decoration-warning="status == 'not_compliant'"
+                   decoration-danger="status == 'zone_clash'"/>
           </tree>
         </field>
         <footer>

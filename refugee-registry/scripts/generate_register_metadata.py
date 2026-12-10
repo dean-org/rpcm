@@ -77,12 +77,22 @@ def w(widget, wid, label, register, *, required=False, options=None,
     return d
 
 
-def geo(register, label="Location", *, required=False):
+# THE FULL ADDRESS (8 Dec 2026). Households and partners are recorded down to
+# the zone, the 4th level, because the partners serving a household are the
+# ones working in its zone. `widget-required` is what makes the widget keep
+# back a value until every level is picked; the server checks it again
+# (register_domain/services/full_address.py).
+FULL_ADDRESS_HELP = ("The full address, down to the zone: region › district › "
+                     "settlement › zone. In a file, the zone's code, e.g. "
+                     "UG-WN-YUM-BDB-Z1.")
+
+
+def geo(register, label="Location", *, required=False, helptext=None):
     """Cascading location dropdowns, fed by the Master Data geo hierarchy.
 
     The platform's own geo-hierarchy widget: it reads the levels from
-    Master Data (region > district > settlement > zone > village), shows NAMES,
-    and stores the lowest level's CODE plus the full chain. The extension
+    Master Data (region > district > settlement > zone), shows NAMES, and
+    stores the lowest level's CODE plus the full chain. The extension
     flattens that chain into the region/district/settlement/zone code columns
     at save time (services/intake_validation.py).
     """
@@ -103,6 +113,8 @@ def geo(register, label="Location", *, required=False):
     }
     if required:
         d["widget-required"] = True
+    if helptext:
+        d["widget-data-helptext"] = helptext
     return d
 
 
@@ -131,6 +143,12 @@ def members_table():
         "widget-label": "Household members", "widget-data-path": f"{MEMBER}.records",
         "widget-data-columns": [
             col("text", "member_name", "Name", **{"widget-required": True}),
+            # EACH PERSON'S OWN PROGRES ID (8 Dec 2026). Authenticated with
+            # ProGres v4 as the list is saved; a person without one cannot be
+            # registered. The household's own ID is the HEAD's, taken from here.
+            col("text", "individual_progres_id", "ID", **{
+                "widget-required": True, "widget-data-validation": PROGRES_ID,
+                "widget-data-placeholder": "UGA-________"}),
             col("select", "sex", "Sex", **{"widget-required": True, "widget-data-source": {
                 "type": "static", "options": [{"value": "FEMALE", "label": "Female"},
                                               {"value": "MALE", "label": "Male"}]}}),
@@ -297,22 +315,27 @@ SECTIONS = [
               w("text", "ngo_bureau_check_reference", "NGO Bureau reference", NGO,
                 readonly=True)])),
     (NGO, "ngo_partner_operating_area_section", NGO, "ngo_operating_area",
-     "Where the partner may operate. Chosen from the Master Data hierarchy.",
+     "The zone the partner works in, chosen from the Master Data hierarchy "
+     "down to the 4th level. It serves the households of its programmes there.",
      section("ngo_partner_operating_area_section", "Operating Area",
-             [geo(NGO, "Operating area", required=True)])),
+             [geo(NGO, "Operating area", required=True,
+                  helptext=FULL_ADDRESS_HELP)])),
     # --------------------------- Refugee Household (step 6) -----------------
+    # SHOWN ON THE RECORD, NOT ON THE FORM (8 Dec 2026). Nothing here is
+    # typed any more: the household's ID is issued by RPCMS (HH-<year>-<n>), and
+    # its ProGres ID is the head's, taken from the members list, where every
+    # person's own ID is entered and authenticated. Until then this section was
+    # where the head's ID was typed, and that ID was also the household's
+    # reference.
     (HH, "refugee_household_identity_section", HH, "hh_identity",
-     "The ProGres ID is an IDENTIFIER ONLY. It is authenticated as this section "
-     "is saved, and no ProGres profile data is stored.",
+     "The household's ID is issued by RPCMS. Each member's ProGres ID is an "
+     "IDENTIFIER ONLY, authenticated when the members are saved; no ProGres "
+     "profile data is stored.",
      section("refugee_household_identity_section", "Identity",
-             # Labelled just "ID" at the stakeholders' request.
-             #
-             # The placeholder is a PATTERN, not an example ID: "UGA-00600001"
-             # was a real spare demo ID and read as a value already filled in.
-             [w("text", "progres_id", "ID", HH, required=True,
-                validation=PROGRES_ID, placeholder="UGA-________",
-                helptext="Of the head of household. UNHCR ProGres v4 must "
-                         "authenticate it before the household can be saved."),
+             [w("text", "functional_record_id", "Household ID", HH, readonly=True,
+                helptext="Issued by RPCMS when the household is registered."),
+              w("text", "progres_id", "Head's ID", HH, readonly=True,
+                helptext="The head of household's ProGres ID, from the members list."),
               # PAUSED 25 Nov 2026 (client): the ID expiry date is not part of
               # the flow for now - not on the form, the record, the list or the
               # CSV. It returns with the ID renewal flow, which needs it. The
@@ -322,30 +345,33 @@ SECTIONS = [
               ],
              [w("select", "last_auth_outcome", "ProGres authentication", HH,
                 options=[("YES", "Authenticated"), ("NO", "Not authenticated"),
-                         ("UNAVAILABLE", "ProGres unavailable")], readonly=True),
-              w("text", "last_auth_reference", "ProGres reference", HH, readonly=True)])),
-    # SHOWN ON THE RECORD, NOT ON THE FORM (25 Nov 2026). Who serves a
-    # household and under which programme is decided on the Assign households
-    # screens, which check the partner's standing and the programme's target
-    # area for every household. A second, editable path here skipped those
-    # screens, so the section is VIEW_ONLY and both fields read-only: the record
-    # still says where the household stands, and nobody can set it from here.
-    # (domain_services._unassigned still refuses half of the pair, should a
-    # payload ever carry one.)
+                         ("UNAVAILABLE", "ProGres unavailable")], readonly=True,
+                helptext="The head's. Each member's own answer is on their row."),
+              w("text", "last_auth_reference", "ProGres reference", HH, readonly=True)]),
+     False, VIEW_ONLY),
+    # SHOWN ON THE RECORD, NOT ON THE FORM (25 Nov 2026). The programme is
+    # decided on the Assign households screen, which checks the programme's
+    # target area for every household. A second, editable path here skipped
+    # that screen, so the section is VIEW_ONLY and both fields read-only.
+    # Since 8 Dec 2026 no partner is chosen at all: the partners serving a
+    # household are the ones linked to its programme who work in its zone,
+    # worked out on that screen. "Registered by" only records who registered
+    # it, for a household that has one.
     (HH, "refugee_household_programme_section", HH, "hh_programme",
-     "The partner serving the household and the programme it is registered "
-     "under. Set on the Assign households screens, not here.",
+     "The programmes the household is enrolled in - it may be in several, "
+     "never two of the same benefit type at once - set on the Assign "
+     "households screen. The partners serving it follow from its zone.",
      section("refugee_household_programme_section", "Programme",
-             [w("select", "programme_code", "Programme", HH,
-                attribute_id="RPCMS_PROGRAMME", readonly=True)],
+             [w("text", "programmes", "Programmes", HH, readonly=True)],
              [w("select", "registered_by_partner", "Registered by", HH,
                 attribute_id="RPCMS_PARTNER", readonly=True)]),
      False, VIEW_ONLY),
     (HH, "refugee_household_location_section", HH, "hh_location",
-     "Where the household lives. Must be inside the target area of whichever "
-     "programme the household is later assigned to.",
+     "Where the household lives, down to the zone. Must be inside the target "
+     "area of whichever programme the household is later assigned to.",
      section("refugee_household_location_section", "Location",
-             [geo(HH, "Settlement location", required=True)])),
+             [geo(HH, "Settlement location", required=True,
+                  helptext=FULL_ADDRESS_HELP)])),
     (HH, "refugee_household_members_section", MEMBER, "hh_members",
      "The people in the household, listed by the registering partner. Never "
      "copied from ProGres v4. FICTIONAL DATA ONLY until consent is settled.",
@@ -364,7 +390,9 @@ SECTIONS = [
                 helptext="Counted from the members list."),
               w("number", "number_of_children", "Children (under 18)", HH, readonly=True)],
              [w("number", "number_of_female_members", "Female members", HH, readonly=True),
-              w("number", "number_of_male_members", "Male members", HH, readonly=True)]),
+              w("number", "number_of_male_members", "Male members", HH, readonly=True),
+              w("number", "number_of_elderly_members", "Members aged 60+", HH,
+                readonly=True)]),
      False, VIEW_ONLY),
 ]
 
@@ -428,12 +456,12 @@ SEARCH = {
     HH: ([("household_size", "Size", 1),
           ("settlement", "Settlement", 2),
           ("zone", "Zone", 3),
-          ("programme_code", "Programme", 4),
+          ("programmes", "Programmes", 4),
           ("registered_by_partner", "Partner", 5)],
-         [("progres_id", "ID", "text", 1),
+         [("progres_id", "Head's ID", "text", 1),
           ("settlement", "Settlement", "text", 2),
           ("zone", "Zone", "text", 3),
-          ("programme_code", "Programme", "text", 4),
+          ("programmes", "Programmes", "text", 4),
           ("registered_by_partner", "Partner", "text", 5)]),
 }
 
@@ -542,12 +570,19 @@ TRANSLATIONS = {
     # "ProGres" is UNHCR's jargon. The helptext under it still says where the
     # ID comes from, and the format message still names ProGres, because those
     # explain rather than label.
-    "progres_id": "ID",
+    #
+    # Since 8 Dec 2026 a household has two: its own ID, issued by RPCMS
+    # (functional_record_id, labelled on its widget), and its head's ProGres ID.
+    # Each member's own is "individual_progres_id", labelled "ID" on the table.
+    "progres_id": "Head's ID",
+    "individual_progres_id": "ID",
     "id_expiry_date": "Refugee ID expires",
     "household_size": "Household size",
     "number_of_children": "Children (under 18)",
     "number_of_female_members": "Female members",
     "number_of_male_members": "Male members",
+    "number_of_elderly_members": "Members aged 60+",
+    "programmes": "Programmes",
     "programme_code": "Programme",
     "registered_by_partner": "Registered by",
     "last_auth_outcome": "ProGres authentication",

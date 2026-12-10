@@ -16,12 +16,20 @@ class G2PRefugeeEligibilityResult(models.Model):
     program_id = fields.Many2one("g2p.program.definition", required=True, ondelete="cascade",
                                  index=True)
     list_id = fields.Many2one("g2p.beneficiary.list", string="PBMS list", ondelete="set null")
-    household_ref = fields.Char("Household (ProGres ID)", required=True)
+    household_ref = fields.Char("Household", required=True,
+                                help="The household's reference in the registry: HH-<year>-<number>, "
+                                     "or the head's ProGres ID for a household registered "
+                                     "before 8 Dec 2026.")
     internal_record_id = fields.Char(required=True)
     household_size = fields.Integer()
     children = fields.Integer()
     location = fields.Char()
     partner_ref = fields.Char("Registered by")
+    serving_partners = fields.Char(
+        "Served by", help="The partner linked to this programme who works in the "
+                          "household's zone, when the result was collected - one "
+                          "partner per zone. Worked out from where the household "
+                          "is; nobody assigns it.")
     eligible = fields.Boolean()
     status = fields.Selection([("eligible", "Eligible"), ("not_eligible", "Not eligible")],
                               compute="_compute_status")
@@ -53,10 +61,17 @@ class G2PRefugeeEntitlement(models.Model):
                                index=True)
     program_id = fields.Many2one(related="cycle_id.program_id", store=True)
     list_id = fields.Many2one("g2p.beneficiary.list", string="PBMS list", ondelete="set null")
-    household_ref = fields.Char("Household (ProGres ID)", required=True)
+    household_ref = fields.Char("Household", required=True,
+                                help="The household's reference in the registry: HH-<year>-<number>, "
+                                     "or the head's ProGres ID for a household registered "
+                                     "before 8 Dec 2026.")
     internal_record_id = fields.Char(required=True)
     location = fields.Char()
     partner_ref = fields.Char("Registered by")
+    serving_partners = fields.Char(
+        "Served by", help="The partner linked to the programme who works in the "
+                          "household's zone, when the entitlement was assigned - "
+                          "one partner per zone.")
     benefit_type = fields.Char()
     amount = fields.Float("Amount", digits=(16, 0))
     state = fields.Selection([("assigned", "Assigned"), ("superseded", "Superseded")],

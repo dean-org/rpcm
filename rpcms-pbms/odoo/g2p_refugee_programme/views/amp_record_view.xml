@@ -12,11 +12,13 @@
         <field name="name" string="AMP record"/>
         <field name="donor_name"/>
         <field name="commitment_amount" sum="Total committed"/>
+        <field name="amount_allocated" sum="Total allocated"/>
+        <field name="amount_available" sum="Total available"/>
+        <field name="programme_count" optional="show"/>
         <field name="state" widget="badge"
                decoration-success="state == 'committed'"
                decoration-info="state == 'draft'"
                decoration-muted="state == 'closed'"/>
-        <field name="is_available" optional="hide" string="Not yet drawn on"/>
       </tree>
     </field>
   </record>
@@ -33,8 +35,6 @@
                   invisible="state != 'committed'"/>
           <button name="action_close" type="object" string="Close" class="btn-secondary"
                   invisible="state == 'closed'"/>
-          <button name="action_open_programme" type="object" string="Open programme"
-                  class="btn-secondary" invisible="not id or is_available"/>
           <field name="state" widget="statusbar" statusbar_visible="draft,committed,closed"/>
         </header>
         <sheet>
@@ -43,6 +43,7 @@
             <h3 class="text-muted"><field name="name" readonly="1"/></h3>
           </div>
           <field name="is_available" invisible="1"/>
+          <field name="programme_count" invisible="1"/>
           <group string="Commitment">
             <group>
               <field name="commitment_amount"/>
@@ -54,13 +55,15 @@
                    header, and one field appears once in a form. -->
               <!-- Funding and everything below it describe what has become of
                    a SAVED commitment, so a new record does not show them. -->
-              <field name="programme_id" readonly="1" invisible="not id"
-                     placeholder="— not drawn on by any programme yet"/>
+              <field name="amount_allocated" invisible="not id"/>
+              <field name="amount_available" invisible="not id"
+                     decoration-danger="amount_available &lt; 0"/>
             </group>
             <div colspan="2" class="text-muted">
               The reference is generated when the record is saved, so it cannot be typed in or
               duplicated. The donor is typed, not picked from a list: a new donor can appear at
-              any time. <strong>One AMP record funds one programme.</strong>
+              any time. <strong>Several programmes may draw on one record</strong>, each taking a
+              share; together they can never take more than it commits.
             </div>
           </group>
 
@@ -76,7 +79,6 @@
               <field name="amount_delivered"/>
             </group>
             <group>
-              <field name="amount_uncommitted"/>
               <field name="household_count" string="Households reached"/>
             </group>
             <div colspan="2" class="alert alert-info mb-0" role="status">
@@ -91,21 +93,21 @@
           </group>
 
           <notebook>
-            <page string="Programme" name="amp_programme" invisible="not id">
+            <page string="Programmes" name="amp_programme" invisible="not id">
               <field name="programme_ids" nolabel="1" readonly="1">
                 <tree>
                   <field name="program_mnemonic" string="Programme code"/>
                   <field name="description" string="Programme"/>
                   <field name="rpcms_benefit_type"/>
-                  <field name="create_date" string="Linked on"/>
+                  <field name="rpcms_total_amount" string="Allocated" sum="Allocated"/>
                   <field name="rpcms_household_count" string="Households"/>
                   <field name="rpcms_amount_assigned" string="Assigned"/>
                   <field name="rpcms_amount_delivered" string="Delivered"/>
                 </tree>
               </field>
-              <p class="text-muted" invisible="not is_available">
-                No programme is drawing on this record yet. A programme picks it up on its own
-                form, in the <strong>Funding</strong> group.
+              <p class="text-muted" invisible="programme_count">
+                No programme is drawing on this record yet. A programme takes its share on its
+                own form, in the <strong>Funding</strong> group.
               </p>
             </page>
             <page string="Note" name="amp_note">
@@ -125,7 +127,7 @@
         <field name="name" string="AMP record"/>
         <field name="donor_name"/>
         <filter name="amp_committed" string="Committed" domain="[('state', '=', 'committed')]"/>
-        <filter name="amp_available" string="Not yet drawn on" domain="[('is_available', '=', True)]"/>
+        <filter name="amp_available" string="Money left to allocate" domain="[('is_available', '=', True)]"/>
         <separator/>
         <filter name="amp_closed" string="Closed" domain="[('state', '=', 'closed')]"/>
         <group expand="0" string="Group by">

@@ -178,10 +178,11 @@ export function useRegisterIntakeMenuItems(registerType?: string) {
                 ),
             });
 
-            // RPCMS: the two assignment screens. They are not an import and
-            // not a submission: they are what OPM does to households that are
-            // already in the register, so they get a group of their own rather
-            // than sitting under "Import from file".
+            // RPCMS: the assignment screen. It is not an import and not a
+            // submission: it is what OPM does to households that are already
+            // in the register, so it gets a group of its own rather than
+            // sitting under "Import from file". One screen since 8 Dec 2026:
+            // households go to a programme; the partners follow from the zone.
             if (isRpcmsRegister) {
                 menuGroups.push({
                     id: 'rpcms-assign',
@@ -190,13 +191,6 @@ export function useRegisterIntakeMenuItems(registerType?: string) {
                         : 'Assign households',
                     iconKey: 'formSubmissions',
                     children: [
-                        {
-                            id: 'rpcms-assign-partner',
-                            label: t.has('rpcms_assign_to_partner')
-                                ? t('rpcms_assign_to_partner')
-                                : 'To a partner',
-                            onClick: () => router.push('/rpcms-assign/partner'),
-                        },
                         {
                             id: 'rpcms-assign-programme',
                             label: t.has('rpcms_assign_to_programme')

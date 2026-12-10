@@ -28,10 +28,12 @@ class G2PSchemaRefugeeHousehold:
     number_of_children: Optional[int] = None
     number_of_female_members: Optional[int] = None
     number_of_male_members: Optional[int] = None
+    number_of_elderly_members: Optional[int] = None
 
     # Derived from the Master Data geo hierarchy; not authoritative.
     region: Optional[str] = None
-    programme_code: Optional[str] = None
+    programmes: Optional[str] = None
+    programme_code: Optional[str] = None  # superseded, not read
     registered_by_partner: Optional[str] = None
     settlement: Optional[str] = None
     zone: Optional[str] = None

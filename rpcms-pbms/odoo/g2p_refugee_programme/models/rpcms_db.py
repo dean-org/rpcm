@@ -43,6 +43,7 @@ RULE_FIELDS = [
     ("number_of_children", "Number of children (under 18)"),
     ("number_of_female_members", "Female members"),
     ("number_of_male_members", "Male members"),
+    ("number_of_elderly_members", "Members aged 60+"),
 ]
 RULE_OPERATORS = [
     (">", "greater than"),
@@ -66,11 +67,13 @@ BENEFIT_TYPES = [
     ("LIVELIHOOD_INPUT", "Livelihood Input"),
     ("EDUCATION_SUPPORT", "Education Support"),
     ("WASH_SUPPORT", "WASH Support"),
+    ("ELDERLY_SUPPORT", "Elderly Support (Pension)"),
 ]
 PBMS_BENEFIT_TYPE = {
     "CASH_FOR_FOOD": "CASH_DIGITAL",
     "EDUCATION_SUPPORT": "SERVICE",
     "WASH_SUPPORT": "SERVICE",
+    "ELDERLY_SUPPORT": "CASH_DIGITAL",
 }
 
 
@@ -103,7 +106,7 @@ def registry_partners():
                   "coalesce(mou_status, 'DRAFT') as mou_status, mou_signed_by, mou_signed_at, "
                   "permit_expiry_date, contact_person, contact_email, "
                   # Where the partner works: shown in the link dialog, because a
-                  # partner may only be given households inside its own area.
+                  # partner serves the households of its programmes in its own zone.
                   "operating_region, operating_districts, operating_settlements, "
                   "operating_zones "
                   "from g2p_register_ngo_partners where record_status = 'ACTIVE' "
@@ -114,8 +117,9 @@ def registry_partners():
 
 def partner_area_code(p) -> str:
     """Where a partner works: the lowest level it recorded (zone, settlement,
-    district, then region). The registry's assignment screens use the same
-    place (geo_lowest_level_value_id) and give it only households inside it."""
+    district, then region). Since 8 Dec 2026 every partner is registered down
+    to the zone, and it serves the households of its programmes in that zone;
+    a partner registered before then may still stop at a higher level."""
     for key in ("operating_zones", "operating_settlements",
                 "operating_districts", "operating_region"):
         if p and p.get(key):
@@ -146,56 +150,103 @@ def partner_blockers(p):
     return out
 
 
+def zone_rivals(ref, partners):
+    """The OTHER registry partners working in this partner's zone, as
+    "Name (REF)". Empty when it has the zone to itself.
+
+    ONE PARTNER PER ZONE, ACROSS ALL PROGRAMMES (10 Dec 2026, OPM). Only one
+    partner may ever work in a zone, whatever the benefit, so there is never a
+    question of which partner serves a household. The registry refuses a
+    second partner in a taken zone (G2PRegisterDomainServiceNGOPartner), so
+    this is non-empty only for partners recorded before the rule; PBMS refuses
+    to link either until the registry is corrected. A REJECTED partner holds
+    no zone: it may never operate. Same rule as the registry's zone_holders.
+    """
+    zone = (partners.get(ref) or {}).get("operating_zones")
+    if not zone:
+        return []
+    return [f"{p['name'] or other} ({other})" for other, p in sorted(partners.items())
+            if other != ref and p.get("operating_zones") == zone
+            and p.get("validation_status") != "REJECTED"]
+
+
+# A household may be in several programmes (8 Dec 2026). The registry's
+# enrolment table is the authority; this is "enrolled in %s, still active".
+_ENROLLED = ("exists (select 1 from g2p_rpcms_programme_enrolments e "
+             "where e.internal_record_id = h.internal_record_id "
+             "and e.status = 'ACTIVE' and e.programme_code = %s)")
+
+
 def programme_households(code):
     return rows("RPCMS_REGISTRY_DSN",
-                "select internal_record_id, functional_record_id, household_size, "
-                "number_of_children, number_of_female_members, number_of_male_members, "
-                "coalesce(geo_lowest_level_value_id, zone) as location_code, "
-                "registered_by_partner from g2p_register_refugee_households "
-                "where programme_code = %s and record_status = 'ACTIVE' "
-                "order by functional_record_id", (code,))
+                "select h.internal_record_id, h.functional_record_id, h.household_size, "
+                "h.number_of_children, h.number_of_female_members, "
+                "h.number_of_male_members, h.number_of_elderly_members, "
+                "coalesce(h.geo_lowest_level_value_id, h.zone) as location_code, "
+                "h.registered_by_partner from g2p_register_refugee_households h "
+                f"where {_ENROLLED} and h.record_status = 'ACTIVE' "
+                "order by h.functional_record_id", (code,))
 
 
-def count_partner_programme_households(code, partner_ref):
-    """Households registered under this programme AND served by this partner.
+def count_programme_households_at(code, location_code):
+    """Households enrolled in this programme in this very place.
 
-    Unlinking the pair would leave those households pointing at a partner the
-    programme no longer has, so this is what that check counts.
+    A partner serves the households of its programmes in its own zone (since
+    8 Dec 2026), so this is how many it serves under `code`. Worked out, not
+    stored: nothing on a household names the partner serving it.
     """
+    if not location_code:
+        return 0
     r = rows("RPCMS_REGISTRY_DSN",
-             "select count(*) as n from g2p_register_refugee_households "
-             "where programme_code = %s and registered_by_partner = %s "
-             "and record_status = 'ACTIVE'", (code, partner_ref))
+             "select count(*) as n from g2p_register_refugee_households h "
+             f"where {_ENROLLED} and h.geo_lowest_level_value_id = %s "
+             "and h.record_status = 'ACTIVE'", (code, location_code))
     return r[0]["n"] if r else 0
 
 
 def count_programme_households(code):
     r = rows("RPCMS_REGISTRY_DSN",
-             "select count(*) as n from g2p_register_refugee_households "
-             "where programme_code = %s and record_status = 'ACTIVE'", (code,))
+             "select count(*) as n from g2p_register_refugee_households h "
+             f"where {_ENROLLED} and h.record_status = 'ACTIVE'", (code,))
     return r[0]["n"] if r else 0
 
 
-def programme_delivered(code):
+def programme_delivered(code, benefit_type=None, starts=None, ends=None):
     """UGX partners have RECORDED as delivered to this programme's households.
 
     The shared assistance ledger is the national record of what was handed
     over; it carries no programme code, so a row is attributed through the
     household it names. `household_progres_id` on the ledger is the same
-    identifier as `progres_id` on the household - that is the whole point of
-    the ledger being keyed on it, so the duplicate rule works across partners
-    without a join to any one partner's data.
+    identifier as `progres_id` on the household.
+
+    Since 8 Dec 2026 a household may be in several programmes, so the
+    household alone no longer says which programme a delivery belongs to. A
+    row counts for this programme when the household is enrolled in it, the
+    row's assistance type is the programme's benefit type, and it was handed
+    over within the programme's dates. A household cannot be in two programmes
+    of one benefit type whose dates overlap (the enrolment rule), so a delivery
+    is never counted for two programmes.
 
     RPCMS records assistance and makes no payments: this is what a partner
     said it delivered, not what this system paid.
     """
-    r = rows("RPCMS_REGISTRY_DSN",
-             "select coalesce(sum(l.value_ugx), 0) as total "
-             "from g2p_register_assistance_ledger l "
-             "join g2p_register_refugee_households h "
-             "  on h.progres_id = l.household_progres_id "
-             " and h.record_status = 'ACTIVE' "
-             "where h.programme_code = %s and l.record_status = 'ACTIVE'", (code,))
+    sql = ("select coalesce(sum(l.value_ugx), 0) as total "
+           "from g2p_register_assistance_ledger l "
+           "join g2p_register_refugee_households h "
+           "  on h.progres_id = l.household_progres_id "
+           " and h.record_status = 'ACTIVE' "
+           f"where {_ENROLLED} and l.record_status = 'ACTIVE' ")
+    args = [code]
+    if benefit_type:
+        sql += "and l.assistance_type = %s "
+        args.append(benefit_type)
+    if starts:
+        sql += "and (l.handover_at is null or l.handover_at::date >= %s) "
+        args.append(starts)
+    if ends:
+        sql += "and (l.handover_at is null or l.handover_at::date <= %s) "
+        args.append(ends)
+    r = rows("RPCMS_REGISTRY_DSN", sql, tuple(args))
     return float(r[0]["total"]) if r else 0.0
 
 

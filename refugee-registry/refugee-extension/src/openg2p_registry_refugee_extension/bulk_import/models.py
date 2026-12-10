@@ -11,8 +11,11 @@ Three tables, because the import has three things to show an officer:
   household  one entry: the thing ProGres authenticates, one ID at a time
   member     one CSV line: the people, and which cell was wrong
 
-A household is the unit of authentication and of submission; a member is the
-unit of the file. One CSV line per person, grouped by ProGres ID.
+A household is the unit of submission; a member is the unit of the file and,
+since 8 Dec 2026, of authentication: every person's own ProGres ID is asked
+about. One CSV line per person, grouped by the household column - a temporary
+label such as HH-1 (or, as before 10 Dec 2026, one member's ProGres ID),
+repeated on each of the household's lines.
 """
 
 import uuid
@@ -109,7 +112,18 @@ class G2PRpcmsImportHousehold(BaseORMModel):
     batch_id: Mapped[str] = mapped_column(String, nullable=False, index=True)
     first_line: Mapped[int] = mapped_column(Integer, nullable=False)
 
+    # THE HOUSEHOLD COLUMN as the file wrote it (normalised: contract.group_key):
+    # since 10 Dec 2026 a temporary label of the officer's own - HH-1, HH-2 -
+    # and before that the ProGres ID of one member, which still works. Unique
+    # within a batch, because it is what the lines were grouped on. It is NOT
+    # the household's ID (RPCMS issues that: functional_record_id below, once
+    # submitted) and not a person (head_progres_id is the head's). The column
+    # keeps its old name: create_migrate never renames a column.
     progres_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    head_progres_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    # People in the household who will be registered: those with a ProGres ID
+    # that has not been refused. member_count counts every line.
+    members_included: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     id_expiry_date: Mapped[str | None] = mapped_column(String, nullable=True)
     location_code: Mapped[str | None] = mapped_column(String, nullable=True)
     member_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
@@ -122,6 +136,7 @@ class G2PRpcmsImportHousehold(BaseORMModel):
     errors: Mapped[list | None] = mapped_column(JSONB, nullable=True)
 
     # ONLY what ProGres v4 is permitted to return: an answer, a reference, a time.
+    # The HEAD's answer; each person's own is on their member row.
     progres_outcome: Mapped[str | None] = mapped_column(String, nullable=True)
     progres_reference: Mapped[str | None] = mapped_column(String, nullable=True)
     progres_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
@@ -149,7 +164,10 @@ class G2PRpcmsImportMember(BaseORMModel):
     # error message points at something the officer can actually find.
     line_number: Mapped[int] = mapped_column(Integer, nullable=False)
 
+    # The household column (see G2PRpcmsImportHousehold.progres_id).
     progres_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    # This person's own ProGres ID. Empty means they are left out.
+    individual_progres_id: Mapped[str | None] = mapped_column(String, nullable=True)
     member_name: Mapped[str | None] = mapped_column(String, nullable=True)
     sex: Mapped[str | None] = mapped_column(String, nullable=True)
     age: Mapped[str | None] = mapped_column(String, nullable=True)
@@ -157,6 +175,16 @@ class G2PRpcmsImportMember(BaseORMModel):
 
     valid: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     errors: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+
+    # LEFT OUT, and why: no ProGres ID in the file, or ProGres did not
+    # authenticate the one given. The rest of the household goes ahead.
+    # Nullable so a table that predates the column reads as "included".
+    included: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=True)
+    note: Mapped[str | None] = mapped_column(String, nullable=True)
+    # This person's ProGres answer: Yes/No, a reference, a time. Nothing else.
+    progres_outcome: Mapped[str | None] = mapped_column(String, nullable=True)
+    progres_reference: Mapped[str | None] = mapped_column(String, nullable=True)
+    progres_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
     __table_args__ = (
         Index("ux_rpcms_import_member_batch_line", "batch_id", "line_number",

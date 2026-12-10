@@ -4,10 +4,11 @@ from odoo.exceptions import UserError
 from .program import _notify
 
 from .rpcms_db import (
-    count_partner_programme_households,
+    count_programme_households_at,
     partner_area_code,
     partner_blockers,
     registry_partners,
+    zone_rivals,
 )
 
 
@@ -17,7 +18,14 @@ class G2PAgencyProgramBenefitCodes(models.Model):
     no longer required: MOU_REQUIRED in rpcms_db.py),
     permit current, and working somewhere that overlaps the programme's target
     area (3 Dec 2026). Enforced on create, so every path into PBMS is covered,
-    not just the Link partner button."""
+    not just the Link partner button.
+
+    The link is what makes a partner serve households (8 Dec 2026): it serves
+    every household of the programme in its own zone. Linking or unlinking
+    changes who serves whom at once; no household is reassigned.
+
+    One partner per zone, across all programmes (10 Dec 2026): a partner whose
+    zone another registry partner also works in is refused (zone_rivals)."""
 
     _inherit = "g2p.agency.program.benefit.codes"
 
@@ -48,14 +56,22 @@ class G2PAgencyProgramBenefitCodes(models.Model):
                 partners = registry_partners()
             partner = partners.get(agency.agency_mnemonic or "")
             blockers = partner_blockers(partner)
-            # Outside the target area it could never be given a household
+            # Outside the target area it could never serve a household
             # under this programme (the link dialog does not offer it either).
             if partner and program.rpcms_target_location_ids \
                     and not program._rpcms_area_overlaps(partner_area_code(partner)):
                 blockers.append(
                     "it works outside the programme's target area ("
                     + ", ".join(program.rpcms_target_location_ids.mapped("complete_name"))
-                    + "), so it could never be given a household under it")
+                    + "), so it could never serve a household under it")
+            # One partner per zone, across all programmes (10 Dec 2026).
+            rivals = zone_rivals(agency.agency_mnemonic or "", partners)
+            if rivals:
+                blockers.append(
+                    f"its zone ({partner_area_code(partner)}) also has "
+                    f"{', '.join(rivals)} in the registry, and only one partner may "
+                    f"work in a zone. Move one of them to another zone in the "
+                    f"registry first")
             if blockers:
                 raise UserError(f"{agency.name} ({agency.agency_mnemonic}) cannot be linked to "
                                 f"{program.program_mnemonic}: {'; '.join(blockers)}.")
@@ -69,37 +85,50 @@ class G2PAgencyProgramBenefitCodes(models.Model):
     def action_rpcms_unlink(self):
         """Take this partner off this programme.
 
-        REFUSED WHILE IT STILL SERVES HOUSEHOLDS under the programme. Those
-        households carry the pair on their own register row; removing the link
-        underneath them would leave the registry pointing at a partner the
-        programme no longer has, and the next eligibility run would quietly
-        disagree with the screen. Reassign them first - the assignment screens
-        are where that decision belongs.
+        ALLOWED WHILE IT SERVES HOUSEHOLDS (8 Dec 2026). Until then this was
+        refused, because each household named its partner and unlinking would
+        have left it pointing at one the programme no longer had. Nothing on a
+        household names its partner any more: it is served by the partners
+        linked to its programme who work in its zone, worked out on every read.
+        So unlinking simply changes who serves whom, and the message says what
+        changed - who still serves that zone, or that nobody does now. What a
+        partner already recorded as delivered stays in the ledger under its
+        name.
         """
+        notes = []
+        try:
+            partners = registry_partners()
+        except Exception:  # noqa: BLE001 - registry down: unlink, say less
+            partners = {}
         for rec in self:
             programme = rec.program_id
             ref = rec.agency_id.agency_mnemonic or ""
-            if programme.is_refugee_programme and ref:
-                try:
-                    serving = count_partner_programme_households(
-                        programme.program_mnemonic, ref)
-                except Exception:  # noqa: BLE001 - registry down: do not guess
-                    raise UserError(
-                        "The RPCMS registry cannot be reached, so it is not known "
-                        "whether this partner still serves households under this "
-                        "programme. Try again when the registry is up.") from None
-                if serving:
-                    raise UserError(
-                        f"{rec.agency_id.name} still serves {serving} household"
-                        f"{'' if serving == 1 else 's'} under "
-                        f"{programme.program_mnemonic}. Move them to another partner "
-                        f"on the registry's Assign households screens first; "
-                        f"unlinking now would leave those households pointing at a "
-                        f"partner this programme no longer has.")
+            if not (programme.is_refugee_programme and ref and partners):
+                continue
+            zone = partner_area_code(partners.get(ref))
+            others = [
+                partners[o]["name"] or o
+                for o in (programme.rpcms_partner_link_ids - rec).agency_id.mapped(
+                    "agency_mnemonic")
+                if o in partners and partner_area_code(partners[o]) == zone]
+            try:
+                there = count_programme_households_at(programme.program_mnemonic, zone)
+            except Exception:  # noqa: BLE001
+                there = 0
+            if not there:
+                continue
+            households = f"{there} household{'' if there == 1 else 's'}"
+            notes.append(
+                f"{households} of {programme.program_mnemonic} in its zone "
+                + (f"{'is' if there == 1 else 'are'} still served by {', '.join(others)}."
+                   if others else
+                   f"now {'has' if there == 1 else 'have'} no partner, until one "
+                   f"working there is linked."))
         names = ", ".join(self.mapped("agency_id.name"))
         programmes = ", ".join(self.mapped("program_id.program_mnemonic"))
         self.unlink()
-        return _notify(f"{names} unlinked from {programmes}.", "success")
+        return _notify(" ".join([f"{names} unlinked from {programmes}.", *notes]),
+                       "warning" if any("no partner" in n for n in notes) else "success")
 
     def unlink(self):
         refugee = self.program_id.filtered("is_refugee_programme")

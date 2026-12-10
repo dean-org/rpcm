@@ -166,17 +166,21 @@ def test_person_name_fields_reject_digits():
 
 def test_household_form_has_programme_partner_and_members():
     prog = {x["widget-id"]: x for x in _widgets(_section("refugee_household_programme_section"))}
-    assert prog["programme_code"]["widget-data-source"]["params"]["attribute_id"] == "RPCMS_PROGRAMME"
+    # Several programmes, listed (8 Dec 2026); the enrolments table is the authority.
+    assert prog["programmes"]["widget"] == "text"
+    assert "programme_code" not in prog
     assert prog["registered_by_partner"]["widget-data-source"]["params"]["attribute_id"] == "RPCMS_PARTNER"
     members = next(t for t in gen.SECTIONS if t[1] == "refugee_household_members_section")
     assert members[2] == gen.MEMBER and members[6] is True          # child register, list section
     table = list(_widgets(members[5]))[0]
     assert table["widget"] == "table"
     assert {c["column-key"] for c in table["widget-data-columns"]} == {
-        "member_name", "sex", "age", "relationship_to_head"}
+        "member_name", "individual_progres_id", "sex", "age", "relationship_to_head"}
 
 
 def test_composition_is_calculated_not_typed():
+    assert "number_of_elderly_members" in {x["widget-id"] for x in _widgets(
+        _section("refugee_household_composition_section"))}
     for wid, w in {x["widget-id"]: x for x in
                    _widgets(_section("refugee_household_composition_section"))}.items():
         assert w.get("widget-readonly") is True, wid
@@ -208,10 +212,10 @@ def test_the_id_expiry_date_is_on_no_form_and_in_no_list():
 
 
 def test_the_household_programme_is_shown_on_the_record_but_set_nowhere_on_it():
-    """The Assign households screens are the one place a programme is set. The
-    record still says where a household stands, read-only."""
+    """The Assign households screen is the one place a programme is set. The
+    record still says which programmes a household is in, read-only."""
     assert "refugee_household_programme_section" in _view_only()
-    for wid in ("programme_code", "registered_by_partner"):
+    for wid in ("programmes", "registered_by_partner"):
         assert _widget("refugee_household_programme_section", wid)["widget-readonly"] is True
 
 
@@ -223,8 +227,27 @@ def test_the_partner_reference_is_shown_and_never_typed():
 
 
 def test_the_id_label_is_just_id():
-    """The stakeholders asked for "ID", not "ProGres ID"."""
-    assert _widget("refugee_household_identity_section", "progres_id")["widget-label"] == "ID"
+    """The stakeholders asked for "ID", not "ProGres ID". Since 8 Dec 2026 the
+    ID is each PERSON's, a column of the members table, and is required."""
+    members = next(t for t in gen.SECTIONS if t[1] == "refugee_household_members_section")
+    table = list(_widgets(members[5]))[0]
+    column = next(c for c in table["widget-data-columns"]
+                  if c["column-key"] == "individual_progres_id")
+    assert column["widget-label"] == "ID"
+    assert column["widget-required"] is True
+    assert column["widget-data-validation"] == gen.PROGRES_ID
+
+
+def test_the_households_ids_are_shown_not_typed():
+    """The household's own ID is issued by RPCMS and its ProGres ID is its
+    head's: the Identity section is on the saved record only, all read-only."""
+    assert "refugee_household_identity_section" in _view_only()
+    identity = {x["widget-id"]: x for x in
+                _widgets(_section("refugee_household_identity_section"))}
+    assert identity["functional_record_id"]["widget-label"] == "Household ID"
+    assert all(w.get("widget-readonly") is True for w in identity.values())
+    for field in ("progres_id", "functional_record_id"):
+        assert field in iv.HOUSEHOLD_SERVER_OWNED
 
 
 def test_check_results_read_yes_or_no():

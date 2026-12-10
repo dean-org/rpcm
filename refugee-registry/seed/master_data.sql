@@ -87,6 +87,7 @@ INSERT INTO g2p_attribute_values
   ('at-livelihood-input',  'ASSISTANCE_TYPE', 'LIVELIHOOD_INPUT',  'Livelihood Input',       NULL, 5),
   ('at-education-support', 'ASSISTANCE_TYPE', 'EDUCATION_SUPPORT', 'Education Support',      NULL, 6),
   ('at-wash-support',      'ASSISTANCE_TYPE', 'WASH_SUPPORT',      'WASH Support',           NULL, 7),
+  ('at-elderly-support',   'ASSISTANCE_TYPE', 'ELDERLY_SUPPORT',   'Elderly Support (Pension)', NULL, 8),
   ('sec-food-security',    'SECTOR',          'FOOD_SECURITY',     'Food Security',          NULL, 1),
   ('sec-livelihoods',      'SECTOR',          'LIVELIHOODS',       'Livelihoods',            NULL, 2),
   ('sec-wash',             'SECTOR',          'WASH',              'Water, Sanitation and Hygiene', NULL, 3),

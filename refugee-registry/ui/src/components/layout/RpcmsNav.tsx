@@ -58,12 +58,10 @@ const ITEMS: NavItem[] = [
     {
         key: 'rpcms_nav_assign',
         fallback: 'Assign',
-        href: '/rpcms-assign/partner',
+        // One screen since 8 Dec 2026: households go to a programme, and the
+        // partners serving them follow from their zone.
+        href: '/rpcms-assign/programme',
         match: ['/rpcms-assign'],
-        children: [
-            { key: 'rpcms_assign_to_partner', fallback: 'To a partner', href: '/rpcms-assign/partner' },
-            { key: 'rpcms_assign_to_programme', fallback: 'To a programme', href: '/rpcms-assign/programme' },
-        ],
     },
     {
         key: 'rpcms_nav_approvals',

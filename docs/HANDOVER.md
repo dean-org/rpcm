@@ -64,7 +64,7 @@ Root is the folder you cloned.
 | `refugee-registry/refugee-extension/` | The registry domain package (registers, services, form metadata) |
 | `refugee-registry/refugee-extension/src/.../bulk_import/` | **CSV household import**: the contract and its two offline pre-checks, three staging tables, the sequential ProGres pass, submission through the platform's own intake service, and the HTTP endpoints |
 | `refugee-registry/scripts/` | `generate_register_metadata.py` (forms + translations), `demo_seed.py`, `reset_demo.py`, `bulk_import.py` (the import CLI) |
-| `refugee-registry/ui/` | **The staff UI overlay**: the RPCMS import screens, laid over the platform's staff portal UI by `./run.sh ui`. Read `ui/README.md` first - TWO upstream files are replaced, both of them menus |
+| `refugee-registry/ui/` | **The staff UI overlay**: the RPCMS import screens, laid over the platform's staff portal UI by `./run.sh ui`. Read `ui/README.md` first - FOUR upstream files are replaced: the two menus, `Header.tsx`, and (9 Dec 2026) the export-list route, so the register's **Export → Download** works (the platform's link pointed at `minio:9000`, unreachable from a browser) |
 | `refugee-registry/seed/master_data.sql` | Locations and code lists |
 | `refugee-registry/mocks/` | ProGres v4, URSB, NGO Bureau, UGPass + their data files |
 | **`rpcms-pbms/`** | **Our fork of pbms-connectors.** The PBMS Odoo addon and the registry adapter |
@@ -169,8 +169,13 @@ reading why:
 **State as of the last session** (verify, do not trust): 3 partners, 24
 households — 14 across `PRG-2026-001` (complete: 5 of 8 eligible, cycle 2026-11,
 UGX 750,000 assigned) and `PRG-2026-002` (ready for eligibility), plus 10 seeded
-deliberately unassigned for the assignment screens — and two AMP records,
-`AMP-UG-2026-00731` and `-00732`, one funding each programme.
+deliberately unassigned for the Assign households screen — and two AMP records,
+`AMP-UG-2026-00731` and `-00732`, one funding each programme. Since 8 Dec 2026
+`./run.sh demo-seed` adds `PRG-2026-003` (school support, 3 households also in
+`PRG-2026-001`), `PRG-2026-004` (elderly support, 2 `PRG-2026-001` households too, each with a
+member aged 60+) and `PRG-2026-005` (Yumbe food, empty: enrolling a `PRG-2026-001`
+household is refused as the same benefit twice). That state is not verified on
+the live stack.
 
 **Bulk household import (CSV)** was added on 20 November 2026 at management's
 request. The gates, in order:
@@ -185,10 +190,27 @@ request. The gates, in order:
    target fields are read from `g2p_register_sections.section_ui_schema`, so
    the import has no column list of its own: add a field to the form and it
    becomes mappable. Errors name the **file's own column**;
-3. **reference checks** - the location is real, the ProGres ID is not already
-   registered or already waiting for approval. One query for the whole batch;
-4. **ProGres v4** - one household at a time, in file order, which marks a
-   refusal and carries on instead of failing the file.
+3. **reference checks** - the location is real **and is a zone** (the full
+   address, down to the 4th level, since 8 Dec 2026), no person's ProGres ID is
+   already registered or already waiting for approval. One query for the whole
+   batch. A missing or coarse location is shown against its line on the upload
+   screen;
+4. **ProGres v4** - one household at a time, in file order, and within it one
+   **person** at a time: a NO for the head marks the household refused; a NO
+   for anyone else leaves that person out; either way the file carries on.
+
+**Since 8 Dec 2026 every person has their own ProGres ID**, a column of the
+file and of the form's members table. A file groups its lines by a
+**household column**: since 10 Dec 2026 a **temporary label of the officer's
+own** — `HH-1`, `HH-2`, … — the same on each of the household's lines (matched
+without regard to case; a member's ProGres ID, the old rule, still works). It
+only groups the lines and is never stored. A person with no ID is left out and their line says so; a
+head with no ID refuses the household. The household is then issued its own
+ID, **HH-<year>-<number>**, and carries its head's ProGres ID as `progres_id`
+(the ledger and PBMS key on it). Households registered before keep their old
+reference, which is the head's ProGres ID. Sample files in the new format:
+`docs/demo_household_csv/` (five clean batches of 6–10 households and one
+that fails on purpose; see its `README.md`).
 
 Only households that pass all of it are submitted, and they go through the
 platform's own intake service, so the approval queue still applies.
@@ -206,7 +228,7 @@ batch state, the batch's `programme_code`/`registered_by_partner` columns,
 component and `./run.sh import map`.
 
 **Approving is on the import screen** (25 November 2026). A submitted household
-is an intake submission, not a register row, so the assignment screens could not
+is an intake submission, not a register row, so the assignment screen could not
 see it and a finished import looked like it had done nothing. *Approve and
 register* takes the approval decision there, through the platform's own approval
 service with the officer's own token: the gate is unchanged and AWE still records
@@ -215,39 +237,101 @@ Tasks. The counts are read from the platform's submission table on every request
 so a submission approved from Tasks shows on the import screen too. The CLI
 refuses to approve on purpose — an approval is recorded against a person.
 
-**Assignment** (24 November 2026) is the two decisions that used to live on the
-import screen, taken over the **register** instead:
+**Assignment** (24 November 2026; reshaped twice on 8 December 2026) is what
+used to live on the import screen, taken over the **register** instead. OPM
+chooses **only the programme**, and **a household may be in several**:
 
-* **to a partner** - which NGO serves the household. The pool is every ACTIVE
-  household with no partner yet, whatever brought it in. The registry's own
-  rule applies and nothing else: `partner_blockers`;
-* **to a programme** - the partner comes first and the programme list follows
-  from it, because PBMS decides which programmes a partner is linked to. The
-  target area is checked **per household**, so one household outside it is
-  skipped and named while the rest go through.
+* a household is **enrolled** in a programme - one row per household per
+  programme in `g2p_rpcms_programme_enrolments` (`ACTIVE` or `WITHDRAWN`). A
+  family can get school support for its children *and* an elderly pension for
+  its grandmother at the same time;
+* **never the same benefit twice.** Enrolling is refused when the household is
+  already in another programme with the **same benefit type** (PBMS's
+  `rpcms_benefit_type`) **and dates that overlap** - *"already receives cash for
+  food under PRG-2026-001 (2026-01-01 to 2026-12-31)"*. Different benefits, or
+  the same benefit in a later period, are allowed. The terms are read from PBMS
+  for every refugee programme, so if PBMS is down enrolling is refused rather
+  than guessed;
+* **leaving is a withdrawal, with a reason.** The enrolment is ended, not
+  deleted: who, when and why stay on the row and in the trail, and the
+  household stays in its other programmes. It may be enrolled again later (a
+  partial unique index allows one ACTIVE row per household and programme);
+* the pool is every ACTIVE household; *Only households in no programme yet*
+  narrows it. Choosing a programme lists only the households **inside its
+  target area** and **not already in it**, counts the rest, and marks any that
+  would get the same benefit twice;
+* **nobody chooses a partner.** A household is served, under each of its
+  programmes, by the partner PBMS has **linked to that programme** that works
+  in **its zone**. **One partner per zone, across all programmes** (10 Dec 2026,
+  OPM): the registry refuses a second partner in a taken zone, on registration
+  and on a change request, and PBMS refuses to link a partner whose zone another
+  registry partner also works in. Two partners left in one zone from before the
+  rule show as a red **clash** to fix, not as a shared zone. A household no
+  partner serves yet is still enrolled, shows *No partner serves this location
+  yet*, and waits for one;
+* it is **worked out, not stored**: link a partner in PBMS, or unlink one, and
+  who serves whom changes at once, with nothing reassigned. Unlinking is no
+  longer refused while the partner serves households; PBMS says who still
+  serves that zone, or that nobody does. Each assistance record still names
+  the partner who actually delivered, so history does not move;
+* `registered_by_partner` on the household now only records who registered it
+  (old households keep their value). Nothing sets it any more.
 
-Both are at `/en/rpcms-assign/partner` and `/en/rpcms-assign/programme`, in the
-register's ⋯ menu under **Assign households**, as an API at
-`/rpcms-assignment/*`, and as `./run.sh assign`. The register row is written in
-place - this is OPM recording a decision *about* a household, not a correction
-of what the household told us, so it does not go through the change-request
-machinery that exists to protect the household's own data. Every change is
-logged in `g2p_rpcms_assignments`.
+**Where it is read.** The household's `programmes` column is a read-only,
+comma-joined copy of its ACTIVE enrolments, for the record and the list; the
+enrolments table is the truth. The old `programme_code` column is **kept but
+superseded**: the registry's startup copies it into the enrolments table once
+(guarded, so a withdrawal is never undone) and nothing reads or writes it after
+that. PBMS selects a programme's households through the enrolments: the scope
+rule is now `[('enrolled_in', '=', <code>)]`, a SQLAlchemy comparator on the
+adapter model that becomes an `EXISTS` on the enrolments table, so the stock
+domain compiler is unchanged. Module migration `17.0.1.0.3` rewrites old
+`programme_code` scope rules (only the `-SCOPE`/`-ENT` ones; a hand-made rule is
+left alone). A programme's *delivered* figure counts a ledger row only when the
+household is enrolled in it, the row's assistance type is its benefit type and
+it was handed over within its dates - with the same-benefit rule, no delivery
+is counted twice.
 
-**A partner only takes households inside its operating area** (25 Nov 2026) —
-at that place or below it, never a household recorded only above it. Enforced
-per household on the server for both assignments (a programme checks its
-target area *and* the partner's area); the partner screen lists only what the
-chosen partner may take and says how many it left out. Found by the client: a
-Western-region household could be given to a South Western partner. The demo
-seed broke the same rule — West Nile Relief Partners was registered for
-Adjumani while serving Bidibidi — so it is now a West Nile **regional**
-partner (`UG-WN`), and two tests keep the seed inside the rule.
+**Members aged 60+** (`number_of_elderly_members`) is worked out with the other
+counts and offered as a PBMS rule field, so a pension programme can say
+`number_of_elderly_members >= 1` the way a school programme says
+`number_of_children >= 1`. Benefit type `ELDERLY_SUPPORT` *Elderly Support
+(Pension)* was added (PBMS's own type for it is `CASH_DIGITAL`).
 
-**The location filter looks both ways.** A household may be recorded at any
-level of the hierarchy, so filtering on a zone also returns households recorded
-only as the settlement or the district above it. Without that, a zone filter
-returns nothing for a file that gave no zone - which is most of them.
+**A move can still be refused.** A change request that moves a household checks
+every programme it is ACTIVE in that is still running; if the new zone is
+outside one's target area the change is refused with *"Withdraw it from … on the
+Assign households screen first"*.
+
+It is at `/en/rpcms-assign/programme`, in the register's ⋯ menu under **Assign
+households**, with two modes - *Enrol households* and *Enrolled · withdraw* - as
+an API at `/rpcms-assignment/*` (`assign-programme`, `withdraw-programme`) and
+as `./run.sh assign` (`to-programme`, `enrolled`, `withdraw`). The partner
+screen (`/rpcms-assign/partner`) and its `assign-partner` route are gone. The
+register is written in place - this is OPM recording a decision *about* a
+household, not a correction of what the household told us, so it does not go
+through the change-request machinery that exists to protect the household's own
+data. Every enrolment and withdrawal is logged in `g2p_rpcms_assignments`
+(withdrawal: previous value the programme, new value empty, note the reason),
+with the partners serving the household at that moment.
+
+**Every partner and every household has a full address, down to the zone**
+(8 Dec 2026) - region › district › settlement › zone, the 4th level. That is
+what makes "same zone" an exact match instead of a guess about whether "West
+Nile" covers "Bidibidi". Held by `register_domain/services/full_address.py` and
+asked by both domain services on every section save, change request and
+submission; the forms' location widget is required, so it keeps back a value
+until every level is picked; the **CSV import refuses a line whose location is
+not a zone code**, or is empty, and says so on the upload screen. Records made
+before the rule keep their address; the assignment screen flags a household
+whose address stops short of the zone and refuses to assign it until the zone
+is recorded (a change request), and a partner recorded above a zone serves
+nobody. `./run.sh demo-seed` moves the records **it** made to their zones. One
+partner works in **one zone** (the form has one location); a partner working in
+several zones is not modelled.
+
+The location filter looks **down**: a settlement shows every zone's households.
+(Until 8 Dec 2026 it also looked up, for households recorded coarsely.)
 
 **Verified live**: ten seeded unassigned households split between two partners
 by location, then registered under a programme, with the two recorded only at
@@ -272,11 +356,15 @@ form asks two things: a donor name (typed — OPM has no donor list and a new
 donor can appear at any time) and an amount. `AMP-UG-<year>-NNNNN` is generated
 on save.
 
-A programme now picks one **committed** record in its new *Funding* group, and
-that record sets both its donor and its programme amount, which become
-read-only. **One AMP record funds one programme**, enforced by a UNIQUE index on
-`g2p_program_definition.rpcms_amp_record_id`, so a commitment cannot be spent
-twice. A programme with no AMP record does not get past step 1.
+A programme picks one **committed** record in its *Funding* group, which sets
+its donor, and types the **amount allocated to this programme** - its share of
+that record. **Since 8 Dec 2026 one record may fund several programmes**, each
+taking a share, and together they can never take more than the commitment
+(`program._check_rpcms_amp_share`); the form shows what is still available as
+the amount is typed, and the dropdown offers only records with money left.
+Until then one record funded exactly one programme, which took the whole
+commitment, enforced by a UNIQUE index that migration `17.0.1.0.2` drops. A
+programme with no AMP record does not get past step 1.
 
 It was built from `docs/proposals/amp-pbms-mock.html`, which the client signed
 off first; keep that page as the record of what was agreed. **Verified live**
@@ -290,11 +378,11 @@ the flow. On the platform's own screens, through metadata only: the household
 list no longer repeats the ID in four columns; check results read *Yes/No*, not
 *True/False*; the partner record shows its `PRT-` reference; the household form
 is **ID, location, members** and nothing else — the Programme section is
-**read-only on the record** and set only on the Assign households screens. On
+**read-only on the record** and set only on the Assign households screen. On
 our screens: the CSV column matcher recognises the headers partners actually use
 (it found 1 of 6 in a typical file, now 6 of 6), the batch page speaks in words
 and fills the button for the next step, long messages wrap instead of running
-off the page, the mapper folds once applied, and the assignment screens keep the
+off the page, the mapper folds once applied, and the assignment screen keeps the
 Assign button in view. The empty *Import from verifiable credentials* menu group
 is gone from both menus.
 
@@ -306,9 +394,9 @@ places — the registry (`domain_services.py`) and PBMS (`rpcms_db.py`). If they
 disagree, PBMS links a partner the registry then refuses for every household.
 
 **Navigation** (25 Nov 2026, approved): the header now carries *Households,
-Partners, Import, Assign ▾, Approvals ▾* on every page — the platform had none,
+Partners, Import, Assign, Approvals ▾* on every page (*Assign* is a plain link since 8 Dec 2026) — the platform had none,
 and Import and Assign were reachable only from a register's ⋯ menu. This makes
-**three** replaced upstream files (`Header.tsx`, plus the two menu files); the
+**three** replaced upstream files (`Header.tsx`, plus the two menu files; a fourth, the export-list route, came on 9 Dec 2026); the
 links themselves are a new file, `RpcmsNav.tsx`.
 
 Still not done from the audit, because each needs another upstream file replaced

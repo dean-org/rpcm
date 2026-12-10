@@ -191,7 +191,7 @@ is what you type into. A form whose sections do not exist renders empty.
 | `./run.sh reset-demo [--yes \| --orphans]` | `in_registry /s/reset_demo.py` | Dry run by default. A full reset ends with a **sweep**: every table in the registry DB outside its KEPT list is counted, and anything still holding rows is printed as a warning — so a reset that misses a table is visible at once instead of surfacing as stale rows on a screen days later |
 | `./run.sh test` | `run_tests` | Registry test suite inside the staff-api image, source mounted read-only |
 | `./run.sh import …` | `bulk_import` | The CSV import CLI (05 Trace F) |
-| `./run.sh assign …` | `assignment` | Assign registered households to a partner, then to a programme (05 Trace G). `overview`, `partners`, `locations`, `pool`, `to-partner`, `programmes`, `held`, `to-programme`, `history` |
+| `./run.sh assign …` | `assignment` | Enrol registered households in programmes — several each, never the same benefit twice — and withdraw them with a reason; the partners serving each follow from its zone (05 Trace G). `overview`, `partners`, `locations`, `programmes`, `pool`, `to-programme`, `enrolled`, `withdraw`, `history` |
 | `./run.sh ui` | `staff_ui` | Builds and starts our staff UI on :3000 (09) |
 
 `in_registry` and `bulk_import` run a **throwaway container** from

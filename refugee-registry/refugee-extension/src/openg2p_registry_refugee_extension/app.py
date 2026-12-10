@@ -55,6 +55,7 @@ from .register_domain.services import (
 )
 from .assignment import (
     G2PRpcmsAssignment,
+    G2PRpcmsProgrammeEnrolment,
     RpcmsAssignmentController,
     RpcmsAssignmentService,
 )
@@ -66,6 +67,8 @@ from .bulk_import import (
     RpcmsBulkImportService,
     RpcmsHouseholdImportController,
 )
+
+from .register_domain.services.household_ids import SEQUENCE as HOUSEHOLD_SEQUENCE
 
 _logger = logging.getLogger(_config.logging_default_logger_name)
 
@@ -109,7 +112,7 @@ async def _backfill(sql: str) -> None:
 
     async with dbengine.get().begin() as conn:
         result = await conn.execute(text(sql))
-        if result.rowcount:
+        if (result.rowcount or 0) > 0:  # DDL reports -1
             _logger.info("backfilled %s row(s): %s", result.rowcount, sql)
 
 
@@ -212,6 +215,9 @@ class Initializer(BaseInitializer):
             # 4b. The assignment trail. Independent of everything above: it
             #     records decisions about register rows that already exist.
             await G2PRpcmsAssignment.create_migrate()
+            # 4c. Programme enrolments (8 Dec 2026): a household may be in
+            #     several programmes, so they are rows, not a column.
+            await G2PRpcmsProgrammeEnrolment.create_migrate()
 
             # 5. Columns added since the tables were first created.
             await _add_missing_columns([
@@ -221,6 +227,10 @@ class Initializer(BaseInitializer):
                 G2PRegisterNGOPartner,
                 G2PRegisterHistoryNGOPartner,
                 G2PIntakeFormNGOPartner,
+                # Members gained their own ProGres ID and its answer (8 Dec 2026).
+                G2PRegisterHouseholdMember,
+                G2PRegisterHistoryHouseholdMember,
+                G2PIntakeFormHouseholdMember,
                 # The batch gained the programme it is mapped to, which is not
                 # in the CSV. An existing staging table has to grow those
                 # columns or the first upload after an upgrade fails.
@@ -229,7 +239,49 @@ class Initializer(BaseInitializer):
                 G2PRpcmsImportMember,
                 G2PRpcmsImportMapping,
                 G2PRpcmsAssignment,
+                G2PRpcmsProgrammeEnrolment,
             ])
+            # The counter behind household references, HH-<year>-<number>.
+            await _backfill(f"CREATE SEQUENCE IF NOT EXISTS {HOUSEHOLD_SEQUENCE}")
+            # One programme per household became many (8 Dec 2026): enrol
+            # every household in the programme its old column named. Guarded
+            # on ANY enrolment for the pair, so a withdrawal is not undone on
+            # the next start. The old column is left as it was.
+            await _backfill(
+                "INSERT INTO g2p_rpcms_programme_enrolments "
+                "  (enrolment_id, internal_record_id, progres_id, programme_code, "
+                "   status, enrolled_by, enrolled_at) "
+                "SELECT gen_random_uuid()::text, h.internal_record_id, h.progres_id, "
+                "       h.programme_code, 'ACTIVE', 'migration: programme_code', now() "
+                "FROM g2p_register_refugee_households h "
+                "WHERE h.programme_code IS NOT NULL AND h.programme_code <> '' "
+                "  AND NOT EXISTS (SELECT 1 FROM g2p_rpcms_programme_enrolments e "
+                "    WHERE e.internal_record_id = h.internal_record_id "
+                "      AND e.programme_code = h.programme_code)"
+            )
+            await _backfill(
+                "UPDATE g2p_register_refugee_households h SET programmes = ("
+                "  SELECT string_agg(e.programme_code, ', ' ORDER BY e.programme_code) "
+                "  FROM g2p_rpcms_programme_enrolments e "
+                "  WHERE e.internal_record_id = h.internal_record_id "
+                "    AND e.status = 'ACTIVE') "
+                "WHERE h.programmes IS NULL AND EXISTS (SELECT 1 FROM "
+                "  g2p_rpcms_programme_enrolments e WHERE e.status = 'ACTIVE' "
+                "  AND e.internal_record_id = h.internal_record_id)"
+            )
+            # Members aged 60 or over, counted for households that have
+            # members (the rest keep their typed counts, as before).
+            await _backfill(
+                "UPDATE g2p_register_refugee_households h SET "
+                "  number_of_elderly_members = (SELECT count(*) FROM "
+                "    g2p_register_household_members m WHERE "
+                "    m.link_internal_record_id = h.internal_record_id "
+                "    AND m.record_status = 'ACTIVE' AND m.age >= 60) "
+                "WHERE h.number_of_elderly_members IS NULL AND EXISTS (SELECT 1 FROM "
+                "  g2p_register_household_members m WHERE "
+                "  m.link_internal_record_id = h.internal_record_id "
+                "  AND m.record_status = 'ACTIVE')"
+            )
             # A partner registered before validation existed has not been
             # validated: its status is PENDING, not blank.
             await _backfill(

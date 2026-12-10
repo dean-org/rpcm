@@ -81,7 +81,7 @@ cd refugee-registry
 | `./run.sh test` | runs the registry test suite inside the registry image |
 | `./run.sh ui` | builds and starts the staff UI **with the RPCMS import screens** (about a minute; takes port 3000 from the platform's own UI) |
 | `./run.sh import ...` | the CSV household import from the command line — `template`, `fields`, `upload`, `columns`, `auth`, `submit`, `show`, `lines`, `discard` |
-| `./run.sh assign ...` | assigning registered households — `overview`, `partners`, `locations`, `pool`, `to-partner`, `programmes`, `held`, `to-programme`, `history` |
+| `./run.sh assign ...` | enrolling registered households in programmes (a household may be in several, never the same benefit twice) — `overview`, `partners`, `locations`, `programmes`, `pool`, `to-programme`, `enrolled`, `withdraw`, `history` (the serving partners follow from the zone) |
 | `./run.sh reset-demo` | shows what a reset would remove — changes nothing |
 | `./run.sh reset-demo --yes` | removes the demo data so the demo can be run again from nothing |
 | `./run.sh reset-demo --orphans` | lists approval tasks whose record is gone; `--orphans --yes` removes them |
@@ -190,10 +190,15 @@ pgAdmin / DBeaver: host `localhost`, port `15432` or `15433`, database and user 
 select functional_record_id, organisation_name, compliance_status, validation_status,
        validated_by, mou_status, mou_signed_by from g2p_register_ngo_partners;
 -- households and members
-select h.progres_id, h.programme_code, h.registered_by_partner, h.household_size, count(m.*)
+select h.progres_id, h.programmes, h.registered_by_partner, h.household_size, count(m.*)
   from g2p_register_refugee_households h
   left join g2p_register_household_members m on m.link_internal_record_id = h.internal_record_id
  group by 1,2,3,4;
+-- programme enrolments (one row per household per programme; WITHDRAWN rows kept)
+select h.progres_id, e.programme_code, e.status, e.enrolled_at, e.withdrawn_reason
+  from g2p_rpcms_programme_enrolments e
+  join g2p_register_refugee_households h on h.internal_record_id = e.internal_record_id
+ order by 1, 2;
 -- pbms: per-household results and entitlements
 select p.program_mnemonic, r.household_ref, r.eligible, r.explanation
   from g2p_refugee_eligibility_result r join g2p_program_definition p on p.id = r.program_id;
@@ -206,8 +211,8 @@ select c.rpcms_name, e.household_ref, e.amount, e.state
 ## 5. The end-to-end flow
 
 **Getting around (since 25 Nov 2026).** The header on every page of :3000 carries
-*Households · Partners · Import · Assign ▾ · Approvals ▾* — the registers, the CSV
-import, the two assignment screens and the approval queues, in the order the flow
+*Households · Partners · Import · Assign · Approvals ▾* — the registers, the CSV
+import, the assignment screen and the approval queues, in the order the flow
 uses them. The register ⋯ menus still lead to the same places.
 
 Every step checks the one before it. A blocked step says why, on screen.
@@ -220,7 +225,7 @@ Every step checks the one before it. A blocked step says why, on screen.
 | 3 | Validate NGO | :3000 › Tasks › Form Submissions › View details › **Approve** / **Reject** | domain service `post_ingest` | approved + checks passed → **VALIDATED** (reviewer, time); approved + checks failed → **REJECTED** with the reason; rejected → never enters the register |
 | 4 | ~~Sign MoU~~ — **paused** | — | — | **Out of the flow since 25 Nov 2026**: RPCMS cannot hold a signed MoU. The section is on no form or record and the partner gate no longer asks for one. The code is kept, switched off by `MOU_REQUIRED = False` in the registry (`domain_services.py`) and in PBMS (`rpcms_db.py`) — see *Paused, not deleted* below |
 | 5 | Link partner | PBMS › the programme › **Link partner** | addon (link gate on create) | `g2p.agency` + `g2p.agency.program.benefit.codes`; only VALIDATED + compliant + current permit, on any path. Partner list republished to Master Data |
-| 6 | Register households | :3000 › Refugee Households › ⋮ More › Intake Forms › `refugee_household_intake` (or **Import from file**); then approve | intake hook + domain services | Three sections: **ID** (ProGres v4 authentication), **location**, **members** (exactly one head). No programme and no partner — both are set afterwards on the **Assign households** screens, which check the partner's standing and the programme's target area. On approval: household + members; size and composition calculated from the members. The record shows the programme and partner **read-only** |
+| 6 | Register households | :3000 › Refugee Households › ⋮ More › Intake Forms › `refugee_household_intake` (or **Import from file**); then approve | intake hook + domain services | Two sections: **location**, then **members** — each person with their **own ProGres ID**, every one authenticated with ProGres v4, exactly one head. The household is issued its own ID, **HH-<year>-<number>**, and its ProGres ID is the head's (since 8 Dec 2026). The location must be the **full address, down to the zone** — the form will not save a coarser one. No programme — it is set afterwards on the **Assign households** screen, which checks the programme's target area; the partners serving the household then follow from its zone (since 8 Dec 2026). On approval: household + members; size and composition calculated from the members. The record shows the programme **read-only**; its partner field only records who registered it |
 | 7 | Run eligibility | PBMS › the programme › **Run eligibility**, **Refresh results**, **Approve eligibility** | addon + PBMS celery | new PBMS enrolment cycle + list; PBMS's worker evaluates the rules against the registry; per-household result with the reason for each rule (UNIQUE per household); approval locks the list for cycles |
 | 8 | Create cycle | PBMS › the programme › **Cycles & entitlements** › Add a line; **Activate**, later **Close** | addon (`disbursement_cycle.py`) | PBMS disbursement cycle; Draft → Active → Closed; one active per programme; must lie within the programme's dates; needs approved eligibility |
 | 9 | Assign entitlements | same tab › **Assign entitlements**, **Refresh** | addon + PBMS celery | disbursement-stage list; PBMS computes entitlements; recorded per (cycle, household), eligible households only; **assigned and remaining** update on the programme; the list is **never approved**, so no envelope and no G2P Bridge |
@@ -263,11 +268,18 @@ Tick one or more and press **Link partners**. The list is rebuilt each time the
 dialog opens, so a partner validated a moment ago is there without reloading
 the page.
 
-**Unlink** is on each row of the *Partners* tab. It is **refused while that
-partner still serves households under that programme** — their register rows
-carry the pair, and removing the link underneath them would leave the registry
-pointing at a partner the programme no longer has. Move them on the
-*Assign households* screens first.
+**Linking is what makes a partner serve.** A partner serves the households of
+a programme it is linked to **in its own zone** — worked out, never stored
+(since 8 Dec 2026). Link one and the households in its zone are served by it at
+once. Only one partner may work in a zone (10 Dec 2026), so the dialog marks
+a partner whose zone another registry partner also works in *Zone not its own*
+and will not link it.
+
+**Unlink** is on each row of the *Partners* tab, and it is **allowed**. Nothing
+in the register points at the link, so nothing is left dangling. The message
+says what it changes: how many of the programme's households in that zone are
+still served by another partner, or — a warning — that they **now have no
+partner, until one working there is linked**. Their programme is unchanged.
 
 ### Paused, not deleted (25 Nov 2026)
 
@@ -315,28 +327,33 @@ replaces the amounts in that cycle; it never duplicates them.
 
 ### The AMP record: where the money comes from, and where it went
 
-A programme does not have a budget of its own. It draws on **one AMP record** —
-a donor commitment — and the programme amount *is* that commitment. The AMP
-screen is PBMS › **AMP**, next to Programs.
+A programme's money comes from **an AMP record** — a donor commitment — and the
+programme takes a **share** of it: the *Amount allocated to this programme*,
+typed on the programme's Funding group, with what is still available on the
+record shown beside it as you type. One record can fund several programmes
+(since 8 Dec 2026). The AMP screen is PBMS › **AMP**, next to Programs.
 
 * **The list** shows four columns: reference, donor, commitment, status. Nothing
   about spending. That is a question about one record, so it is answered on the
   record.
-* **The record** shows *committed by donor*, *assigned to households*, *recorded
-  as delivered* and *still uncommitted*, with the programme drawing on it
-  underneath, and one line in plain words tying them together.
+* **The record** shows the commitment, how much of it is *allocated to
+  programmes* and how much is *still available*, then what was *assigned to
+  households* and *recorded as delivered*, with the programmes drawing on it
+  and their shares underneath, and one line in plain words tying them together.
 * **New** asks two things: a donor name and an amount. The donor is typed, not
   picked from a list — OPM has no donor list and a new donor can appear at any
   time. That name is what the programme then shows as its donor.
 
 Three rules the screens enforce:
 
-* **One AMP record funds one programme** (a UNIQUE index, not a convention). Pick
-  a record already in use and PBMS refuses, naming the programme spending it.
+* **Programmes sharing a record can never take more than it commits.** Type a
+  share bigger than what is left and the form turns red; saving it is refused,
+  naming the other programmes. A record with nothing left is not offered in the
+  dropdown, and a commitment cannot be lowered below what is allocated.
 * **Only a *committed* record can fund a programme**, and a record in use cannot
   be deleted, closed or put back to draft.
-* **A programme can never budget more than the commitment.** The budget is
-  written from the record, and raising it by hand is refused.
+* **A programme's budget is its share.** Cycles are checked against the amount
+  allocated to the programme, not against the whole commitment.
 
 **Assigned, delivered, paid — three different things.** *Assigned* is what PBMS
 decided households are entitled to. *Delivered* is what partners **recorded** in
@@ -351,7 +368,8 @@ bare zero.
 * **PBMS decides eligibility and computes entitlements.** The addon explains each
   household's result with the same rules; a "mismatch" flag would show if they
   ever disagreed (0 in every test).
-* **Every refugee programme's rule 1 is its scope**, `[('programme_code', '=', <code>)]`;
+* **Every refugee programme's rule 1 is its scope**, `[('enrolled_in', '=', <code>)]` — the
+  households ACTIVE-enrolled in it (a household may be in several programmes);
   enabled rules follow as INTERSECT. A disabled rule is not sent to PBMS.
 * **Re-running never duplicates.** Results are UNIQUE per (programme, household),
   entitlements per (cycle, household). Results always come from the latest run; a
@@ -400,7 +418,8 @@ Locations**, *Sync from Master Data*) for choosing target locations.
   message names both rows. Exactly one member must be the head.
 * **An identifier already in use says so.** A ProGres ID or URSB number that is
   already registered, or already on another submission, is refused by name
-  ("already registered as UGA-00423318", "already on an unfinished form"). It
+  ("already registered as UGA-00423318", "already on an unfinished form"). A
+  person's ProGres ID is checked against every member of every household. It
   used to surface as `SYS-ERR-001 - UNEXPECTED_ERROR` several clicks later.
 * **A location outside the programme's area names the area it must be in.**
 * **In PBMS, "Program Mnemonic" is labelled Programme code** with an example,
@@ -420,8 +439,9 @@ Locations**, *Sync from Master Data*) for choosing target locations.
 * **Server side:** values posted for server-owned fields (compliance, evidence,
   validation, MoU status / signer, location codes) are dropped, at intake and on every
   change request, and the real checks are re-run.
-* **Household form:** ID, cascading location, members — nothing else. ProGres result
-  read-only; composition calculated from the members list. The ID expiry date and the
+* **Household form:** cascading location, then members, each with their own ProGres
+  ID — nothing else. The household's ID, its head's ID and ProGres result are
+  read-only on the saved record; composition calculated from the members list. The ID expiry date and the
   programme/partner pair are not on the form (see *Paused, not deleted* and step 6).
 * **Household Composition is on the record, not the form.** The counts are made
   from the members list when the household is ingested, so on the intake form
@@ -457,6 +477,9 @@ What the seed gives you:
 | Yumbe Livelihoods Trust `PRT-988001` | registered, **not compliant** (dissolved, permit expired) |
 | PRG-2026-001 Bidibidi Cash for Food 2026 | programme amount UGX 5,000,000; UGX 150,000 per household. Complete: 8 households, 5 eligible, cycle 2026-11 active, 5 × UGX 150,000 assigned, **UGX 4,250,000 remaining** |
 | PRG-2026-002 Adjumani Shelter Support 2026 | programme amount UGX 9,000,000; UGX 300,000 per household. Partner linked, 6 households, ready for eligibility |
+| PRG-2026-003 Bidibidi School Support 2026 | education support; rule *at least one child*. `UGA-00500001`, `-03`, `-05` — **also in PRG-2026-001**: one household, two programmes, two different benefits |
+| PRG-2026-004 Bidibidi Elderly Support 2026 | elderly support (pension); rule *members aged 60+ ≥ 1*. `UGA-00500002` and `-06` (a member aged 70, a head aged 60), also in PRG-2026-001 |
+| PRG-2026-005 Yumbe Emergency Food 2026 | cash for food, Jul 2026 – Jun 2027, Yumbe. **Empty on purpose**: try to enrol a PRG-2026-001 household and it is refused — the same benefit twice |
 | Free for live use | see the table below |
 
 ### The demo data, and where it lives
@@ -477,19 +500,23 @@ follow. Each is also served as JSON, so you can read it during a demo:
 | Kiryandongo Community Aid `PRT-733105` | `80020007733105` | `NGO/PMT/2025/5120` | COMPLIANT | **free** — register live |
 | Arua Women's Development Trust `PRT-561230` | `80020005561230` | `NGO/PMT/2023/1180` | **fails the permit only** | free — shows one failed check is enough |
 | Palabek Relief Initiative `PRT-644890` | `80020006644890` | `NGO/PMT/2026/6701` | COMPLIANT | free spare |
-| Bidibidi Youth Empowerment `PRT-812045` | `80020008812045` | `NGO/PMT/2026/7322` | COMPLIANT | free spare |
+| Bidibidi Youth Empowerment `PRT-812045` | `80020008812045` | `NGO/PMT/2026/7322` | COMPLIANT | seeded, validated, linked — Bidibidi Zone 5 |
 
 Each entry also carries the director, contact, operating area and sector to type on
 the form. Any number not in the file fails its check, which is itself worth showing.
 
-**Refugee households — `mocks/data/progres_individuals.json`** (46 IDs)
+**Refugee households — `mocks/data/progres_individuals.json`** (166 IDs)
+
+Every person needs their own ID (since 8 Dec 2026), so a household of four
+takes four.
 
 | ID range | Use |
 |---|---|
 | `UGA-00423318`, `UGA-00419907`, `UGA-00431145`, `UGA-00447781`, `UGA-00455012` | free, named cases (expiring ID, prior assistance, clean record) |
 | `UGA-00402277` | **inactive in ProGres** — authenticates NO, nothing is saved |
-| `UGA-00500001` … `UGA-00500014` | used by the demo seed; already registered, refused as duplicates |
-| `UGA-00600001` … `UGA-00600020` | **free** — register households live |
+| `UGA-00500001` … `UGA-00500024` | heads of the demo seed's households; already registered, refused as duplicates |
+| `UGA-0051xxxx` | the other members of those households, one ID each; already registered |
+| `UGA-00600001` … `UGA-00600060` | **free** — register households live |
 
 Household size and composition are not taken from ProGres: the partner lists the
 members on the form and RPCMS counts them — when the approved household is
@@ -524,13 +551,17 @@ lists every partner with the reason it can or cannot be linked. Choose Kiryandon
 Link partner.
 
 **6 · Register households (3 min) — registry.** Refugee Households › ⋮ More › Intake Forms
-› `refugee_household_intake`. ID `UGA-00600001` → Next (ProGres authenticates). Location
-West Nile › Adjumani › Pagirinya › Block A → Next. Members: **Add Record** for each — a head
-and four children → Next → Submit, then approve it in Tasks. Register a second, smaller one
-(`UGA-00600002`, three members). Then ⋮ More › **Assign households**: put both with
-*Kiryandongo…* (to a partner), then under `PRG-2026-010` (to a programme). To show the
-guard: pick a programme whose target area does not cover Pagirinya — each household is
-refused by name.
+› `refugee_household_intake`. Location West Nile › Adjumani › Pagirinya › Block A → Next.
+Members: **Add Record** for each — a head (`UGA-00600041`) and four children
+(`UGA-00600042` … `UGA-00600045`), each with their own ID → Next (ProGres authenticates
+every one) → Submit, then approve it in Tasks. The record shows its own **Household ID**,
+`HH-2026-…`, and the head's ID. Register a second, smaller one (`UGA-00600046` …
+`UGA-00600048`, three members). To show the refusal, give one member `UGA-00402277`. Then ⋮ More › **Assign households**: choose
+`PRG-2026-010`, tick both and **Enrol**. Their *Served by* reads *Kiryandongo…* — it is
+linked to the programme and works in Block A, so nobody had to pick it. To show the
+guard: pick a programme whose target area does not cover Pagirinya — neither household
+is listed. To show the full-address rule: try to save a household at Pagirinya with no
+block — the form refuses it.
 
 **7 · Eligibility (2 min) — PBMS.** The programme › **Run eligibility** → **Refresh
 results** after a few seconds: *Household results* shows each household, eligible or not,
@@ -568,12 +599,15 @@ On a batch's screen, in order down the page: the next step in one sentence, the
 counts, the column-matching panel, the households table with each ProGres
 answer, and the file line by line with the bad cells. Three buttons do the work,
 each one household at a time with a **Stop**: *Authenticate with ProGres v4*,
-*Register for approval*, then ***Approve and register***. **The programme and the
-partner are not here** — they are assigned afterwards, on their own screens.
+*Register for approval*, then ***Approve and register***. **The programme is not
+here** — households are enrolled afterwards, on the Assign households screen, and the partners
+serving each household follow from its zone. **Every household's location must be a
+zone** (region › district › settlement › zone): a settlement, a district or an empty
+location is marked INVALID on this screen with the reason, before ProGres is asked.
 
 **Approving is a step, and it is on this screen** (25 Nov 2026). A submitted
 household is NOT in the register: it is an intake submission waiting for OPM,
-exactly like a typed-in one, and until it is approved **the assignment screens
+exactly like a typed-in one, and until it is approved **the assignment screen
 cannot see it** — which is what made an import look like it had silently done
 nothing. The gate has not moved; the walk has. *Approve and register* decides
 it here, through the platform's own approval service and with your own token,
@@ -594,8 +628,8 @@ If the screens are not there, build them once: `./run.sh ui` (about a minute).
 # and its size is counted from its members
 ./run.sh import upload     anyfile.csv         # ANY columns; suggests a mapping
 ./run.sh import columns    <batch>             # show the suggested mapping
-./run.sh import columns    <batch> progres_id="Household Ref" sex=Gender ...
-./run.sh import auth       <batch> --limit 5   # ProGres, one ID at a time
+./run.sh import columns    <batch> household_key="Household" individual_progres_id="ProGres No" sex=Gender ...
+./run.sh import auth       <batch> --limit 5   # ProGres, one household (and its people) at a time
 ./run.sh import submit     <batch>             # register the authenticated ones
 ./run.sh import approve    <batch>             # refuses: an approval needs YOUR session
 ./run.sh import show       <batch>             # the table, any time
@@ -629,18 +663,34 @@ accept you as an approver for that policy, exactly as the Tasks queue does.
    other problem is reported *per line and per column* — "line 7
    [relationship_to_head] 'BOSS' is not a relationship" — so a partner can fix
    the spreadsheet rather than guess.
+2. **One line per person, each with their own ProGres ID; a household column
+   groups them** (since 8 Dec 2026). Since 10 Dec 2026 the household column
+   is a **temporary label the officer makes up** — `HH-1`, `HH-2`, … — the
+   same on each of the household's lines (`hh-1` and `HH-1` are the same
+   household). It only groups them: it is never stored, and RPCMS issues the
+   household its own ID (`HH-<year>-<n>`, shown as *Registered as*). A file
+   that still puts one member's ProGres ID there imports as before. A person
+   whose ID cell is empty is **left out**, and their line says so; the rest of
+   the household goes ahead and is counted without them. A **head** with no ID
+   refuses the household. Every file in `docs/demo_household_csv/` uses
+   `HH-1`, `HH-2`, …; `data.csv` has a child with no ID, to show the left-out
+   line.
 2. The reference checks run **before ProGres is troubled**: an entry whose
-   location Master Data does not know, or whose ID is already registered or is
-   already waiting for approval, is marked INVALID and never sent.
+   location is empty, unknown to Master Data, or **not a zone** (a settlement,
+   a district or a region — the address must reach the 4th level, e.g.
+   `UG-WN-YUM-BDB-Z1`), or with a person whose ID is already
+   registered or already waiting for approval, is marked INVALID and never sent.
 3. **The programme is NOT in the CSV, and is not asked for here at all.** A
    partner filling a spreadsheet in a settlement cannot know a PBMS programme
    code, and "is this partner linked to this programme" is not a question one
    cell can answer. More than that, one file is routinely split between several
-   partners by location - so who serves a household is decided afterwards, over
-   the register, on the **assignment** screens below. A household lands in the
-   register with no partner and no programme, and that is a legitimate state.
-4. `auth` goes **one household at a time, in file order**, and an answer of NO
-   marks that one and **carries on**. Use `--limit 5` to walk down the list in
+   partners by location - and who serves a household follows from its zone and
+   its programme's links anyway. The programme is set afterwards, over the
+   register, on the **Assign households** screen below. A household lands in
+   the register in no programme, and that is a legitimate state.
+4. `auth` goes **one household at a time, in file order**, asking about **each
+   person** in it. A NO for the head marks that household refused; a NO for
+   anyone else leaves that person out; and it **carries on**. Use `--limit 5` to walk down the list in
    front of an audience. It is resumable: run it again and only the ones still
    waiting are asked.
 6. **`PROGRES_UNAVAILABLE` is not `NOT_AUTHENTICATED`.** No answer is not a
@@ -650,88 +700,149 @@ accept you as an approver for that policy, exactly as the Tasks queue does.
    any other. Nothing is registered by importing it. If a submission fails, the
    reason is recorded against that entry and the half-built draft is deleted.
 
-ProGres IDs `UGA-00600001`–`UGA-00600020` are free; `UGA-00500001`–`UGA-00500024`
-are already registered and will be refused as duplicates, which is worth showing
+**Ready-made files to import:** `docs/demo_household_csv/` has five clean
+batches (37 households, one file per area: Bidibidi, Adjumani, Koboko, Nakivale,
+Kyaka) and one file that fails on purpose, one household per refusal. Its
+`README.md` says which is which. Their people use `UGA-00700001`–`UGA-00700153`.
+
+ProGres IDs `UGA-00600001`–`UGA-00600060` are free (the older sample files in
+`docs/demo_household_csv/` use `UGA-00600001`–`UGA-00600039`);
+`UGA-00500001`–`UGA-00500024` and `UGA-0051xxxx` are already registered and will be refused as duplicates, which is worth showing
 deliberately, and `UGA-00402277` is inactive, so ProGres answers NO.
 
-### Assigning households: to a partner, then to a programme
+### Enrolling households in programmes — several each, never the same benefit twice
 
-This is where a registered household gets an NGO and a programme. Two screens,
-in the register's **⋯** menu on `/register/refugeehousehold` under **Assign
-households**, or directly:
+This is where a registered household gets its programmes. **One screen**, in the
+register's **⋯** menu on `/register/refugeehousehold` under **Assign
+households**, or directly at <http://localhost:3000/en/rpcms-assign/programme>.
+It has two modes: **Enrol households** and **Enrolled · withdraw**.
 
-* <http://localhost:3000/en/rpcms-assign/partner>
-* <http://localhost:3000/en/rpcms-assign/programme>
+**A household may be in several programmes** (since 8 Dec 2026) — school
+support for its children and an elderly pension for its grandmother at the same
+time. What it may **not** have is the same benefit twice: enrolling is refused
+when the household is already in another programme with the **same benefit
+type** whose **dates overlap**. A later programme of the same benefit, after
+the first has ended, is fine. The benefit type and dates are PBMS's own, so the
+rule is checked against PBMS every time; if PBMS cannot be reached, enrolling is
+refused rather than guessed.
 
-`./run.sh demo-seed` leaves **ten households deliberately unassigned**
-(`UGA-00500015`–`UGA-00500024`) and two partners that may operate, both linked
-to `PRG-2026-001`: `PRT-812045` works in **Bidibidi**, `PRT-412900` across the
-**whole West Nile region**. That is the whole demonstration, ready to run.
+**Leaving is a withdrawal, with a reason.** The enrolment is ended, not deleted:
+who withdrew it, when and why are kept, and the household stays in its other
+programmes. It can be enrolled again later.
 
-**A partner only takes households inside its operating area** (since 25 Nov
-2026): at that place or below it. Not above it — a household recorded only as
-"Yumbe" might be anywhere in Yumbe, so it is not known to be inside a Bidibidi
-partner. The screen lists only what the chosen partner may take and says how
-many others it left out; the server checks the same rule on every household it
-is sent, so no other path (the CLI, the API) can get round it.
+**Nobody assigns a household to a partner** (since 8 Dec 2026). The partner
+serving a household is *worked out*, every time it is shown: the partner PBMS
+has linked to its programme **who works in its zone**. None means *"No partner
+serves this location yet"* — a legitimate state, and the enrolment still goes
+through.
+
+**One partner per zone, across all programmes** (since 10 Dec 2026, OPM's
+rule). Only one partner may ever work in a zone, whatever the benefit, so who
+serves a household is never in question. Registering a partner in a zone
+another partner already works in — or moving one there by a change request —
+is refused with the other partner's name. A REJECTED partner holds no zone.
+PBMS's *Link partner* dialog marks a partner whose zone is shared *Zone not its
+own* and will not link it; two partners left in one zone from before the rule
+show on the Assign screen as a red clash, and in PBMS *Served by* with a note,
+until one is moved. Link or unlink a partner in PBMS
+and who serves whom changes at once, with nothing reassigned. The household's
+*partner* field now only records who registered it.
+
+**Every household and every partner has a full address, down to the zone**
+(region › district › settlement › zone). That is what makes the match
+exact: a partner recorded as "West Nile" or a household recorded as "Yumbe"
+could be anywhere. The intake form will not save a coarser location, a change
+request cannot set one, and a CSV row with a settlement, a district or no
+location at all is marked INVALID on the import screen with the reason. Older
+records that stop above the zone are listed with a red note and refused by
+the screen until a change request gives the zone.
+
+`./run.sh demo-seed` leaves **ten households in no programme**
+(`UGA-00500015`–`UGA-00500024`), all in Bidibidi zones: three in Zone 1, three
+in Zone 2, one in Zone 3, two in Zone 4, one in Zone 5. `PRG-2026-001`
+(target area Bidibidi) has two partners linked, **each in its own zone** —
+`PRT-412900` in Zone 1 and `PRT-812045` in Zone 5 (until 10 Dec 2026 both were
+in Zone 1; a re-seed moves `PRT-812045` if it is still there). `PRG-2026-002` (Adjumani) has **no
+partner at all** yet. Five `PRG-2026-001` households are **also** in a second
+programme: three in `PRG-2026-003` (school support) and two in `PRG-2026-004`
+(elderly support). `PRG-2026-005` (Yumbe emergency food) is empty.
 
 **What to point at.**
 
-1. **The pool is the register, not a file.** It is every household with no
-   partner, whatever brought it in. A CSV import is one way to fill it; the
-   staff form is another.
-2. **A partner sees only its own area.** Choose *Bidibidi Youth Empowerment*
-   (`PRT-812045`): eight households are listed, and the screen says **2 more are
-   recorded outside it, or too coarsely to know** — the two recorded only as
-   "Yumbe". The location filter now offers only Bidibidi and the zones in it.
-3. **The location filter still looks both ways, inside that area.** Filter on
-   *Bidibidi Zone 1*: the two households in Zone 1 **plus** the three recorded
-   only as "Bidibidi", because a household entered at the settlement belongs to
-   every zone inside it. Real files are uneven; a filter that only looked
-   downwards would hide most of the work.
-4. **Assign, and the list shrinks.** Assign those five to `PRT-812045`. The
-   other five — two more in Bidibidi zones and the two Yumbe-only ones — go to
-   `PRT-412900`, which works across West Nile. Two partners, one pool, split by
-   where each one works — that is coordination.
-5. **A blocked partner refuses the whole run, with the reason.** Pick *Nile
-   Hope Uganda*: *"may not operate: not validated by OPM (pending). Nothing
-   was assigned."* It is still in the list, on purpose
-   — hiding it would send an officer hunting.
-6. **Then the programme.** Choose the partner first; the programme list is
-   whatever PBMS has linked it to, and its target area is shown. Choosing a
-   programme the partner is not linked to is refused by name, with what it IS
-   linked to.
-7. **Partial refusal is normal, and it is not a failure.** Register
-   `PRT-412900`'s five under `PRG-2026-001` and three go through; the two
-   recorded only as "Yumbe" are refused individually — *"outside
-   PRG-2026-001's target area (West Nile › Yumbe › Bidibidi)"* — because
-   nothing in their record says they are inside it. The other three are not
-   held up by them. (`PRT-812045`'s five all go through: they are in Bidibidi.)
-8. **PBMS sees it immediately.** Open `PRG-2026-001` in PBMS: its household
-   count has gone from 8 to 16 and its *next step* asks for eligibility to be
-   re-run. Eligibility is scoped by `programme_code` on the register, so
-   assigning here is what feeds it.
-9. **Nothing here is a payment.** Assignment records who serves whom.
-   Eligibility, cycles and entitlements stay in PBMS, and RPCMS still approves
-   no disbursement list.
+1. **The pool is the register, not a file.** It is every registered household,
+   whatever brought it in; tick *Only households in no programme yet* to see
+   the ten that are waiting. A CSV import is one way to fill it; the staff form
+   is another.
+2. **Choose the programme first.** The screen shows its benefit, its dates, its
+   target area and its linked partners with where each one works, and lists
+   only households inside the target area and not already in it — saying how
+   many it left out and why.
+3. **One household, several programmes.** Each row's *Programmes* column lists
+   what the household is already in. Choose `PRG-2026-003`: `UGA-00500002`
+   shows *PRG-2026-001, PRG-2026-004* and can still be enrolled — school support
+   is a different benefit from food and from a pension.
+4. **Never the same benefit twice.** Choose `PRG-2026-005` (cash for food in
+   Yumbe, Jul 2026 – Jun 2027). Every `PRG-2026-001` household carries a red
+   note — *already receives cash for food under PRG-2026-001 (2026-01-01 to
+   2026-12-31)* — and enrolling one is refused with that reason. The ten
+   households in no programme go through.
+5. **The rule decides who qualifies, not the screen.** `PRG-2026-004`'s rule is
+   *members aged 60+ ≥ 1*: the *People* column shows *N aged 60+*, and PBMS
+   eligibility counts only those. A household without an elderly member can be
+   enrolled but will be found not eligible — that is PBMS's decision, as for
+   any rule.
+6. **Served, and nobody yet, side by side.** With `PRG-2026-001` chosen and
+   *Only households in no programme yet* ticked, each household's *Served by*
+   column reads ahead of time: the three in Zone 1 say **West Nile Relief
+   Partners**, the one in Zone 5 says **Bidibidi Youth Empowerment**, the other
+   six say **No partner serves this location yet**. Enrol all ten: all ten go
+   through, and the result says six of them have no partner yet.
+7. **Withdraw, with a reason.** Switch to *Enrolled · withdraw*, choose
+   `PRG-2026-001`, tick one household, type *Moved to Kiryandongo* and
+   withdraw. It leaves that programme only; its other programmes are untouched,
+   and the trail keeps who, when and why.
+8. **The location filter looks down.** Filter on *Bidibidi*: every zone in it.
+   Filter on *Bidibidi Zone 1*: those three only.
+9. **A partner follows the link, not the household.** Validate *Nile Hope
+   Uganda* (`PRT-318742`, works in Zone 2) and link it to `PRG-2026-001` in
+   PBMS: reload, and the three Zone 2 households are now served by it — nothing
+   was reassigned. Unlink it and they are back to *no partner yet*; PBMS
+   allows the unlink and says how many households that leaves without one.
+10. **The target area is still enforced.** Pick `PRG-2026-002` (Adjumani):
+    none of the ten is listed, and the screen says ten are outside its target
+    area. The server checks the same rule on every household it is sent, so
+    the CLI and the API cannot get round it.
+11. **Partial refusal is normal, and it is not a failure.** Each household is
+    judged on its own; one refused (incomplete address, outside the target
+    area, already in that programme, the same benefit twice) does not hold up
+    the rest.
+12. **PBMS sees it immediately.** Open `PRG-2026-001` in PBMS: its household
+    count has gone up by ten and its *next step* asks for eligibility to be
+    re-run. Results and entitlements gain a **Served by** column, worked out the
+    same way; *Registered by* is still there, hidden by default.
+13. **Nothing here is a payment.** Enrolment records which programmes a
+    household is in. Eligibility, cycles and entitlements stay in PBMS, and
+    RPCMS still approves no disbursement list.
 
 The same on the command line:
 
 ```bash
 ./run.sh assign overview
-./run.sh assign partners                       # with the reason a partner may not work
-./run.sh assign pool --at UG-WN-YUM-BDB-Z1     # the filter, both ways
-./run.sh assign to-partner PRT-812045 --at UG-WN-YUM-BDB-Z1 --all   # the two Yumbe-only ones are refused by name
-./run.sh assign programmes PRT-812045          # what PBMS lets it register under
-./run.sh assign held  PRT-812045               # its households with no programme
-./run.sh assign to-programme PRT-812045 PRG-2026-001 --all
-./run.sh assign history
+./run.sh assign programmes                         # benefit, dates, target area, linked partners
+./run.sh assign partners                           # where each works, and why one may not
+./run.sh assign pool --for PRG-2026-001 --none     # in no programme yet, with who would serve each
+./run.sh assign pool --for PRG-2026-005            # the same benefit twice is flagged
+./run.sh assign pool --at UG-WN-YUM-BDB-Z1         # the location filter (looks down)
+./run.sh assign to-programme PRG-2026-001 --all --none   # enrol the waiting ones
+./run.sh assign enrolled PRG-2026-003              # who is in a programme
+./run.sh assign withdraw PRG-2026-001 UGA-00500015 --reason "Moved to Kiryandongo"
+./run.sh assign history                            # enrolled and withdrawn, by whom, why
 ```
 
 Over HTTP it is `/rpcms-assignment/*` in the staff API's `/docs`: `overview`,
-`partners`, `locations`, `households`, `partners/{ref}/programmes`,
-`assign-partner`, `assign-programme`, `history`. Reads need `register:view`,
-writes also `changeRequest:create`.
+`partners`, `locations`, `programmes`, `households`, `assign-programme`,
+`withdraw-programme`, `history`. Reads need `register:view`, writes also
+`changeRequest:create`.
 
 ### If something goes wrong on the day
 
@@ -743,14 +854,21 @@ writes also `changeRequest:create`.
 | :3000 shows old form labels or `SYS-ERR-001` after `./run.sh seed` | the staff API caches forms; `./run.sh seed` restarts it |
 | An approved intake does not appear in the register | celery beat ingests every ~20 s: `docker logs refugee-registry-celery-beat` |
 | Location dropdowns are empty | `./run.sh seed-master-data` |
+| Register *Export* → **Download** opens a page that cannot be reached (`minio`) | The RPCMS UI is not the one on :3000, or is older than 9 Dec 2026: `./run.sh ui`. The platform's own UI links to MinIO's in-network address, which a browser cannot open |
 | ProGres refuses every ID | `curl -X POST localhost:18101/__mock__/reset` |
 | :3000 login fails | the `/etc/hosts` keycloak line (§2) |
 | **Import from file** says "No options available", or the import entries vanished | the platform's stock UI is on :3000 instead of the RPCMS one. `./run.sh status` says which. Fix: `./run.sh ui` the first time (about a minute); after that `./run.sh` keeps the RPCMS UI itself |
-| Assignment screen: "PBMS could not be reached, so the programmes this partner serves cannot be listed" | `./run.sh pbms` — a programme and its link are PBMS's to answer, never typed |
+| Assignment screen: "PBMS could not be reached" (no programmes, or no *Served by*) | `./run.sh pbms` — a programme, its target area and its partners are PBMS's to answer, never typed |
 | Import screen: **AWE_BEARER_TOKEN_REQUIRED** on *Register for approval* | the approval request is started with your own staff token. Submit from the staff UI while logged in — `./run.sh import submit` has no session and will say so. If it appears in the UI, the staff API predates the fix: rebuild it (`docker compose -f docker-compose.yaml build staff-api && docker compose -f docker-compose.yaml up -d staff-api`) |
 | A household says SUBMIT_FAILED | the reason is on its row in the households table. Fix what it names and press *Register for approval* again — a failed household stays submittable |
-| Assignment screen: programme dropdown says PBMS has linked this partner to no active programme | Link it in PBMS (step 5), or the programme is not ACTIVE / has ended / has no `target_registry = refugee_household` |
-| Assignment screen: every household is refused as outside the target area | The programme's target area is set above or beside where the households are. Check it in PBMS, and remember a household recorded only at district level is not *inside* a settlement |
+| Assignment screen: a programme is missing from the dropdown | it is not ACTIVE, has ended, or has no `target_registry = refugee_household`; one with no target area is listed but refused |
+| Assignment screen: every household says *No partner serves this location yet* | No partner linked to that programme works in that zone. Link one in PBMS (step 5); the assignment itself does not need it |
+| Assignment screen: a household is refused as *its address stops at …* | It was recorded before addresses had to reach the zone. Give it the zone with a change request, then assign it |
+| Assignment screen: every household is refused as outside the target area | The programme's target area is set beside where the households are. Check it in PBMS |
+| Assignment screen: a household is refused as *already receives … under PRG-…* | Working as intended: it is in another programme with the same benefit type and overlapping dates. Withdraw it from that one first (with a reason) if it really should move |
+| Enrolling is refused with *the same benefit twice cannot be checked* | PBMS could not be reached, so the rule could not be checked. `./run.sh pbms`, then try again |
+| A change request moving a household is refused: *Withdraw it from … first* | The new zone is outside a running programme's target area. Withdraw it from that programme on the Assign households screen, then raise the change again |
+| PBMS eligibility finds no households after the upgrade | The scope rule must read `enrolled_in`, not `programme_code`: `./run.sh pbms` upgrades the module to 17.0.1.0.3, which rewrites it; the registry backfills the enrolments on start |
 
 ---
 
@@ -773,8 +891,24 @@ writes also `changeRequest:create`.
 * **Household members hold per-person data** (name, sex, age, relationship), at the
   client's request. Captured by the partner, never copied from ProGres. **Fictional data
   only** until consent is settled with OPM and UNHCR.
-* **Programme and partner are not on the household form at all** (25 Nov 2026). They are
-  set on the Assign households screens only, and shown read-only on the record.
+* **The programme is not on the household form at all** (25 Nov 2026). It is set on the
+  Assign households screen only, and shown read-only on the record. **No partner is
+  assigned at all** (8 Dec 2026): the partners serving a household are worked out from
+  its programme's links and its zone, never stored; the assignment trail records who
+  served it at the time.
+* **A household may be in several programmes, never two of the same benefit type
+  whose dates overlap** (8 Dec 2026). "Same benefit" is PBMS's benefit type, so two
+  programmes that both give food but are recorded under different types are not
+  caught — that is a matter of setting the programmes up consistently. The old
+  `programme_code` column on the household is kept but no longer read.
+* **Withdrawing is on the screen only for active programmes.** A household still
+  enrolled in a programme that has ended is withdrawn with `./run.sh assign withdraw`
+  or the API.
+* **One zone per partner.** A partner working in two zones is not modelled yet.
+* **One partner per zone, across all programmes** (10 Dec 2026). Not per programme:
+  a zone's partner is the only one there whatever the benefit. If OPM later wants a
+  different partner per benefit in one zone, `zone_holders` (registry) and
+  `zone_rivals` (PBMS) are the two places to change.
 * **Validation is the intake approval.** There is no separate "validate" button in the
   platform UI; a partner whose checks fail cannot become VALIDATED either way.
 * **Entitlement amounts are read from PBMS's database** (read-only): PBMS 4.0.0-rc.22 has

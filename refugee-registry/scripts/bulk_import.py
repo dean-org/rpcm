@@ -143,8 +143,12 @@ def _show_summary(summary: dict) -> None:
 
 
 HOUSEHOLD_COLUMNS = [
-    ("line", "line", 4), ("progres_id", "progres id", 13),
+    # progres_id is the file's household column; the household's own ID is
+    # issued at registration ("registered as", HH-<year>-<n>).
+    ("line", "line", 4), ("progres_id", "household", 13),
+    ("head_progres_id", "head", 13),
     ("location_code", "location", 18), ("members", "ppl", 3),
+    ("members_included", "in", 3),
     ("state", "state", 20), ("progres_outcome", "progres", 8),
     ("household_reference", "registered as", 13),
 ]
@@ -257,14 +261,18 @@ async def main(argv: list[str]) -> int:
             rows = await service.members(args.batch, only_invalid=args.bad)
             print()
             print(_table(rows, [
-                ("line", "line", 4), ("progres_id", "progres id", 13),
+                ("line", "line", 4), ("progres_id", "household", 13),
+                ("individual_progres_id", "progres id", 13),
                 ("member_name", "name", 22), ("sex", "sex", 6),
                 ("age", "age", 3), ("relationship_to_head", "relationship", 14),
-                ("valid", "ok", 5)]))
+                ("progres_outcome", "progres", 8),
+                ("valid", "ok", 5), ("included", "in", 5)]))
             for row in rows:
                 for problem in row.get("errors") or []:
                     print(f"  ! line {row['line']} [{problem.get('column') or '-'}] "
                           f"{problem['message']}")
+                if row.get("note"):
+                    print(f"  - line {row['line']} left out: {row['note']}")
         elif args.command == "auth":
             _show_summary(await service.authenticate(args.batch, args.limit))
             _show_households(await service.households(args.batch))

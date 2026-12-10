@@ -20,11 +20,18 @@ What they enforce:
                     step 4: "Sign MoU (demo)" is allowed only for a VALIDATED
                     partner, and stamps status, time and signer on approval.
                     Client-supplied values for server-owned fields are dropped.
-  RefugeeHousehold  step 6: the programme must be ACTIVE in PBMS, the partner must
-                    be linked to it in PBMS and still able to operate, and the
-                    location must lie inside the programme's target area.
-  HouseholdMember   exactly one head; sex, age, relationship valid. Household
-                    size and composition are recomputed from the members.
+                    Its address must be full: down to the zone, and that zone
+                    must be its own - ONE PARTNER PER ZONE, across all
+                    programmes (10 Dec 2026, OPM; zone_holders below).
+  RefugeeHousehold  a full address, down to the zone (full_address.py). A
+                    household moved by a change request must stay inside the
+                    target area of every programme it is enrolled in. No
+                    partner is chosen for a household: who serves it follows
+                    from its zone (assignment/service.py, 8 Dec 2026).
+  HouseholdMember   exactly one head; every member has their own ProGres ID,
+                    once; sex, age, relationship valid. Household size and
+                    composition are recomputed from the members, and the
+                    household's ProGres ID is its head's.
 
 PBMS is read directly (REFUGEE_PBMS_DB_DSN), the same way PBMS reads this
 registry. Read-only.
@@ -43,6 +50,8 @@ from openg2p_registry_core.services import G2PRegisterDomainService
 from sqlalchemy import select, text
 from sqlalchemy.orm.attributes import flag_modified
 
+from .full_address import lowest, require_full_address
+
 _logger = logging.getLogger("refugee-domain-services")
 
 PBMS_DSN_ENV = "REFUGEE_PBMS_DB_DSN"
@@ -51,6 +60,12 @@ _PBMS_DSN_DEFAULT = "postgresql://pbms_user:pbmspass@refugee-pbms-postgres:5432/
 # Mirrors PERSON_NAME in scripts/generate_register_metadata.py, which checks
 # the same thing in the browser. The server is what actually decides.
 NAME_RE = re.compile(r"^[A-Za-z][A-Za-z .'-]{1,59}$")
+
+# "Elderly" for the household's count of older members, which an elderly-support
+# or pension programme's eligibility rule reads (number_of_elderly_members).
+ELDERLY_AGE = 60
+# Mirrors PROGRES_ID in scripts/generate_register_metadata.py.
+PROGRES_ID_RE = re.compile(r"^UGA-\d{8}$")
 EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
 SEXES = ("FEMALE", "MALE")
 RELATIONSHIPS = ("HEAD", "SPOUSE", "CHILD", "PARENT", "SIBLING", "OTHER_RELATIVE", "NON_RELATIVE")
@@ -104,16 +119,16 @@ async def _pbms_rows(sql: str, *args) -> list[dict]:
         await conn.close()
 
 
-def _unassigned(record: dict) -> bool:
-    """Neither the programme nor the partner is set.
+def _programme_of(record: dict) -> str:
+    """The programme a household record is registered under, or ''.
 
-    A household registered this way is waiting to be assigned, which is the
-    normal path for every bulk import and for any form filled in before the
-    coordination decision is taken. One of the two alone is not this: it is a
-    half-made decision, and check_programme says which half is missing.
+    A household with none is waiting to be assigned, which is the normal path
+    for every bulk import and every form: the programme is decided afterwards,
+    on the Assign households screen. Since 8 Dec 2026 a programme is all that
+    screen sets - the partners serving the household follow from its zone - so
+    a programme with no partner is a whole decision, not half of one.
     """
-    return not ((record.get("programme_code") or "").strip()
-                or (record.get("registered_by_partner") or "").strip())
+    return (record.get("programme_code") or "").strip()
 
 
 # THE MoU IS OUT OF THE FLOW (25 Nov 2026, client decision). RPCMS cannot hold
@@ -145,6 +160,49 @@ def partner_blockers(p: dict | None) -> list[str]:
     return out
 
 
+async def zone_holders(zone: str) -> list[dict]:
+    """The partners already working in `zone`.
+
+    ONE PARTNER PER ZONE, ACROSS ALL PROGRAMMES (10 Dec 2026, OPM). Only one
+    partner may ever work in a zone, whatever the benefit, so which partner
+    serves a household is never in question. Every ACTIVE partner in the
+    register holds its zone, except a REJECTED one: it may never operate.
+    PBMS applies the same rule when linking (rpcms_db.zone_rivals).
+    """
+    return await _registry_rows(
+        "select internal_record_id, functional_record_id, organisation_name "
+        "from g2p_register_ngo_partners where record_status = 'ACTIVE' "
+        "and coalesce(validation_status, 'PENDING') <> 'REJECTED' "
+        "and :zone in (geo_lowest_level_value_id, operating_zones) "
+        "order by organisation_name", {"zone": zone})
+
+
+async def require_own_zone(record: dict) -> None:
+    """Refuse a partner whose zone another partner already works in.
+
+    On registration (every section save, and again before approval) and on a
+    change request. The partner's own row is not a rival: an edit that keeps
+    its zone passes. Only when the record carries the address at all, and
+    after require_full_address, so `geo_lowest_level_value_id` is a zone.
+    """
+    if not isinstance(record, dict):
+        return
+    zone = (record.get("geo_lowest_level_value_id") or "").strip()
+    if not zone:
+        return
+    me = {record.get("internal_record_id"), record.get("functional_record_id")} - {None, ""}
+    rivals = [r for r in await zone_holders(zone)
+              if r["internal_record_id"] not in me and r["functional_record_id"] not in me]
+    if not rivals:
+        return
+    place = lowest(record.get("geo_code_hierarchy_json")).get("level_value_mnemonic") or zone
+    names = ", ".join(f"{r['organisation_name']} ({r['functional_record_id']})"
+                      for r in rivals)
+    _fail(f"{names} already {'works' if len(rivals) == 1 else 'work'} in {place}. Only "
+          f"one partner may work in a zone. Choose another zone, or move "
+          f"{'that partner' if len(rivals) == 1 else 'them'} out of it first.")
+
+
 class _RpcmsDomainService(G2PRegisterDomainService):
     """Record names and search text from a few fields; no extra validation."""
 
@@ -171,6 +229,8 @@ class G2PRegisterDomainServiceNGOPartner(_RpcmsDomainService):
         for record in records or []:
             if not isinstance(record, dict):
                 continue
+            await require_full_address(record, "The partner")
+            await require_own_zone(record)
             for field, label in (("country_director", "country director"),
                                  ("contact_person", "contact person")):
                 value = (record.get(field) or "").strip()
@@ -278,8 +338,9 @@ class G2PRegisterDomainServiceNGOPartner(_RpcmsDomainService):
 
 # ========================================================= refugee household
 class G2PRegisterDomainServiceRefugeeHousehold(_RpcmsDomainService):
+    # Named by the head's ProGres ID; its reference is HH-<year>-<number>.
     name_keys = ("progres_id",)
-    search_keys = ("functional_record_id", "progres_id", "programme_code", "zone")
+    search_keys = ("functional_record_id", "progres_id", "programmes", "zone")
 
     async def validate_domain_attributes(self, records: list[dict]):
         # Only what this section carries. The programme and the location live
@@ -287,18 +348,39 @@ class G2PRegisterDomainServiceRefugeeHousehold(_RpcmsDomainService):
         # intake_validation merges them and calls check_programme itself, and
         # validate_intake_submission below checks again before approval.
         #
-        # BOTH BLANK IS ALLOWED. Since 24 Nov 2026 a household may be
-        # registered without a programme and without a partner: a bulk import
-        # never sets them, and they are assigned afterwards over the register
-        # (see ../../assignment/service.py). What is still refused is HALF of
-        # the pair, which is a half-made decision rather than a postponed one.
+        # NO PROGRAMME IS ALLOWED. A household may be registered without one:
+        # a bulk import never sets it, and it is assigned afterwards over the
+        # register (see ../../assignment/service.py). No partner is ever chosen
+        # here: since 8 Dec 2026 who serves a household follows from its zone,
+        # which is why the address must be full.
         for record in records or []:
             if not isinstance(record, dict):
                 continue
-            if {"programme_code", "registered_by_partner"} <= set(record):
-                if _unassigned(record):
-                    continue
+            await require_full_address(record, "The household")
+            if _programme_of(record):
                 await self.check_programme(record)
+            await self.check_enrolments_still_fit(record)
+
+    async def check_enrolments_still_fit(self, record: dict) -> None:
+        """A household that MOVES must stay inside the target area of every
+        programme it is enrolled in (8 Dec 2026: there may be several).
+
+        Only for a record of a household already in the register (a change
+        request), and only for programmes still running: an enrolment in an
+        ended programme does not hold a household where it was.
+        """
+        internal_id = record.get("internal_record_id")
+        location = record.get("geo_lowest_level_value_id")
+        if not internal_id or not location:
+            return
+        enrolled = await _registry_rows(
+            "select programme_code from g2p_rpcms_programme_enrolments "
+            "where internal_record_id = :id and status = 'ACTIVE' "
+            "order by programme_code", {"id": internal_id})
+        for row in enrolled:
+            await self.check_programme({"programme_code": row["programme_code"],
+                                        "geo_lowest_level_value_id": location},
+                                       running_only=True)
 
     async def validate_intake_submission(self, submission, session):
         """Last gate before approval: the whole household, from every section.
@@ -314,52 +396,44 @@ class G2PRegisterDomainServiceRefugeeHousehold(_RpcmsDomainService):
         for row in rows:
             record = {
                 "programme_code": row.programme_code,
-                "registered_by_partner": row.registered_by_partner,
                 "geo_lowest_level_value_id": row.geo_lowest_level_value_id,
             }
-            # Unassigned is a legitimate state to be approved in. The household
-            # is real; who serves it is decided next, on the assignment screens.
-            if _unassigned(record):
+            # No programme is a legitimate state to be approved in. The
+            # household is real; its programme is decided next, on the
+            # Assign households screen.
+            if not _programme_of(record):
                 continue
             await self.check_programme(record)
 
-    async def check_programme(self, record: dict) -> None:
-        """Step 6: registered by a linked partner, under an active programme,
-        inside the programme's target area."""
+    async def check_programme(self, record: dict, running_only: bool = False) -> None:
+        """Under an active programme, inside the programme's target area.
+
+        Until 8 Dec 2026 this also asked for the partner registering the
+        household, linked to the programme. A partner is no longer chosen for
+        a household: the partners linked to the programme who work in its zone
+        serve it, and a programme may take a household before any does.
+        """
         code = (record.get("programme_code") or "").strip()
-        partner_ref = (record.get("registered_by_partner") or "").strip()
         if not code:
             _fail("Choose the programme the household is registered under.")
-        if not partner_ref:
-            _fail("Choose the partner registering the household.")
 
         programmes = await _pbms_rows(
             "select id, program_status, rpcms_start_date, rpcms_end_date "
             "from g2p_program_definition where program_mnemonic = $1 "
             "and target_registry = 'refugee_household'", code)
         if not programmes:
+            if running_only:
+                return
             _fail(f"{code} is not a refugee programme in PBMS.")
         prog = programmes[0]
+        today = date.today()
+        ended = prog["rpcms_end_date"] and prog["rpcms_end_date"] < today
+        if running_only and (prog["program_status"] != "ACTIVE" or ended):
+            return  # an enrolment in a finished programme holds nobody in place
         if prog["program_status"] != "ACTIVE":
             _fail(f"{code} is {prog['program_status'].lower()} and takes no new households.")
-        today = date.today()
-        if prog["rpcms_end_date"] and prog["rpcms_end_date"] < today:
+        if ended:
             _fail(f"{code} ended on {prog['rpcms_end_date']}.")
-
-        linked = await _pbms_rows(
-            "select 1 from g2p_agency_program_benefit_codes l "
-            "join g2p_agency a on a.id = l.agency_id "
-            "where l.program_id = $1 and a.agency_mnemonic = $2", prog["id"], partner_ref)
-        if not linked:
-            _fail(f"{partner_ref} is not linked to {code} in PBMS. Only a partner linked to "
-                  "the programme can register households under it.")
-        partners = await _registry_rows(
-            "select validation_status, mou_status, compliance_status, permit_expiry_date "
-            "from g2p_register_ngo_partners where functional_record_id = :ref",
-            {"ref": partner_ref})
-        blockers = partner_blockers(partners[0] if partners else None)
-        if blockers:
-            _fail(f"{partner_ref} may not operate: {'; '.join(blockers)}.")
 
         location = record.get("geo_lowest_level_value_id")
         if location:
@@ -377,6 +451,11 @@ class G2PRegisterDomainServiceRefugeeHousehold(_RpcmsDomainService):
                     "join g2p_refugee_program_location_rel r on r.location_id = l.id "
                     "where r.program_id = $1 order by l.complete_name", prog["id"])
                 where = ", ".join(a["complete_name"] for a in areas) or "nowhere yet"
+                if running_only:
+                    _fail(f"The household is enrolled in {code}, and that location "
+                          f"is outside its target area ({where}). Withdraw it from "
+                          f"{code} on the Assign households screen first, or keep "
+                          f"it inside.")
                 _fail(f"That location is outside {code}'s target area. "
                       f"{code} covers: {where}.")
 
@@ -387,7 +466,7 @@ class G2PRegisterDomainServiceRefugeeHousehold(_RpcmsDomainService):
 # =========================================================== household member
 class G2PRegisterDomainServiceHouseholdMember(_RpcmsDomainService):
     name_keys = ("member_name",)
-    search_keys = ("household_progres_id", "member_name")
+    search_keys = ("household_progres_id", "individual_progres_id", "member_name")
 
     async def validate_domain_attributes(self, records: list[dict]):
         members = [r for r in records or [] if isinstance(r, dict)]
@@ -395,10 +474,26 @@ class G2PRegisterDomainServiceHouseholdMember(_RpcmsDomainService):
             return
         heads = 0
         seen: dict[tuple, str] = {}
+        ids: dict[str, str] = {}
         for i, m in enumerate(members, start=1):
             name = (m.get("member_name") or "").strip()
             if not name:
                 _fail(f"Member {i} has no name.")
+            # EVERY MEMBER HAS THEIR OWN PROGRES ID (8 Dec 2026). A person
+            # without one is not registered: there is nothing to authenticate
+            # them by, and RPCMS records assistance per authenticated person.
+            individual = (m.get("individual_progres_id") or "").strip().upper()
+            if not individual:
+                _fail(f"{name} has no ProGres ID. Every member needs their own; a "
+                      "person without one cannot be registered. Remove them from "
+                      "the list, or enter their ID.")
+            if not PROGRES_ID_RE.match(individual):
+                _fail(f"{name}'s ProGres ID '{individual}' is not one. A ProGres ID "
+                      "looks like UGA-00600001: UGA- and eight digits.")
+            if individual in ids:
+                _fail(f"{ids[individual]} and {name} have the same ProGres ID, "
+                      f"{individual}. Each person has their own.")
+            ids[individual] = name
             if not NAME_RE.match(name):
                 _fail(f"'{name}' does not look like a name. Letters only - no digits. "
                       "Spaces, hyphens and apostrophes are allowed, for example "
@@ -442,6 +537,8 @@ async def recompute_composition(household_internal_id: str, session) -> None:
     Runs after the household and after each member is ingested, so it is right
     whichever order the platform writes them in. With no members (a household
     registered before members existed) the entered counts are left alone.
+    Only members in the register are counted, and a person without a ProGres
+    ID never gets there.
     """
     from ..models import G2PRegisterHouseholdMember, G2PRegisterRefugeeHousehold
 
@@ -457,6 +554,19 @@ async def recompute_composition(household_internal_id: str, session) -> None:
     household.number_of_children = sum(1 for m in members if (m.age or 0) < 18)
     household.number_of_female_members = sum(1 for m in members if m.sex == "FEMALE")
     household.number_of_male_members = sum(1 for m in members if m.sex == "MALE")
+    household.number_of_elderly_members = sum(
+        1 for m in members if (m.age or 0) >= ELDERLY_AGE)
+    # The household's ProGres ID is its head's own (since 8 Dec 2026). A
+    # household registered before members had IDs keeps the one it was given.
+    head = next((m for m in members
+                 if m.relationship_to_head == "HEAD" and m.individual_progres_id), None)
+    if head is not None:
+        household.progres_id = head.individual_progres_id
+        # The household's ProGres answer is its head's, as it always was.
+        if head.last_auth_outcome:
+            household.last_auth_outcome = head.last_auth_outcome
+            household.last_auth_reference = head.last_auth_reference
+            household.last_auth_at = head.last_auth_at
     for m in members:
         m.household_progres_id = household.progres_id
     session.add(household)

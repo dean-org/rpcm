@@ -11,6 +11,9 @@ from lxml import etree
 from odoo.exceptions import UserError
 from odoo.tests import Form, TransactionCase, tagged
 
+from odoo.addons.g2p_refugee_programme.models.program import CLASH_NOTE
+from odoo.addons.g2p_refugee_programme.models.rpcms_db import zone_rivals
+
 REGISTRY_PARTNERS = ("odoo.addons.g2p_refugee_programme.wizards.link_partner_wizard"
                      ".registry_partners")
 LINK_REGISTRY_PARTNERS = ("odoo.addons.g2p_refugee_programme.models.agency_link"
@@ -64,7 +67,8 @@ class TestAmpAndLink(TransactionCase):
     def test_funding_is_not_shown_on_a_new_record(self):
         arch = etree.fromstring(self.env.ref(
             "g2p_refugee_programme.view_rpcms_amp_form").arch_db)
-        for path in ("//field[@name='programme_id']",
+        for path in ("//field[@name='amount_allocated']",
+                     "//field[@name='amount_available']",
                      "//group[@string='Where this money has gone']",
                      "//page[@name='amp_programme']"):
             node = arch.xpath(path)[0]
@@ -137,8 +141,10 @@ class TestAmpAndLink(TransactionCase):
         """A link made before the area rule existed: inserted directly, since
         create() now refuses it."""
         agency = self.env["g2p.agency"].create({"name": name, "agency_mnemonic": ref})
-        code = self.env["g2p.benefit.codes"].create(
-            {"benefit_mnemonic": "T-LINK-BEN", "benefit_type": "CASH_PHYSICAL"})
+        code = (self.env["g2p.benefit.codes"].search(
+            [("benefit_mnemonic", "=", "T-LINK-BEN")], limit=1)
+            or self.env["g2p.benefit.codes"].create(
+                {"benefit_mnemonic": "T-LINK-BEN", "benefit_type": "CASH_PHYSICAL"}))
         self.env.cr.execute("""insert into g2p_agency_program_benefit_codes
                                (agency_id, program_id, benefit_code_id, create_date,
                                 write_date) values (%s, %s, %s, now(), now())""",
@@ -199,3 +205,94 @@ class TestAmpAndLink(TransactionCase):
             self.env["g2p.agency.program.benefit.codes"].create({
                 "agency_id": agency.id, "program_id": program.id,
                 "benefit_code_id": code.id})
+
+    # ------------------------------------- who serves whom (8 Dec 2026)
+    # Nobody assigns a household to a partner any more: it is served by every
+    # partner linked to its programme that works in its zone.
+    PROGRAM_REGISTRY_PARTNERS = ("odoo.addons.g2p_refugee_programme.models.program"
+                                 ".registry_partners")
+    COUNT_AT = ("odoo.addons.g2p_refugee_programme.models.agency_link"
+                ".count_programme_households_at")
+
+    def test_a_household_is_served_by_the_linked_partner_in_its_zone(self):
+        program = self._setup_programme()
+        self._link_without_checks(program, "P-Z1", "Zone Partner")
+        self._link_without_checks(program, "P-WN", "Whole Region Partner")
+        partners = {**self.PARTNERS,
+                    "P-Z2": _partner("P-Z2", "Unlinked Zone Partner", "T-Z2", "zone")}
+        with patch(self.PROGRAM_REGISTRY_PARTNERS, return_value=partners):
+            serving = program._rpcms_serving_by_zone()
+        # A partner recorded only at a region serves no zone; an unlinked one
+        # serves nothing.
+        self.assertEqual(serving, {"T-Z1": "Zone Partner (P-Z1)"})
+
+    def test_two_partners_linked_in_one_zone_are_flagged_not_shared(self):
+        """One partner per zone (10 Dec 2026). Two linked in one zone can only
+        be links made before the rule: Served by names both AND says it is
+        wrong, rather than passing it off as a shared zone."""
+        program = self._setup_programme()
+        self._link_without_checks(program, "P-Z1", "Zone Partner")
+        self._link_without_checks(program, "P-Z1B", "Second Zone Partner")
+        partners = {**self.PARTNERS,
+                    "P-Z1B": _partner("P-Z1B", "Second Zone Partner", "T-Z1", "zone")}
+        with patch(self.PROGRAM_REGISTRY_PARTNERS, return_value=partners):
+            serving = program._rpcms_serving_by_zone()
+        self.assertEqual(serving, {
+            "T-Z1": "Zone Partner (P-Z1), Second Zone Partner (P-Z1B)" + CLASH_NOTE})
+
+    # ------------------------------ one partner per zone (10 Dec 2026)
+    def test_linking_refuses_a_partner_whose_zone_another_partner_works_in(self):
+        """Across ALL programmes: the rival need not be linked anywhere."""
+        program = self._setup_programme()
+        agency = self.env["g2p.agency"].create({"name": "Zone Partner",
+                                                "agency_mnemonic": "P-Z1"})
+        code = self.env["g2p.benefit.codes"].create(
+            {"benefit_mnemonic": "T-LINK-BEN", "benefit_type": "CASH_PHYSICAL"})
+        partners = {**self.PARTNERS,
+                    "P-Z1B": _partner("P-Z1B", "Second Zone Partner", "T-Z1", "zone")}
+        with patch(LINK_REGISTRY_PARTNERS, return_value=partners), \
+                self.assertRaisesRegex(UserError, r"also has Second Zone Partner \(P-Z1B\)"):
+            self.env["g2p.agency.program.benefit.codes"].create({
+                "agency_id": agency.id, "program_id": program.id,
+                "benefit_code_id": code.id})
+
+    def test_a_rejected_partner_holds_no_zone(self):
+        rejected = _partner("P-Z1R", "Rejected Partner", "T-Z1", "zone",
+                            validation="REJECTED")
+        self.assertEqual(zone_rivals("P-Z1", {**self.PARTNERS, "P-Z1R": rejected}), [])
+        self.assertEqual(zone_rivals("P-Z1", self.PARTNERS), [])
+        self.assertEqual(zone_rivals("P-NONE", self.PARTNERS), [])
+
+    def test_the_dialog_marks_a_partner_whose_zone_is_not_its_own(self):
+        program = self._setup_programme()
+        partners = {**self.PARTNERS,
+                    "P-Z1B": _partner("P-Z1B", "Second Zone Partner", "T-Z1", "zone")}
+        Wizard = self.env["g2p.refugee.link.partner.wizard"].with_context(
+            default_program_id=program.id)
+        with patch(REGISTRY_PARTNERS, return_value=partners):
+            wizard = Form(Wizard).save()
+        rows = {r.partner_ref: r for r in wizard.line_ids}
+        for ref in ("P-Z1", "P-Z1B"):
+            self.assertEqual(rows[ref].status, "zone_clash")
+            self.assertFalse(rows[ref].linkable)
+        self.assertEqual(rows["P-WN"].status, "compliant")
+
+    def test_a_programme_with_no_partner_serves_nobody_yet(self):
+        program = self._setup_programme()
+        with patch(self.PROGRAM_REGISTRY_PARTNERS, return_value=self.PARTNERS):
+            self.assertEqual(program._rpcms_serving_by_zone(), {})
+
+    def test_unlinking_a_partner_that_serves_households_is_allowed(self):
+        """Refused until 8 Dec 2026, when households named their partner. Now
+        it changes who serves the zone, and says so."""
+        program = self._setup_programme()
+        self._link_without_checks(program, "P-Z1", "Zone Partner")
+        link = program.rpcms_partner_link_ids
+        with patch(LINK_REGISTRY_PARTNERS, return_value=self.PARTNERS), \
+                patch(self.COUNT_AT, return_value=3), \
+                patch.object(type(self.env["g2p.program.definition"]),
+                             "rpcms_publish_to_master_data", return_value=True):
+            result = link.action_rpcms_unlink()
+        self.assertFalse(link.exists())
+        message = result["params"]["message"]
+        self.assertIn("3 households of PRG-T-LINK in its zone now have no partner", message)

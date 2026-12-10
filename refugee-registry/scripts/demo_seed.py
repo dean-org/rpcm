@@ -18,8 +18,13 @@ a record that already exists - including one typed in by hand - is left as is.
   PBMS programmes (addon g2p_refugee_programme)
     PRG-2026-001  Bidibidi Cash for Food 2026     complete: eligibility approved,
                                                   cycle 2026-11 active, entitlements
-    PRG-2026-002  Adjumani Shelter Support 2026   partner linked, 6 households,
+    PRG-2026-002  Adjumani Shelter Support 2026   no partner yet, 6 households,
                                                   ready for Run eligibility
+    PRG-2026-003  Bidibidi School Support 2026    3 PRG-2026-001 households too
+    PRG-2026-004  Bidibidi Elderly Support 2026   2 PRG-2026-001 households too
+    PRG-2026-005  Yumbe Emergency Food 2026       empty: cash for food again, so
+                                                  a PRG-2026-001 household is
+                                                  refused (same benefit twice)
 """
 
 import asyncio
@@ -30,14 +35,22 @@ import time
 import urllib.request
 from datetime import date, datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from openg2p_registry_refugee_extension.assignment.models import (
+    EnrolmentStatus,
+    G2PRpcmsProgrammeEnrolment,
+)
 from openg2p_registry_refugee_extension.connectors.factory import get_connector
 from openg2p_registry_refugee_extension.register_domain.models import (
     G2PRegisterHouseholdMember,
     G2PRegisterNGOPartner,
     G2PRegisterRefugeeHousehold,
+)
+from openg2p_registry_refugee_extension.register_domain.services.household_ids import (
+    SEQUENCE as HOUSEHOLD_SEQUENCE,
+    format_household_id,
 )
 from openg2p_registry_refugee_extension.register_domain.services.intake_validation import (
     G2PRefugeeIntakeFormDataService,
@@ -65,14 +78,23 @@ def demo_partners():
         catalogue = json.load(r)["partners"]
     return [p for p in catalogue if p.get("_demo_seed")]
 
-# `partners` is a LIST because one programme is routinely served by several -
-# that is the case the assignment screens exist for. PRG-2026-001 has two, in
-# the same settlement, so a pool of Bidibidi households can be split between
-# them by zone.
+# `partners` is a LIST because one programme is routinely served by several,
+# each in its own zone. Since 8 Dec 2026 nobody assigns a household to a
+# partner: a household is served by the partner linked to its programme who
+# works in its ZONE, and since 10 Dec 2026 only ONE partner may work in a zone,
+# across all programmes. PRG-2026-001's partners work in Bidibidi Zone 1
+# (PRT-412900) and Zone 5 (PRT-812045); its households in other zones are
+# served by nobody yet.
+# PRG-2026-002 starts with no partner at all - a programme may take households
+# before anyone serves them - and the free partner Kiryandongo Community Aid,
+# registered live in Pagirinya Block A and linked in PBMS, then serves the
+# Block A households without anything being reassigned.
 #
-# `donor` is what the programme's AMP record commits. A programme draws its
-# budget from one AMP record, so `total` is the commitment, not a second figure
-# typed next to it - PBMS writes it from the record.
+# `donor` is who funds the programme, through an AMP record. `total` is the
+# amount allocated to the programme from that record. Since 8 Dec 2026 one
+# record may fund several programmes, each taking a share; the demo still gives
+# each programme its own record, committing exactly its allocation, so the two
+# donors read separately on the AMP screen.
 PROGRAMMES = [
     {"code": "PRG-2026-001", "description": "Bidibidi Cash for Food 2026",
      "start": "2026-01-01", "end": "2026-12-31", "benefit_type": "CASH_FOR_FOOD",
@@ -83,53 +105,83 @@ PROGRAMMES = [
      "start": "2026-06-01", "end": "2027-05-31", "benefit_type": "SHELTER_SUPPORT",
      "amount": 300000, "total": 9000000, "targets": ["UG-WN-ADJ"],
      "donor": "DANIDA Uganda Window",
+     "partners": [], "complete": False},
+    # SEVERAL PROGRAMMES PER HOUSEHOLD (8 Dec 2026). A household may be in any
+    # number - never two of the same benefit type whose dates overlap. 003 and
+    # 004 take some of PRG-2026-001's households as well (ALSO_ENROLLED below);
+    # 005 is a second cash-for-food programme in the same year, left empty, so
+    # enrolling a PRG-2026-001 household in it shows the refusal live.
+    {"code": "PRG-2026-003", "description": "Bidibidi School Support 2026",
+     "start": "2026-01-01", "end": "2026-12-31", "benefit_type": "EDUCATION_SUPPORT",
+     "amount": 80000, "total": 2000000, "targets": ["UG-WN-YUM-BDB"],
+     "donor": "West Nile Education Fund",
+     "rules": [("number_of_children", ">=", 1, "Has a child under 18")],
      "partners": ["PRT-412900"], "complete": False},
+    {"code": "PRG-2026-004", "description": "Bidibidi Elderly Support 2026",
+     "start": "2026-01-01", "end": "2026-12-31", "benefit_type": "ELDERLY_SUPPORT",
+     "amount": 100000, "total": 2000000, "targets": ["UG-WN-YUM-BDB"],
+     "donor": "Elder Care Trust",
+     "rules": [("number_of_elderly_members", ">=", 1, "Has a member aged 60+")],
+     "partners": ["PRT-812045"], "complete": False},
+    {"code": "PRG-2026-005", "description": "Yumbe Emergency Food 2026",
+     "start": "2026-07-01", "end": "2027-06-30", "benefit_type": "CASH_FOR_FOOD",
+     "amount": 120000, "total": 3000000, "targets": ["UG-WN-YUM"],
+     "donor": "Nile Basin Food Relief",
+     "partners": [], "complete": False},
 ]
 
-# REGISTERED, BUT ASSIGNED TO NOBODY - the pool the assignment screens work
-# over, and what a CSV import leaves behind now that the programme and the
-# partner are not in the file.
+# Households already in PRG-2026-001 (cash for food) that are ALSO in these:
+# children for school support, a member aged 60+ for the elderly pension.
+ALSO_ENROLLED = {
+    "PRG-2026-003": ["UGA-00500001", "UGA-00500003", "UGA-00500005"],
+    "PRG-2026-004": ["UGA-00500002", "UGA-00500006"],
+}
+
+# REGISTERED, UNDER NO PROGRAMME YET - the pool the Assign households screen
+# works over, and what a CSV import leaves behind now that the programme is
+# not in the file.
 #
-# The locations are deliberately UNEVEN, because real files are:
-#   * five give a zone, which is what a careful partner records;
-#   * three give only the settlement, Bidibidi, with no zone at all;
-#   * two give only the district, Yumbe.
-# A household recorded at Bidibidi belongs to every zone inside it, so a zone
-# filter must show it too. That is the behaviour the screens' location filter
-# exists for, and a demo in which every household had a zone would never show
-# it. See assignment/service.py.
+# EVERY ONE HAS A FULL ADDRESS, down to the zone (8 Dec 2026). Until then some
+# were recorded only at Bidibidi or Yumbe, on purpose, to show a filter finding
+# households recorded coarsely. That is now refused at registration: who serves
+# a household follows from its zone, so a household without one could be
+# served by nobody. Records seeded before the rule are moved to these zones the
+# next time the seed runs (see `seed_household`).
 UNASSIGNED = [
-    ("UGA-00500015", "UG-WN-YUM-BDB-Z1", "Josephine Anek:F:41:HEAD|Okello Opio:M:44:SPOUSE|Brenda Aber:F:16:CHILD|Denis Ocen:M:11:CHILD"),
-    ("UGA-00500016", "UG-WN-YUM-BDB-Z1", "Santo Draru:M:35:HEAD|Winnie Candiru:F:30:SPOUSE|Gift Ayikoru:F:4:CHILD"),
-    ("UGA-00500017", "UG-WN-YUM-BDB-Z2", "Florence Ajok:F:52:HEAD|Patrick Oyet:M:21:CHILD|Immaculate Lamwaka:F:18:CHILD|Bosco Komakech:M:13:CHILD"),
-    ("UGA-00500018", "UG-WN-YUM-BDB-Z2", "Alfred Ssentongo:M:67:HEAD|Jane Nakato:F:63:SPOUSE"),
-    ("UGA-00500019", "UG-WN-YUM-BDB-Z4", "Rehema Namara:F:27:HEAD|Shafik Mugisha:M:6:CHILD|Zainab Namara:F:2:CHILD"),
-    ("UGA-00500020", "UG-WN-YUM-BDB", "Christine Adoch:F:33:HEAD|Morris Oryema:M:37:SPOUSE|Trevor Oryema:M:8:CHILD|Mercy Akidi:F:5:CHILD"),
-    ("UGA-00500021", "UG-WN-YUM-BDB", "Hassan Abdallah:M:48:HEAD|Fatuma Hassan:F:44:SPOUSE|Amina Hassan:F:19:CHILD|Yusuf Hassan:M:15:CHILD|Nasra Hassan:F:12:CHILD"),
-    ("UGA-00500022", "UG-WN-YUM-BDB", "Beatrice Atim:F:72:HEAD|Simon Odong:M:40:CHILD"),
-    ("UGA-00500023", "UG-WN-YUM", "Godfrey Aliker:M:29:HEAD|Harriet Lalam:F:26:SPOUSE|Baby Aliker:F:1:CHILD"),
-    ("UGA-00500024", "UG-WN-YUM", "Sylvia Kebirungi:F:38:HEAD|Edgar Tumwine:M:17:CHILD|Pearl Kebirungi:F:14:CHILD|Arnold Tumwine:M:9:CHILD"),
+    ("UGA-00500015", "UG-WN-YUM-BDB-Z1", "Josephine Anek:F:41:HEAD:UGA-00500015|Okello Opio:M:44:SPOUSE:UGA-00511501|Brenda Aber:F:16:CHILD:UGA-00511502|Denis Ocen:M:11:CHILD:UGA-00511503"),
+    ("UGA-00500016", "UG-WN-YUM-BDB-Z1", "Santo Draru:M:35:HEAD:UGA-00500016|Winnie Candiru:F:30:SPOUSE:UGA-00511601|Gift Ayikoru:F:4:CHILD:UGA-00511602"),
+    ("UGA-00500017", "UG-WN-YUM-BDB-Z2", "Florence Ajok:F:52:HEAD:UGA-00500017|Patrick Oyet:M:21:CHILD:UGA-00511701|Immaculate Lamwaka:F:18:CHILD:UGA-00511702|Bosco Komakech:M:13:CHILD:UGA-00511703"),
+    ("UGA-00500018", "UG-WN-YUM-BDB-Z2", "Alfred Ssentongo:M:67:HEAD:UGA-00500018|Jane Nakato:F:63:SPOUSE:UGA-00511801"),
+    ("UGA-00500019", "UG-WN-YUM-BDB-Z4", "Rehema Namara:F:27:HEAD:UGA-00500019|Shafik Mugisha:M:6:CHILD:UGA-00511901|Zainab Namara:F:2:CHILD:UGA-00511902"),
+    ("UGA-00500020", "UG-WN-YUM-BDB-Z1", "Christine Adoch:F:33:HEAD:UGA-00500020|Morris Oryema:M:37:SPOUSE:UGA-00512001|Trevor Oryema:M:8:CHILD:UGA-00512002|Mercy Akidi:F:5:CHILD:UGA-00512003"),
+    ("UGA-00500021", "UG-WN-YUM-BDB-Z3", "Hassan Abdallah:M:48:HEAD:UGA-00500021|Fatuma Hassan:F:44:SPOUSE:UGA-00512101|Amina Hassan:F:19:CHILD:UGA-00512102|Yusuf Hassan:M:15:CHILD:UGA-00512103|Nasra Hassan:F:12:CHILD:UGA-00512104"),
+    ("UGA-00500022", "UG-WN-YUM-BDB-Z5", "Beatrice Atim:F:72:HEAD:UGA-00500022|Simon Odong:M:40:CHILD:UGA-00512201"),
+    ("UGA-00500023", "UG-WN-YUM-BDB-Z2", "Godfrey Aliker:M:29:HEAD:UGA-00500023|Harriet Lalam:F:26:SPOUSE:UGA-00512301|Baby Aliker:F:1:CHILD:UGA-00512302"),
+    ("UGA-00500024", "UG-WN-YUM-BDB-Z4", "Sylvia Kebirungi:F:38:HEAD:UGA-00500024|Edgar Tumwine:M:17:CHILD:UGA-00512401|Pearl Kebirungi:F:14:CHILD:UGA-00512402|Arnold Tumwine:M:9:CHILD:UGA-00512403"),
 ]
 
-# progres id, zone code, members "name:sex:age:relationship|..."
+# head's progres id, zone code, members "name:sex:age:relationship:progres id|..."
+# Every member has their own fictional ProGres ID (8 Dec 2026): the head's is
+# the household's, the others are UGA-0051<household><n>. All of them are in
+# mocks/data/progres_individuals.json, so the mock authenticates them.
 HOUSEHOLDS = {
     "PRG-2026-001": [
-        ("UGA-00500001", "UG-WN-YUM-BDB-Z3", "Mary Poni:F:38:HEAD|James Lado:M:41:SPOUSE|Rose Kiden:F:15:CHILD|John Wani:M:12:CHILD|Sarah Ajonye:F:9:CHILD|David Jada:M:6:CHILD|Esther Gune:F:2:CHILD"),
-        ("UGA-00500002", "UG-WN-YUM-BDB-Z3", "Paul Taban:M:45:HEAD|Betty Akello:F:39:SPOUSE|Peter Loku:M:17:CHILD|Lucy Keji:F:13:CHILD|Simon Lemi:M:8:CHILD|Anna Juan:F:70:PARENT"),
-        ("UGA-00500003", "UG-WN-YUM-BDB-Z1", "Agnes Yangi:F:33:HEAD|Martin Kenyi:M:14:CHILD|Joy Achan:F:11:CHILD|Daniel Modi:M:7:CHILD|Grace Sunday:F:4:CHILD"),
-        ("UGA-00500004", "UG-WN-YUM-BDB-Z4", "Moses Lomoro:M:52:HEAD|Rebecca Ayaa:F:47:SPOUSE|Charles Ladu:M:19:CHILD|Viola Poni:F:16:CHILD|Isaac Gala:M:10:CHILD"),
-        ("UGA-00500005", "UG-WN-YUM-BDB-Z2", "Helen Jore:F:29:HEAD|Robert Soro:M:31:SPOUSE|Alice Mogga:F:6:CHILD|Samuel Wani:M:3:CHILD"),
-        ("UGA-00500006", "UG-WN-YUM-BDB-Z5", "Joseph Aloro:M:60:HEAD|Margaret Ikwe:F:55:SPOUSE|Stella Lagu:F:24:CHILD"),
-        ("UGA-00500007", "UG-WN-YUM-BDB-Z1", "Night Asha:F:22:HEAD|Brian Juma:M:1:CHILD"),
-        ("UGA-00500008", "UG-WN-YUM-BDB-Z2", "Emmanuel Tombe:M:36:HEAD|Christine Dawa:F:34:SPOUSE|Patrick Lasu:M:12:CHILD|Mercy Ojja:F:9:CHILD|Henry Kose:M:5:CHILD|Florence Nyoka:F:2:CHILD"),
+        ("UGA-00500001", "UG-WN-YUM-BDB-Z3", "Mary Poni:F:38:HEAD:UGA-00500001|James Lado:M:41:SPOUSE:UGA-00510101|Rose Kiden:F:15:CHILD:UGA-00510102|John Wani:M:12:CHILD:UGA-00510103|Sarah Ajonye:F:9:CHILD:UGA-00510104|David Jada:M:6:CHILD:UGA-00510105|Esther Gune:F:2:CHILD:UGA-00510106"),
+        ("UGA-00500002", "UG-WN-YUM-BDB-Z3", "Paul Taban:M:45:HEAD:UGA-00500002|Betty Akello:F:39:SPOUSE:UGA-00510201|Peter Loku:M:17:CHILD:UGA-00510202|Lucy Keji:F:13:CHILD:UGA-00510203|Simon Lemi:M:8:CHILD:UGA-00510204|Anna Juan:F:70:PARENT:UGA-00510205"),
+        ("UGA-00500003", "UG-WN-YUM-BDB-Z1", "Agnes Yangi:F:33:HEAD:UGA-00500003|Martin Kenyi:M:14:CHILD:UGA-00510301|Joy Achan:F:11:CHILD:UGA-00510302|Daniel Modi:M:7:CHILD:UGA-00510303|Grace Sunday:F:4:CHILD:UGA-00510304"),
+        ("UGA-00500004", "UG-WN-YUM-BDB-Z4", "Moses Lomoro:M:52:HEAD:UGA-00500004|Rebecca Ayaa:F:47:SPOUSE:UGA-00510401|Charles Ladu:M:19:CHILD:UGA-00510402|Viola Poni:F:16:CHILD:UGA-00510403|Isaac Gala:M:10:CHILD:UGA-00510404"),
+        ("UGA-00500005", "UG-WN-YUM-BDB-Z2", "Helen Jore:F:29:HEAD:UGA-00500005|Robert Soro:M:31:SPOUSE:UGA-00510501|Alice Mogga:F:6:CHILD:UGA-00510502|Samuel Wani:M:3:CHILD:UGA-00510503"),
+        ("UGA-00500006", "UG-WN-YUM-BDB-Z5", "Joseph Aloro:M:60:HEAD:UGA-00500006|Margaret Ikwe:F:55:SPOUSE:UGA-00510601|Stella Lagu:F:24:CHILD:UGA-00510602"),
+        ("UGA-00500007", "UG-WN-YUM-BDB-Z1", "Night Asha:F:22:HEAD:UGA-00500007|Brian Juma:M:1:CHILD:UGA-00510701"),
+        ("UGA-00500008", "UG-WN-YUM-BDB-Z2", "Emmanuel Tombe:M:36:HEAD:UGA-00500008|Christine Dawa:F:34:SPOUSE:UGA-00510801|Patrick Lasu:M:12:CHILD:UGA-00510802|Mercy Ojja:F:9:CHILD:UGA-00510803|Henry Kose:M:5:CHILD:UGA-00510804|Florence Nyoka:F:2:CHILD:UGA-00510805"),
     ],
     "PRG-2026-002": [
-        ("UGA-00500009", "UG-WN-ADJ-PAG-BA", "Deng Garang:M:44:HEAD|Achol Deng:F:40:SPOUSE|Mabior Deng:M:18:CHILD|Nyandeng Deng:F:15:CHILD|Kuol Deng:M:12:CHILD|Ayen Deng:F:9:CHILD|Majok Deng:M:6:CHILD|Abuk Deng:F:3:CHILD"),
-        ("UGA-00500010", "UG-WN-ADJ-PAG-BB", "Nyibol Akech:F:36:HEAD|Chol Akech:M:14:CHILD|Adut Akech:F:11:CHILD|Bol Akech:M:8:CHILD|Ajak Akech:F:5:CHILD"),
-        ("UGA-00500011", "UG-WN-ADJ-NYU-BA", "Lual Makuei:M:39:HEAD|Akuol Lual:F:35:SPOUSE|Garang Lual:M:7:CHILD|Aluel Lual:F:4:CHILD"),
-        ("UGA-00500012", "UG-WN-ADJ-NYU-BB", "Rebecca Nyandit:F:58:HEAD|Peter Kuol:M:30:CHILD|Mary Ajok:F:26:CHILD"),
-        ("UGA-00500013", "UG-WN-ADJ-NYU-BC", "Ater Mading:M:47:HEAD|Nyakuoth Ater:F:43:SPOUSE|Thon Ater:M:20:CHILD|Akon Ater:F:16:CHILD|Mayen Ater:M:12:CHILD|Achan Mading:F:70:PARENT"),
-        ("UGA-00500014", "UG-WN-ADJ-PAG-BA", "Awut Bior:F:24:HEAD|Kur Bior:M:2:CHILD"),
+        ("UGA-00500009", "UG-WN-ADJ-PAG-BA", "Deng Garang:M:44:HEAD:UGA-00500009|Achol Deng:F:40:SPOUSE:UGA-00510901|Mabior Deng:M:18:CHILD:UGA-00510902|Nyandeng Deng:F:15:CHILD:UGA-00510903|Kuol Deng:M:12:CHILD:UGA-00510904|Ayen Deng:F:9:CHILD:UGA-00510905|Majok Deng:M:6:CHILD:UGA-00510906|Abuk Deng:F:3:CHILD:UGA-00510907"),
+        ("UGA-00500010", "UG-WN-ADJ-PAG-BB", "Nyibol Akech:F:36:HEAD:UGA-00500010|Chol Akech:M:14:CHILD:UGA-00511001|Adut Akech:F:11:CHILD:UGA-00511002|Bol Akech:M:8:CHILD:UGA-00511003|Ajak Akech:F:5:CHILD:UGA-00511004"),
+        ("UGA-00500011", "UG-WN-ADJ-NYU-BA", "Lual Makuei:M:39:HEAD:UGA-00500011|Akuol Lual:F:35:SPOUSE:UGA-00511101|Garang Lual:M:7:CHILD:UGA-00511102|Aluel Lual:F:4:CHILD:UGA-00511103"),
+        ("UGA-00500012", "UG-WN-ADJ-NYU-BB", "Rebecca Nyandit:F:58:HEAD:UGA-00500012|Peter Kuol:M:30:CHILD:UGA-00511201|Mary Ajok:F:26:CHILD:UGA-00511202"),
+        ("UGA-00500013", "UG-WN-ADJ-NYU-BC", "Ater Mading:M:47:HEAD:UGA-00500013|Nyakuoth Ater:F:43:SPOUSE:UGA-00511301|Thon Ater:M:20:CHILD:UGA-00511302|Akon Ater:F:16:CHILD:UGA-00511303|Mayen Ater:M:12:CHILD:UGA-00511304|Achan Mading:F:70:PARENT:UGA-00511305"),
+        ("UGA-00500014", "UG-WN-ADJ-PAG-BA", "Awut Bior:F:24:HEAD:UGA-00500014|Kur Bior:M:2:CHILD:UGA-00511401"),
     ],
 }
 
@@ -211,9 +263,19 @@ async def seed_partners(Session, values):
             if existing:
                 if state == "READY" and existing.created_by == SEEDER:
                     make_ready(existing)
-                    await s.commit()
+                if move_to_zone(existing, values, area, "operating_zones"):
+                    say("partner", ref, "moved to its zone", area)
+                if await move_out_of_shared_zone(s, existing, values, ref, area):
+                    say("partner", ref, "moved out of a shared zone to", area)
+                await s.commit()
                 say("partner", ref, "exists -", existing.organisation_name,
                     existing.validation_status, existing.mou_status)
+                continue
+            holder = await zone_holder(s, area)
+            if holder:
+                # One partner per zone (10 Dec 2026). The seed writes rows
+                # directly, past the registry's own check, so it asks here.
+                say("partner", ref, "NOT loaded -", area, "already has", holder)
                 continue
             ursb = await get_connector("ursb").verify_registration(ursb_no)
             ngo = await get_connector("ngo_bureau").verify_permit(permit_no)
@@ -246,6 +308,71 @@ async def seed_partners(Session, values):
             say("partner", ref, name, compliance, p.validation_status, p.mou_status)
 
 
+# Seeded partners that USED TO share a zone, and the zone each was in. Before
+# 10 Dec 2026 two partners could work in one zone; now only one may. A seeded
+# partner still where the old seed put it is moved to its new zone; one an
+# operator has moved since is left alone.
+LEFT_SHARED_ZONE = {"PRT-812045": "UG-WN-YUM-BDB-Z1"}
+
+
+async def zone_holder(s, zone):
+    """'Name (REF)' of the partner already working in `zone`, or None. The
+    same rule as the registry's zone_holders: ACTIVE, and not REJECTED."""
+    row = (await s.execute(text(
+        "select organisation_name, functional_record_id from g2p_register_ngo_partners "
+        "where record_status = 'ACTIVE' and coalesce(validation_status, 'PENDING') "
+        "<> 'REJECTED' and :zone in (geo_lowest_level_value_id, operating_zones) "
+        "limit 1"), {"zone": zone})).first()
+    return f"{row[0]} ({row[1]})" if row else None
+
+
+async def move_out_of_shared_zone(s, record, values, ref, code) -> bool:
+    old = LEFT_SHARED_ZONE.get(ref)
+    if (not old or record.created_by != SEEDER or code == old
+            or record.geo_lowest_level_value_id != old):
+        return False
+    if await zone_holder(s, code):
+        say("partner", ref, "left in", old, "-", code, "is taken")
+        return False
+    ch = chain(values, code)
+    if not ch:
+        return False
+    lv = {c["level"]: c["code"] for c in ch}
+    record.operating_region = lv.get("region")
+    record.operating_districts = lv.get("district")
+    record.operating_settlements = lv.get("settlement")
+    record.operating_zones = lv.get("zone")
+    record.geo_lowest_level_value_id = code
+    record.geo_code_hierarchy_json = hierarchy(ch)
+    return True
+
+
+def move_to_zone(record, values, code, zone_column) -> bool:
+    """Give a record THE SEED made before 8 Dec 2026 its full address.
+
+    Partners and households were then seeded at a region, district or
+    settlement; the rule is now a zone (register_domain/services/
+    full_address.py). Only a seeded record whose address stops short of a zone
+    is touched: anything an operator registered or corrected is left alone.
+    """
+    ch = chain(values, code)
+    if (record.created_by != SEEDER or not ch or ch[-1]["level"] != "zone"
+            or getattr(record, zone_column, None) == record.geo_lowest_level_value_id):
+        return False
+    lv = {c["level"]: c["code"] for c in ch}
+    if zone_column == "zone":
+        record.region, record.district = lv.get("region"), lv.get("district")
+        record.settlement, record.zone = lv.get("settlement"), lv.get("zone")
+    else:
+        record.operating_region = lv.get("region")
+        record.operating_districts = lv.get("district")
+        record.operating_settlements = lv.get("settlement")
+        record.operating_zones = lv.get("zone")
+    record.geo_lowest_level_value_id = code
+    record.geo_code_hierarchy_json = hierarchy(ch)
+    return True
+
+
 # The MoU is out of the flow (25 Nov 2026): validation alone makes a seeded
 # partner ready. The signing below is kept, switched off, for when it returns.
 SIGN_MOU = False
@@ -267,104 +394,145 @@ def make_ready(p):
 
 
 async def seed_households(Session, values, code, partner):
-    progres = get_connector("progres")
-    for progres_id, zone, spec in HOUSEHOLDS[code]:
+    for head_id, zone, spec in HOUSEHOLDS.get(code, []):
+        await seed_household(Session, values, head_id, zone, spec, code, partner)
+    for head_id in ALSO_ENROLLED.get(code, []):
         async with Session() as s:
-            if await s.scalar(select(G2PRegisterRefugeeHousehold.internal_record_id).where(
-                    G2PRegisterRefugeeHousehold.functional_record_id == progres_id)):
+            hh = await s.scalar(select(G2PRegisterRefugeeHousehold).where(
+                G2PRegisterRefugeeHousehold.progres_id == head_id))
+            if hh is None:
+                say("household", head_id, "not found - not enrolled in", code)
                 continue
-            auth = await progres.authenticate(progres_id, b"face")
-            if auth.outcome != "YES":
-                say("household", progres_id, "NOT authenticated by ProGres - skipped")
-                continue
-            members = []
-            for part in spec.split("|"):
-                n, sex, age, rel = part.split(":")
-                members.append({"member_name": n, "sex": "FEMALE" if sex == "F" else "MALE",
-                                "age": int(age), "relationship_to_head": rel})
-            ch = chain(values, zone)
-            lv = {c["level"]: c["code"] for c in ch}
-            now = utcnow()
-            hh = G2PRegisterRefugeeHousehold(
-                functional_record_id=progres_id, progres_id=progres_id,
-                # ID expiry is PAUSED with the ID renewal flow (25 Nov 2026).
-                # id_expiry_date=date(2028, 6, 30),
-                household_size=len(members),
-                number_of_children=sum(m["age"] < 18 for m in members),
-                number_of_female_members=sum(m["sex"] == "FEMALE" for m in members),
-                number_of_male_members=sum(m["sex"] == "MALE" for m in members),
-                region=lv.get("region"), district=lv.get("district"),
-                settlement=lv.get("settlement"), zone=lv.get("zone"),
-                geo_lowest_level_value_id=zone, geo_code_hierarchy_json=hierarchy(ch),
-                programme_code=code, registered_by_partner=partner,
-                last_auth_outcome=auth.outcome, last_auth_reference=auth.reference,
-                last_auth_at=naive(auth.authenticated_at).date() if auth.authenticated_at else now.date(),
-                created_by=SEEDER, created_at=now, last_approved_at=now,
-                last_approved_by=SEEDER, record_status="ACTIVE")
-            s.add(hh)
-            await s.flush()
-            for m in members:
-                s.add(G2PRegisterHouseholdMember(
-                    link_internal_record_id=hh.internal_record_id, household_progres_id=progres_id,
-                    created_by=SEEDER, created_at=now, last_approved_at=now,
-                    last_approved_by=SEEDER, record_status="ACTIVE", **m))
-            await s.commit()
-            say("household", progres_id, code, f"size {len(members)}")
+            if await enrol(s, hh, code):
+                await s.commit()
+                say("household", hh.functional_record_id, "also enrolled in", code)
+
+
+async def enrol(s, hh, code) -> bool:
+    """Enrol a household in a programme, as the Assign households screen does:
+    an enrolment row, and the record's read-only list of its programmes. False
+    if it is - or ever was - in it: a withdrawal made on the screen is not
+    undone by seeding again. The seed's own data never gives one benefit twice."""
+    rows = (await s.execute(select(G2PRpcmsProgrammeEnrolment.programme_code,
+                                   G2PRpcmsProgrammeEnrolment.status).where(
+        G2PRpcmsProgrammeEnrolment.internal_record_id == hh.internal_record_id))).all()
+    if any(c == code for c, _ in rows):
+        return False
+    held = [c for c, status in rows if status == EnrolmentStatus.ACTIVE]
+    s.add(G2PRpcmsProgrammeEnrolment(
+        internal_record_id=hh.internal_record_id, progres_id=hh.progres_id,
+        programme_code=code, status=EnrolmentStatus.ACTIVE,
+        enrolled_by=SEEDER, enrolled_at=utcnow()))
+    hh.programmes = ", ".join(sorted([*held, code]))
+    s.add(hh)
+    return True
 
 
 async def seed_unassigned(Session, values):
-    """Registered households with no partner and no programme.
+    """Registered households with no programme.
 
     Exactly what an approved CSV import leaves behind: real households, in the
-    register, authenticated by ProGres, waiting for OPM to decide who serves
-    them. Without these the two assignment screens open on an empty list and
-    there is nothing to demonstrate.
+    register, authenticated by ProGres, waiting for OPM to choose their
+    programme. Without these the Assign households screen opens on an empty
+    list and there is nothing to demonstrate.
     """
-    for progres_id, place, spec in UNASSIGNED:
-        async with Session() as s:
-            if await s.scalar(select(G2PRegisterRefugeeHousehold.internal_record_id).where(
-                    G2PRegisterRefugeeHousehold.functional_record_id == progres_id)):
-                continue
-            auth = await get_connector("progres").authenticate(progres_id, b"face")
+    for head_id, place, spec in UNASSIGNED:
+        # The point of these: nobody has decided yet.
+        await seed_household(Session, values, head_id, place, spec, None, None)
+
+
+async def _issue_household_id(session) -> str:
+    """HH-<year>-<number> from the same sequence the intake hook uses."""
+    await session.execute(text(f"create sequence if not exists {HOUSEHOLD_SEQUENCE}"))
+    number = (await session.execute(
+        text(f"select nextval('{HOUSEHOLD_SEQUENCE}')"))).scalar_one()
+    return format_household_id(number)
+
+
+async def seed_household(Session, values, head_id, place, spec, code, partner):
+    """One household, as an approved registration would leave it.
+
+    EVERY MEMBER HAS THEIR OWN PROGRES ID (8 Dec 2026), the fifth field of each
+    person in the spec, and each is authenticated, as the intake hook does. A
+    person ProGres refuses is left out, as an import leaves them out; a refused
+    head means no household. The household is issued its own reference,
+    HH-<year>-<number>, and carries its head's ProGres ID.
+
+    Already there if a household carries this head's ID - including one seeded
+    before 8 Dec 2026, whose reference IS that ID. One the seed itself made
+    before the full-address rule is moved to its zone (see full_address.py).
+    """
+    progres = get_connector("progres")
+    async with Session() as s:
+        existing = await s.scalar(select(G2PRegisterRefugeeHousehold).where(
+            or_(G2PRegisterRefugeeHousehold.progres_id == head_id,
+                G2PRegisterRefugeeHousehold.functional_record_id == head_id)))
+        if existing:
+            changed = move_to_zone(existing, values, place, "zone")
+            if changed:
+                say("household", existing.functional_record_id, "moved to its zone", place)
+            # One seeded before 8 Dec 2026 carries its programme in the old
+            # column; enrol it, so it does not depend on the registry's own
+            # backfill having run first.
+            if code and await enrol(s, existing, code):
+                changed = True
+                say("household", existing.functional_record_id, "enrolled in", code)
+            if changed:
+                await s.commit()
+            return
+        members = []
+        for part in spec.split("|"):
+            n, sex, age, rel, pid = part.split(":")
+            auth = await progres.authenticate(pid, b"face")
             if auth.outcome != "YES":
-                say("household", progres_id, "NOT authenticated by ProGres - skipped")
+                say("member", pid, n, "NOT authenticated by ProGres - left out")
+                if rel == "HEAD":
+                    break
                 continue
-            members = []
-            for part in spec.split("|"):
-                n, sex, age, rel = part.split(":")
-                members.append({"member_name": n, "sex": "FEMALE" if sex == "F" else "MALE",
-                                "age": int(age), "relationship_to_head": rel})
-            ch = chain(values, place)
-            lv = {c["level"]: c["code"] for c in ch}
-            now = utcnow()
-            hh = G2PRegisterRefugeeHousehold(
-                functional_record_id=progres_id, progres_id=progres_id,
-                # ID expiry is PAUSED with the ID renewal flow (25 Nov 2026).
-                # id_expiry_date=date(2028, 6, 30),
-                household_size=len(members),
-                number_of_children=sum(m["age"] < 18 for m in members),
-                number_of_female_members=sum(m["sex"] == "FEMALE" for m in members),
-                number_of_male_members=sum(m["sex"] == "MALE" for m in members),
-                region=lv.get("region"), district=lv.get("district"),
-                settlement=lv.get("settlement"), zone=lv.get("zone"),
-                geo_lowest_level_value_id=place, geo_code_hierarchy_json=hierarchy(ch),
-                # The point of these: nobody has decided yet.
-                programme_code=None, registered_by_partner=None,
-                last_auth_outcome=auth.outcome, last_auth_reference=auth.reference,
-                last_auth_at=naive(auth.authenticated_at).date() if auth.authenticated_at
-                else now.date(),
+            members.append({"member_name": n, "sex": "FEMALE" if sex == "F" else "MALE",
+                            "age": int(age), "relationship_to_head": rel,
+                            "individual_progres_id": pid,
+                            "last_auth_outcome": auth.outcome,
+                            "last_auth_reference": auth.reference,
+                            "last_auth_at": (naive(auth.authenticated_at).date()
+                                             if auth.authenticated_at else None)})
+        head = next((m for m in members if m["relationship_to_head"] == "HEAD"), None)
+        if head is None:
+            say("household", head_id, "head NOT authenticated by ProGres - skipped")
+            return
+        ch = chain(values, place)
+        lv = {c["level"]: c["code"] for c in ch}
+        now = utcnow()
+        hh = G2PRegisterRefugeeHousehold(
+            functional_record_id=await _issue_household_id(s), progres_id=head_id,
+            # ID expiry is PAUSED with the ID renewal flow (25 Nov 2026).
+            # id_expiry_date=date(2028, 6, 30),
+            household_size=len(members),
+            number_of_children=sum(m["age"] < 18 for m in members),
+            number_of_female_members=sum(m["sex"] == "FEMALE" for m in members),
+            number_of_male_members=sum(m["sex"] == "MALE" for m in members),
+            number_of_elderly_members=sum(m["age"] >= 60 for m in members),
+            region=lv.get("region"), district=lv.get("district"),
+            settlement=lv.get("settlement"), zone=lv.get("zone"),
+            geo_lowest_level_value_id=place, geo_code_hierarchy_json=hierarchy(ch),
+            registered_by_partner=partner,
+            last_auth_outcome=head["last_auth_outcome"],
+            last_auth_reference=head["last_auth_reference"],
+            last_auth_at=head["last_auth_at"] or now.date(),
+            created_by=SEEDER, created_at=now, last_approved_at=now,
+            last_approved_by=SEEDER, record_status="ACTIVE")
+        s.add(hh)
+        await s.flush()
+        for m in members:
+            s.add(G2PRegisterHouseholdMember(
+                link_internal_record_id=hh.internal_record_id, household_progres_id=head_id,
                 created_by=SEEDER, created_at=now, last_approved_at=now,
-                last_approved_by=SEEDER, record_status="ACTIVE")
-            s.add(hh)
-            await s.flush()
-            for m in members:
-                s.add(G2PRegisterHouseholdMember(
-                    link_internal_record_id=hh.internal_record_id,
-                    household_progres_id=progres_id,
-                    created_by=SEEDER, created_at=now, last_approved_at=now,
-                    last_approved_by=SEEDER, record_status="ACTIVE", **m))
-            await s.commit()
-            say("household", progres_id, f"at {place}", "unassigned")
+                last_approved_by=SEEDER, record_status="ACTIVE", **m))
+        if code:
+            await enrol(s, hh, code)
+        await s.commit()
+        say("household", hh.functional_record_id, head_id,
+            code or f"at {place} unassigned", f"size {len(members)}")
 
 
 # ---------------------------------------------------------------------- pbms
@@ -380,9 +548,11 @@ def wait_until(fn, what, timeout=180):
 def seed_amp_record(spec, pid=None):
     """The donor commitment this programme draws on.
 
-    One AMP record funds one programme, so an existing programme keeps the
-    record it already has: re-seeding must not create a second commitment for
-    money that was committed once.
+    An existing programme keeps the record it already has: re-seeding must not
+    create a second commitment for money that was committed once. Otherwise a
+    record from the same donor with enough left for this programme's share is
+    reused (one record may fund several programmes since 8 Dec 2026), and only
+    failing that is a new one created, committing exactly the share.
     """
     if pid:
         linked = odoo("g2p.program.definition", "read", [pid],
@@ -391,6 +561,7 @@ def seed_amp_record(spec, pid=None):
             return linked[0]
     free = odoo("g2p.amp.record", "search",
                 [["donor_name", "=", spec["donor"]], ["is_available", "=", True],
+                 ["amount_available", ">=", float(spec["total"])],
                  ["state", "=", "committed"]], limit=1)
     if free:
         return free[0]
@@ -424,10 +595,13 @@ def seed_programme(spec):
             odoo("g2p.program.definition", "write", [pid], vals)
         say("programme", code, "exists")
     else:
+        rules = [(0, 0, {"field": f, "operator": op, "value": v, "note": note})
+                 for f, op, v, note in spec.get("rules", [])]
         pid = odoo("g2p.program.definition", "create", {
             "program_mnemonic": code, "target_registry": "refugee_household",
             "program_status": "ACTIVE", "beneficiary_list": "latest_always",
-            "enrollment_frequency": "OnDemand", "disbursement_frequency": "OnDemand", **vals})
+            "enrollment_frequency": "OnDemand", "disbursement_frequency": "OnDemand",
+            **({"rpcms_rule_ids": rules} if rules else {}), **vals})
         say("programme", code, "created in PBMS")
     linked = odoo("g2p.agency.program.benefit.codes", "search_read",
                   [["program_id", "=", pid]], fields=["agency_mnemonic"])
@@ -514,10 +688,12 @@ async def main():
     for spec in PROGRAMMES:
         print(f"==> {spec['code']}")
         pid = seed_programme(spec)
-        await seed_households(Session, values, spec["code"], spec["partners"][0])
+        # "Registered by" only records who registered them; it decides nothing.
+        await seed_households(Session, values, spec["code"],
+                              spec["partners"][0] if spec["partners"] else None)
         if spec["complete"]:
             complete_programme(pid, spec["code"])
-    print("==> households waiting to be assigned")
+    print("==> households in no programme yet")
     await seed_unassigned(Session, values)
     odoo("g2p.program.definition", "rpcms_publish_to_master_data")
     await engine.dispose()
