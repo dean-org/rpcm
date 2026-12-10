@@ -42,8 +42,8 @@ Unknown identifiers fail. The connector turns an HTTP error or timeout into
 | Range | Meaning |
 |---|---|
 | `UGA-004xxxxx` | Named cases, free to register. **`UGA-00402277` is inactive ⇒ NO** |
-| `UGA-00500001`–`00500014` | Used by `./run.sh demo-seed`, registered **with** a programme and a partner ⇒ the form refuses them as duplicates |
-| `UGA-00500015`–`00500024` | Used by `./run.sh demo-seed` as the **unassigned pool**: registered, ProGres-authenticated, with no partner and no programme. This is what the assignment screens work over (05 Trace G) |
+| `UGA-00500001`–`00500014` | Used by `./run.sh demo-seed`, registered **in** a programme (`-01`…`-08` PRG-2026-001, `-09`…`-14` PRG-2026-002) ⇒ the form refuses them as duplicates. Five are in a **second** programme too (8 Dec 2026): `-01`, `-03`, `-05` in PRG-2026-003 (school support) and `-02`, `-06` in PRG-2026-004 (elderly support — `-02` has a member aged 70, `-06` a head aged 60) |
+| `UGA-00500015`–`00500024` | Used by `./run.sh demo-seed` as the **unassigned pool**: registered, ProGres-authenticated, in no programme, every one in a Bidibidi zone (three in Zone 1, three in Zone 2, one in Zone 3, two in Zone 4, one in Zone 5). This is what the Assign households screen works over (05 Trace G) |
 | `UGA-0060xxxx` | Free spares for registering live (`UGA-00600001` … `UGA-00600020`) |
 | anything else | `NO` |
 
@@ -54,13 +54,15 @@ only. **RPCMS never receives them** — ProGres returns only yes/no, reference, 
 
 | Ref | Name | URSB | NGO Bureau | Outcome | `demo-seed` |
 |---|---|---|---|---|---|
-| PRT-412900 | West Nile Relief Partners | ACTIVE | VALID (→ 2026-12-31) | COMPLIANT | loaded **READY** (validated; the seed no longer signs an MoU — `SIGN_MOU = False`). Operating area **the whole West Nile region** (`UG-WN`) since 25 Nov 2026 — it was Adjumani, yet it serves Bidibidi households, which the operating-area rule refuses |
-| PRT-318742 | Nile Hope Uganda | ACTIVE | VALID | COMPLIANT | loaded PENDING — validate live |
-| PRT-988001 | Yumbe Livelihoods Trust | DISSOLVED | EXPIRED | NON_COMPLIANT (both fail) | loaded PENDING — reject live |
-| PRT-733105 | Kiryandongo Community Aid | ACTIVE | VALID | COMPLIANT | not loaded — register live |
-| PRT-561230 | Arua Women's Development Trust | ACTIVE | EXPIRED | NON_COMPLIANT (permit) | not loaded |
-| PRT-644890 | Palabek Relief Initiative | ACTIVE | VALID | COMPLIANT | not loaded |
-| PRT-812045 | Bidibidi Youth Empowerment | ACTIVE | VALID | COMPLIANT | loaded **READY**, linked to PRG-2026-001 — the **second operating partner**, so a pool of households can be split between two |
+| PRT-412900 | West Nile Relief Partners | ACTIVE | VALID (→ 2026-12-31) | COMPLIANT | loaded **READY** (validated; the seed no longer signs an MoU — `SIGN_MOU = False`), linked to PRG-2026-001 and PRG-2026-003. Works in **Bidibidi Zone 1** (`UG-WN-YUM-BDB-Z1`) since 8 Dec 2026 — every operating area is now a zone (it was the whole West Nile region from 25 Nov) |
+| PRT-318742 | Nile Hope Uganda | ACTIVE | VALID | COMPLIANT | loaded PENDING — validate live. Works in **Bidibidi Zone 2**: link it to PRG-2026-001 and the Zone 2 households are served by it |
+| PRT-988001 | Yumbe Livelihoods Trust | DISSOLVED | EXPIRED | NON_COMPLIANT (both fail) | loaded PENDING — reject live. Bidibidi Zone 3 |
+| PRT-733105 | Kiryandongo Community Aid | ACTIVE | VALID | COMPLIANT | not loaded — register live in **Pagirinya Block A** (`UG-WN-ADJ-PAG-BA`) and link to PRG-2026-002, which has no partner until then |
+| PRT-561230 | Arua Women's Development Trust | ACTIVE | EXPIRED | NON_COMPLIANT (permit) | not loaded. Koboko › Lobule › Zone 1 |
+| PRT-644890 | Palabek Relief Initiative | ACTIVE | VALID | COMPLIANT | not loaded. Isingiro › Nakivale › Base Camp |
+| PRT-812045 | Bidibidi Youth Empowerment | ACTIVE | VALID | COMPLIANT | loaded **READY**, linked to PRG-2026-001 and PRG-2026-004, and works in **Bidibidi Zone 5** (until 10 Dec 2026 it shared Zone 1 with PRT-412900; one partner per zone is now the rule, and no two partners in this file share a zone) |
+
+**Every `operating_area_code` is a zone** (8 Dec 2026): the registry refuses a partner whose address stops higher, and who serves a household is matched zone to zone.
 
 The partner reference is derived from the URSB number (`PRT-` + last six
 digits), so the form produces the same `PRT-…` as this file.

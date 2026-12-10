@@ -20,8 +20,16 @@ WHY HERE AND NOT IN THE PLATFORM'S REGISTRANT AUTHENTICATION
   the FIRST registered instance of the class.
 
 WHAT IT CHECKS
-  RefugeeHousehold  the ProGres ID authenticates (MOCK ProGres v4).
-                    An unknown or inactive ID is REJECTED at save.
+  HouseholdMember   EVERY member's own ProGres ID authenticates (MOCK
+                    ProGres v4), and is not registered or pending elsewhere.
+                    An unknown or inactive ID is REJECTED at save: a person
+                    without an ID that authenticates is not registered.
+  RefugeeHousehold  is given its own reference, HH-<year>-<number>
+                    (household_ids.py), and takes its head's ProGres ID from
+                    the members list. Neither is typed: both are server-owned.
+                    Until 8 Dec 2026 the household carried ONE ProGres ID, the
+                    head's, typed on an Identity section, and that ID was also
+                    its reference.
   NGOPartner        URSB registration and the NGO Bureau permit
                     (MOCK URSB, MOCK NGO Bureau). Both outcomes, their
                     references and the adapter mode are stored, and
@@ -80,6 +88,15 @@ PARTNER_SERVER_OWNED = (
 HOUSEHOLD_SERVER_OWNED = (
     "last_auth_outcome", "last_auth_reference", "last_auth_at",
     "region", "district", "settlement", "zone", "village",
+    # Since 8 Dec 2026: the reference is generated, and the ProGres ID is the
+    # head's, taken from the members list. The Identity section that typed it
+    # is shown on the saved record only.
+    "progres_id", "functional_record_id",
+)
+HOUSEHOLD_MEMBER = "HouseholdMember"
+MEMBER_SERVER_OWNED = (
+    "last_auth_outcome", "last_auth_reference", "last_auth_at",
+    "household_progres_id",
 )
 
 # Partner geo levels -> the operating-area columns they fill.
@@ -92,7 +109,8 @@ PARTNER_GEO_COLUMNS = {
 
 
 async def _already_used(register_table: str, intake_table: str, column: str,
-                        value: str, label: str, submission_id) -> None:
+                        value: str, label: str, submission_id,
+                        ref_sql: str = "functional_record_id") -> None:
     """Refuse an identifier that is already registered, or already on another
     submission waiting for approval.
 
@@ -106,13 +124,14 @@ async def _already_used(register_table: str, intake_table: str, column: str,
 
     async with dbengine.get().connect() as conn:
         live = (await conn.execute(text(
-            f"select functional_record_id from {register_table} "  # noqa: S608
-            f"where {column} = :v limit 1"), {"v": value})).first()
+            f"select {ref_sql} from {register_table} "  # noqa: S608
+            f"where {column} = :v and record_status = 'ACTIVE' limit 1"),
+            {"v": value})).first()
         if live:
             raise G2PRegistryException(
                 code=G2PRegistryErrorCodes.REQUEST_VALIDATION_ERROR.value[1],
                 message=f"{label} {value} is already registered as {live[0]}. "
-                        f"Each {label.lower()} may be registered once.")
+                        f"Each {label} may be registered once.")
         pending = (await conn.execute(text(
             "select s.application_reference, s.draft_status "
             "from g2p_intake_form_submissions s "
@@ -185,7 +204,9 @@ class G2PRefugeeIntakeFormDataService(G2PIntakeFormDataService):
         mnemonic = getattr(definition, "register_mnemonic", None)
 
         if mnemonic == REFUGEE_HOUSEHOLD:
-            await self._verify_households(section_payload, submission_id)
+            await self._verify_households(section_payload, submission_id, session)
+        elif mnemonic == HOUSEHOLD_MEMBER:
+            await self._verify_members(section_payload, submission_id, session)
         elif mnemonic == NGO_PARTNER:
             await self._verify_partners(section_payload, submission_id)
 
@@ -194,8 +215,12 @@ class G2PRefugeeIntakeFormDataService(G2PIntakeFormDataService):
             form_id, register_id, created_by, session, documents,
         )
 
-    # ------------------------------------------------------------ ProGres
-    async def _verify_households(self, section_payload: list[dict], submission_id=None) -> None:
+    # ------------------------------------------------- the household itself
+    async def _verify_households(self, section_payload: list[dict], submission_id=None,
+                                 session=None) -> None:
+        from .household_ids import next_household_id
+
+        saved = await self._saved_household(submission_id, session)
         for record in section_payload or []:
             if not isinstance(record, dict):
                 continue
@@ -207,88 +232,176 @@ class G2PRefugeeIntakeFormDataService(G2PIntakeFormDataService):
             _derive_location(record)
             self._check_composition(record)
             await self._check_programme_and_location(record, submission_id)
-            progres_id = (record.get("progres_id") or "").strip().upper()
-            if not progres_id:
-                continue  # a section that does not carry the identity field
-            record["progres_id"] = progres_id
-            if not record.get("internal_record_id"):
-                await _already_used("g2p_register_refugee_households",
-                                    "g2p_intake_form_refugee_households", "progres_id",
-                                    progres_id, "ProGres ID", submission_id)
 
-            try:
-                result = await get_connector("progres").authenticate(progres_id, b"face")
-            except Exception as exc:
-                _logger.warning("ProGres unreachable for %s: %s", progres_id, exc)
-                raise G2PRegistryException(
-                    code=G2PRegistryErrorCodes.REQUEST_VALIDATION_ERROR.value[1],
-                    message=(
-                        "UNHCR ProGres v4 could not be reached, so this refugee ID "
-                        "cannot be verified. The household has NOT been saved. "
-                        "ProGres authentication needs a connection — try again when "
-                        "there is signal."
-                    ),
-                ) from None
+            # THE REFERENCE. Issued once per submission: each section is saved
+            # on its own, so the number already on this submission is kept
+            # rather than a new one burned at every save. It stops the platform
+            # allocating TEMP-<uuid> from the id-generator, which has no id type
+            # for this register.
+            record["functional_record_id"] = (saved.get("functional_record_id")
+                                              or await next_household_id())
+            saved["functional_record_id"] = record["functional_record_id"]
+            # The head's ProGres ID, if the members were saved first.
+            if saved.get("head_progres_id"):
+                record["progres_id"] = saved["head_progres_id"]
 
-            if result.outcome != AuthOutcomeEnum.YES.value:
-                raise G2PRegistryException(
-                    code=G2PRegistryErrorCodes.REQUEST_VALIDATION_ERROR.value[1],
-                    message=(
-                        f"ProGres v4 did not authenticate {progres_id} "
-                        f"(answer: {result.outcome}). Either the ID is not known to "
-                        f"ProGres or the record is no longer active. The household "
-                        f"has not been saved."
-                        + (" [MOCK ProGres v4]" if result.is_mock else "")
-                    ),
-                )
+    @staticmethod
+    async def _saved_household(submission_id, session) -> dict:
+        """What this submission already holds: the household's reference and
+        the head's ProGres ID from its members list."""
+        if not submission_id or session is None:
+            return {}
+        from sqlalchemy import text
 
-            # The ProGres ID IS the household's reference. Setting it here
-            # stops the platform allocating a functional ID from the external
-            # id-generator service, which only has `individual` and `household`
-            # id types configured and answers 404/IDG-003 for ours — leaving
-            # records stuck with a TEMP-<uuid> reference. A household is known
-            # by UGA-00431145; inventing a second identifier helps nobody.
-            record.setdefault("functional_record_id", progres_id)
+        row = (await session.execute(text(
+            "select functional_record_id from g2p_intake_form_refugee_households "
+            "where submission_id = :sid and functional_record_id is not null "
+            "  and functional_record_id not like 'TEMP-%' limit 1"),
+            {"sid": str(submission_id)})).first()
+        head = (await session.execute(text(
+            "select individual_progres_id from g2p_intake_form_household_members "
+            "where submission_id = :sid and relationship_to_head = 'HEAD' "
+            "  and individual_progres_id is not null limit 1"),
+            {"sid": str(submission_id)})).first()
+        return {"functional_record_id": row[0] if row else None,
+                "head_progres_id": head[0] if head else None}
 
-            # Store ONLY what ProGres is permitted to return.
+    # ------------------------------------------- ProGres, for every member
+    async def _verify_members(self, section_payload: list[dict], submission_id=None,
+                              session=None) -> None:
+        """Each person's own ProGres ID authenticates, or the list is not saved.
+
+        A member saved before with the same ID and a YES is not asked again:
+        the section is saved whole every time a row is added, and asking
+        ProGres about the whole household at each click is slow and pointless.
+        The earlier answer stays on the row, because the platform only
+        overwrites the columns a payload carries.
+        """
+        answered = await self._answered_members(submission_id, session)
+        head = None
+        for record in section_payload or []:
+            if not isinstance(record, dict):
+                continue
+            if record.get("edit_action") in ("DELETE", "NO_CHANGE"):
+                continue
+            dropped = _strip(record, MEMBER_SERVER_OWNED)
+            if dropped:
+                _logger.info("ignored client values for server-owned %s", dropped)
+            individual = (record.get("individual_progres_id") or "").strip().upper()
+            if not individual:
+                continue  # refused by the domain validation, which names the person
+            record["individual_progres_id"] = individual
+            if record.get("relationship_to_head") == "HEAD":
+                head = individual
+            if answered.get(record.get("internal_record_id")) == individual:
+                continue
+            name = (record.get("member_name") or "this member").strip()
+            await _already_used("g2p_register_household_members",
+                                "g2p_intake_form_household_members",
+                                "individual_progres_id", individual,
+                                "ProGres ID", submission_id,
+                                ref_sql="'a member of household ' "
+                                        "|| coalesce(household_progres_id, '(unknown)')")
+            # A household registered before 8 Dec 2026 carries only its head's
+            # ID, on the household itself.
+            await _already_used("g2p_register_refugee_households",
+                                "g2p_intake_form_refugee_households",
+                                "progres_id", individual, "ProGres ID", submission_id)
+            result = await self._authenticate(individual, f"{name}'s ProGres ID")
             record["last_auth_outcome"] = result.outcome
             record["last_auth_reference"] = result.reference
             record["last_auth_at"] = _naive(result.authenticated_at)
-            _logger.info(
-                "ProGres authenticated %s ref=%s mock=%s",
-                progres_id, result.reference, result.is_mock,
+            _logger.info("ProGres authenticated member %s ref=%s mock=%s",
+                         individual, result.reference, result.is_mock)
+
+        # The household's ProGres ID is its head's. Written onto the
+        # household's own row in this submission, if that exists yet; if the
+        # location is saved later, _verify_households picks it up from here.
+        if head:
+            for record in section_payload or []:
+                if isinstance(record, dict):
+                    record["household_progres_id"] = head
+            if submission_id and session is not None:
+                from sqlalchemy import text
+
+                await session.execute(text(
+                    "update g2p_intake_form_refugee_households set progres_id = :p "
+                    "where submission_id = :sid"), {"p": head, "sid": str(submission_id)})
+
+    @staticmethod
+    async def _answered_members(submission_id, session) -> dict:
+        if not submission_id or session is None:
+            return {}
+        from sqlalchemy import text
+
+        rows = (await session.execute(text(
+            "select internal_record_id, individual_progres_id "
+            "from g2p_intake_form_household_members "
+            "where submission_id = :sid and last_auth_outcome = :yes"),
+            {"sid": str(submission_id), "yes": AuthOutcomeEnum.YES.value})).all()
+        return {r[0]: r[1] for r in rows}
+
+    @staticmethod
+    async def _authenticate(progres_id: str, what: str):
+        try:
+            result = await get_connector("progres").authenticate(progres_id, b"face")
+        except Exception as exc:
+            _logger.warning("ProGres unreachable for %s: %s", progres_id, exc)
+            raise G2PRegistryException(
+                code=G2PRegistryErrorCodes.REQUEST_VALIDATION_ERROR.value[1],
+                message=(
+                    "UNHCR ProGres v4 could not be reached, so this refugee ID "
+                    "cannot be verified. The household has NOT been saved. "
+                    "ProGres authentication needs a connection — try again when "
+                    "there is signal."
+                ),
+            ) from None
+        if result.outcome != AuthOutcomeEnum.YES.value:
+            raise G2PRegistryException(
+                code=G2PRegistryErrorCodes.REQUEST_VALIDATION_ERROR.value[1],
+                message=(
+                    f"ProGres v4 did not authenticate {what}, {progres_id} "
+                    f"(answer: {result.outcome}). Either the ID is not known to "
+                    f"ProGres or the record is no longer active. A person without "
+                    f"an ID that authenticates cannot be registered; nothing has "
+                    f"been saved."
+                    + (" [MOCK ProGres v4]" if result.is_mock else "")
+                ),
             )
+        return result
 
     @staticmethod
     async def _check_programme_and_location(record: dict, submission_id) -> None:
-        """Check the programme, the partner and the location TOGETHER.
+        """Check the programme and the location TOGETHER.
 
-        They are three fields in two sections, and each section is saved on its
+        They are two fields in two sections, and each section is saved on its
         own, so neither payload carries the whole picture. This merges whatever
         the submission has already saved with what is being saved now, and
-        checks as soon as all three are known - at the keystroke that completes
-        the set, not only at approval.
+        checks as soon as both are known. No programme is the normal case: it
+        is assigned later, on the Assign households screen. (Until 8 Dec 2026
+        the partner was a third field here; who serves a household now follows
+        from its zone.)
         """
         from openg2p_fastapi_common.context import dbengine
         from sqlalchemy import text
 
         from .domain_services import G2PRegisterDomainServiceRefugeeHousehold
 
-        keys = ("programme_code", "registered_by_partner", "geo_lowest_level_value_id")
+        keys = ("programme_code", "geo_lowest_level_value_id")
         if not any(k in record for k in keys):
             return
         merged = {}
         if submission_id:
             async with dbengine.get().connect() as conn:
                 saved = (await conn.execute(text(
-                    "select programme_code, registered_by_partner, geo_lowest_level_value_id "
+                    "select programme_code, geo_lowest_level_value_id "
                     "from g2p_intake_form_refugee_households where submission_id = :sid "
                     "limit 1"), {"sid": str(submission_id)})).first()
             if saved:
                 merged = dict(zip(keys, saved, strict=True))
         merged.update({k: v for k, v in record.items() if k in keys})
         if not all(merged.get(k) for k in keys):
-            return  # still incomplete; checked again when the last piece arrives
+            return  # no programme, or no place yet: checked when both are known
         svc = G2PRegisterDomainServiceRefugeeHousehold
         await svc.check_programme(svc.__new__(svc), merged)
 

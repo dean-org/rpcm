@@ -11,6 +11,7 @@ import type {
     AssignResult,
     HouseholdFilters,
     HouseholdPage,
+    WithdrawResult,
 } from './types';
 
 const ROOT = '/api/rpcms-assign';
@@ -69,40 +70,40 @@ export const assignApi = {
 
     locations: () => call<AssignLocation[]>('/locations'),
 
-    /** The programmes PBMS has linked this partner to, with their target areas. */
-    programmes: (partnerRef: string) =>
-        call<AssignProgramme[]>(
-            `/partners/${encodeURIComponent(partnerRef)}/programmes`,
-        ),
+    /** Every active refugee programme, its target area and its partners. */
+    programmes: () => call<AssignProgramme[]>('/programmes'),
 
     households: (filters: HouseholdFilters) =>
         call<HouseholdPage>(`/households${query(filters)}`),
 
     /**
-     * Partly refused is a normal outcome, not an error: the reply says how
-     * many were assigned and names every household that was not, with its own
-     * reason. Only a refusal of the WHOLE run throws.
+     * Enrol households in a programme. Partly refused is a normal outcome,
+     * not an error: the reply says how many were enrolled and names every
+     * household that was not, with its own reason - including the same benefit
+     * twice. Only a refusal of the WHOLE run throws. No partner is sent: who
+     * serves each household follows from its zone.
      */
-    assignPartner: (partnerRef: string, households: AssignHousehold[]) =>
-        call<AssignResult>('/assign-partner', {
+    assignProgramme: (programmeCode: string, households: AssignHousehold[]) =>
+        call<AssignResult>('/assign-programme', {
             method: 'POST',
             body: JSON.stringify({
-                partner_ref: partnerRef,
+                programme_code: programmeCode,
                 household_ids: households.map((h) => h.internal_record_id),
             }),
         }),
 
-    assignProgramme: (
-        partnerRef: string,
+    /** End these households' enrolment in a programme, with a reason. */
+    withdrawProgramme: (
         programmeCode: string,
         households: AssignHousehold[],
+        reason: string,
     ) =>
-        call<AssignResult>('/assign-programme', {
+        call<WithdrawResult>('/withdraw-programme', {
             method: 'POST',
             body: JSON.stringify({
-                partner_ref: partnerRef,
                 programme_code: programmeCode,
                 household_ids: households.map((h) => h.internal_record_id),
+                reason,
             }),
         }),
 };

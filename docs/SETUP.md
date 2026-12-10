@@ -106,7 +106,7 @@ long time on a slow connection. If a download times out, run `./run.sh` again
 ```
 
 Until you do this, port 3000 serves OpenG2P's own UI, **without** the RPCMS
-import and assignment screens.
+import and assignment screen.
 
 **6. Load the demo data**
 

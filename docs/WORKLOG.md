@@ -2846,3 +2846,496 @@ partners all overlap their programmes (PRT-412900 is all of West Nile;
 PRT-812045 is in Bidibidi). Tests: 12 in `test_amp_and_link.py`, passing in the
 throwaway Odoo; the dialog checked in headless Chrome (2 of 4 fictional
 partners listed, the other 2 named in the note).
+
+## 8 December 2026 — a programme's share of an AMP record; every member's own ProGres ID (branch `develop`)
+
+**Asked** (three changes; the third, assigning households to a programme
+rather than a partner, is **on hold** pending a discussion with a senior):
+
+1. The programme screen should not show the donor's whole amount, but how much
+   of it is committed to this programme, and use that amount.
+2. Take each member's own ProGres ID (no ID, not registered); and in the CSV,
+   map households with a household column holding any one member's ProGres ID,
+   the same on each of its lines; the system then issues the household its own
+   ID. Check each person with ProGres; count only registered members; the staff
+   form gets a per-member ID too.
+
+**Done — 1, PBMS** (`rpcms-pbms/odoo/g2p_refugee_programme/`, version
+17.0.1.0.2):
+
+* One AMP record may now fund **several programmes, each with its own share**.
+  `rpcms_total_amount` is "Amount allocated to this programme", typed;
+  `rpcms_amp_available` shows what the record would have left, live, red when
+  over. `_check_rpcms_amp_share` keeps the shares within the commitment and
+  names the other programmes; the commitment cannot be lowered below what is
+  allocated. The Funding dropdown offers only committed records with money
+  left (`is_available`).
+* The record stores `programme_count`, `amount_allocated`, `amount_available`;
+  its Programmes tab lists each programme's share. `amount_uncommitted`,
+  `programme_id` and *Open programme* are gone.
+* `migrations/17.0.1.0.2/post-migrate.py` drops the old UNIQUE index (Odoo does
+  not drop a removed `_sql_constraints` entry) and recomputes `is_available`.
+* Cycles warn against the programme's share, not the whole commitment.
+* The *Link a partner* dialog no longer re-reads the registry when it is saved
+  (`default_get` builds rows only when asked for `line_ids`).
+* `result.py`: `household_ref` is labelled "Household", not "Household
+  (ProGres ID)" — new households are `HH-…`.
+* Tests: `tests/test_amp_shares.py` (7).
+
+**Done — 2, registry** (`refugee-registry/`):
+
+* `HouseholdMember` gains `individual_progres_id` and that person's
+  `last_auth_outcome/_reference/_at`. On the form it is a required **ID**
+  column of the members table, checked against the ProGres pattern.
+* The intake hook (`intake_validation._verify_members`) authenticates **every
+  member** and refuses the save on a NO or no connection, naming the person; a
+  person already a member anywhere, or the ProGres ID of a household registered
+  before this change, is refused. Members already answered YES with the same ID
+  on the submission are not asked again.
+* The household is issued **`HH-<year>-<number>`** (`household_ids.py`, Postgres
+  sequence `rpcms_household_number_seq`), once per submission. Its `progres_id`
+  is the **head's** ID, from the members list (written by the hook, and again by
+  `recompute_composition` at ingest, with the head's ProGres answer). Both are
+  server-owned. The **Identity** section is on the saved record only (Household
+  ID, Head's ID, the answer); the form is Location, then Members.
+* **Bulk import**: an import-only **Household** column (`household_key`,
+  `fields.IMPORT_ONLY`) groups the lines; it must be one of its own people's
+  IDs. A person with an empty ID cell is **left out** and their line says so
+  (`SKIPPABLE`); a head with no ID refuses the household; one person on two
+  households, or twice in one, is refused. The reference checks look at every
+  person's ID. ProGres is asked **per person** (`_settle`): a NO for the head
+  refuses the household, a NO for anyone else leaves them out, anyone
+  unanswered keeps it waiting. Only included, authenticated people are
+  submitted, and *Registered as* shows the issued HH- ID. Staging gained
+  `head_progres_id`, `members_included`, and per-member
+  `individual_progres_id`, `included`, `note`, `progres_*`. The import screens
+  and `./run.sh import` show the household column, each person's ID and answer,
+  and who was left out and why.
+* **Demo data**: every seeded member has their own fictional ID
+  (`UGA-0051<household><n>`, 76 added to the ProGres mock), and 40 more free
+  spares (`UGA-00600021`–`060`). The demo seed issues HH- IDs and authenticates
+  each person; it treats a household as present if its head's ID is on one, so
+  it does not duplicate households seeded before. The sample files in
+  `docs/demo_household_csv/` are in the new format; `data.csv` shows a household
+  grouped by the spouse's ID and a child with no ID.
+* Form metadata regenerated. Docs: HANDOVER, DEMO_GUIDE, KT 04/05/06/07/12.
+
+**Verified:** registry suite 310 passed, 6 skipped (`./run.sh test`; new
+`tests/test_member_ids.py`, plus import, domain and form tests). The new SQL
+was run against real tables in a throwaway Postgres (submission → household
+issued HH-2026-000003 and kept on re-save → members authenticated, head's ID
+written back → not re-asked → pending and registered duplicates refused with
+readable messages → ingest recount → the import's reference check), and the
+demo seed's insert likewise (idempotent; a refused member left out). The UI
+built (Next build with type-check) in a scratch image. Change 1: 19/19 Odoo
+tests in a throwaway Odoo, upgraded from `main`'s module, plus headless Chrome;
+PBMS static 41 passed. All throwaways removed; the live stack was not touched.
+
+**Not done / to know:**
+
+* To run it: `./run.sh` (rebuilds the registry images and the ProGres mock,
+  whose ID list is baked into `refugee-mocks:local` — without the rebuild the
+  new IDs answer NO — and upgrades the PBMS addon; the staff API adds the new
+  columns and the sequence as it starts), then `./run.sh seed` for the form,
+  `./run.sh ui` for the import screens, and `./run.sh demo-seed` if wanted.
+* Households registered before keep their old reference (the head's ProGres
+  ID) and have members without IDs. Editing such a household's members through
+  a change request now asks for an ID for each of them.
+* A member **added by a change request** is checked for having an ID but is not
+  authenticated with ProGres: the hook runs on intake only.
+* The assignment screens still list households by the head's ProGres ID.
+
+---
+
+## 2026-12-08 — Change 3: households are assigned to a programme; partners follow from the zone
+
+**Asked:** assign households to a programme only. The partners serving a
+household are the programme's linked partners **in its zone**, recalculated
+rather than stored (3b). A programme may take households no partner serves yet,
+shown as *"No partner serves this location yet"*; being inside its target area
+is still required (3c). The partner-assignment screen goes, and the household's
+partner field only records who registered it (3d). **The tweak:** partners and
+households must both have the full four-level address (region › district ›
+settlement › zone). A CSV row without one is an error shown on the import
+screen. This is what settles the "wide area" problem. One zone may have several
+partners.
+
+**Done:**
+
+* **Full address.** The new `register_domain/services/full_address.py`
+  (`require_full_address`) is called by both domain services'
+  `validate_domain_attributes`. That covers every intake section save, every
+  change request and the submission, for households and partners alike. The
+  messages say where the address stops: *"…stops at the settlement (Bidibidi).
+  Give the full address, down to the zone: …"*. The bulk import's reference
+  check refuses an empty location, an unknown one, and anything that is not a
+  zone, naming its level and giving an example code. The geo widgets carry
+  help text, and the form metadata was regenerated.
+* **Registry assignment** (`assignment/service.py`, `controller.py`):
+  * Removed: `assign_partner`, `/assign-partner` and `/partners/{ref}/programmes`.
+  * New `GET /programmes`: target areas and linked partners.
+  * `households` gains `for_programme`, `outside_target_area`,
+    `serving_partners`, `address_complete`/`address_stops_at` and
+    `household_ref`. The location filter now looks down only.
+  * `assign_programme(programme_code, household_ids)` has no partner check.
+    Each household is refused, with its reason, if its address stops above the
+    zone or it is outside the target area.
+  * The trail's `partner_ref` records who served the household at that moment.
+* **Domain check:** `check_programme` no longer asks for a partner or checks it.
+* **PBMS:**
+  * `_rpcms_serving_by_zone()`.
+  * *Served by* (`serving_partners`) on results and entitlements;
+    *Registered by* is kept, hidden by default.
+  * Unlinking a partner is **allowed**. Its notification says who still serves
+    the households in that zone, or warns that nobody does.
+  * `count_programme_households_at` replaces `count_partner_programme_households`.
+* **UI:**
+  * The partner page is deleted. The nav and the ⋯ menu point at the programme screen.
+  * The programme screen: choose the programme, see its target area and
+    partners, a *Served by* column (shared / nobody yet), a red note for an
+    incomplete address, and a "waiting for a partner" line after assigning.
+* **CLI** `./run.sh assign`: `overview`, `partners`, `locations`, `programmes`,
+  `pool [--for --at --find --aged --any]`, `to-programme`, `history`.
+* **Demo data:**
+  * Every mock partner's operating area is a zone. PRT-412900 and PRT-812045
+    share Bidibidi Zone 1; Nile Hope is Zone 2; Kiryandongo is Pagirinya Block A.
+  * PRG-2026-002 starts with no partner.
+  * The ten pool households are in Bidibidi zones.
+  * `demo_seed.move_to_zone` upgrades the coarse partners and households the
+    seeder made before.
+* **Docs:** HANDOVER, DEMO_GUIDE (assignment walkthrough rewritten, flow
+  table, live demo, troubleshooting, limitations), KT 00/02/03/04/05/06/07/08/09/10/11,
+  `ui/README`, SETUP.
+
+**Verified:**
+
+* Registry suite: 342 passed, 6 skipped. New `tests/test_full_address.py`;
+  `test_assignment.py` rewritten; zone tests in the import and demo-data tests.
+* PBMS static tests: 41 passed.
+* Odoo module tests: 22/22 in a throwaway Odoo with a clean install, including
+  three new ones (served by the linked partners in the zone, a programme with no
+  partner, unlinking allowed).
+* The assignment SQL, run against real registry tables in a throwaway Postgres
+  with PBMS stubbed. It confirmed:
+  * a shared zone, a zone nobody serves yet, an address that stops early, and
+    a household outside the target area;
+  * the location filter and the trail.
+* The demo seed's move-to-zone works and is idempotent.
+* The UI built (Next build plus type-check) in a scratch image.
+* All throwaways were removed, and the live stack was not touched. Nothing is committed.
+
+**Not done / to know:**
+
+* **To run it:** `./run.sh` (rebuilds the mocks and images, upgrades PBMS),
+  then `./run.sh seed` (form metadata), `./run.sh ui`, and optionally
+  `./run.sh demo-seed`.
+* **Older records keep their coarse addresses.** Partners and households that
+  stop above the zone are listed with *"address stops at …"*, serve nobody or
+  cannot be assigned, until a change request gives the zone.
+  `./run.sh demo-seed` moves the records it created itself; the rest need
+  change requests.
+* **The live PBMS link PRT-412900 → PRG-2026-002 stays.** It is in live data
+  and the seed only ever adds links. It is harmless, because that partner works
+  in Bidibidi Zone 1, not Adjumani; unlink it in PBMS for a clean demo.
+* **One zone per partner.** A partner working in several zones is not modelled.
+* **Shared zones are not split.** Every linked partner in the zone is shown as
+  serving its households; the officer does not pick one.
+* **`registered_by_partner` is not set for new households.** It is kept for
+  older ones.
+* **The eSignet branch (`abhay_develop`) will need adapting** to these files.
+
+---
+
+## 2026-12-08 — A household in several programmes, never the same benefit twice
+
+**Asked:** a household was limited to one programme. It should be able to
+receive, say, school support for its children and an elderly pension at the
+same time, without ever being given the same benefit twice.
+
+**Decided with the user:**
+
+* **Double benefit** means the same benefit type with overlapping dates. It is
+  refused if the household is already in another programme with the same
+  `rpcms_benefit_type` whose dates overlap.
+* **Members aged 60+** is a new count (`number_of_elderly_members`) and a PBMS
+  rule field.
+* **Leaving** is a withdrawal with a reason. The enrolment is ended and kept,
+  never deleted.
+
+**Built:**
+
+* **Registry: enrolments.**
+  * New table `g2p_rpcms_programme_enrolments`, one row per household per
+    programme, `ACTIVE` or `WITHDRAWN`. A partial unique index allows one
+    ACTIVE row per pair, so a household can be enrolled again after a
+    withdrawal.
+  * `household.programmes` is a read-only copy of the ACTIVE codes.
+  * `programme_code` is superseded. The startup backfill copies it into an
+    enrolment once, only where the pair has no enrolment of any status.
+* **Registry: assignment service.**
+  * `overlaps` and `benefit_clash`.
+  * `_programme_terms` reads every refugee programme's benefit and dates from
+    PBMS. If PBMS is down, enrolling is refused.
+  * `_enrol`, and `withdraw_programme`, which requires a reason.
+  * The pool gains `none` and `for_programme`, with the `already_enrolled` and
+    `outside_target_area` counts. Each row carries `programmes` and `clash`.
+  * New route `POST /withdraw-programme`.
+* **Registry: domain services.**
+  * `ELDERLY_AGE = 60`, counted in `recompute_composition`.
+  * `check_enrolments_still_fit` refuses a change request that moves a
+    household outside a running programme's target area.
+* **PBMS.**
+  * The adapter's `enrolled_in` hybrid property turns
+    `[('enrolled_in','=',code)]` into an `EXISTS` on the enrolments table. The
+    stock domain compiler is unchanged.
+  * Scope and entitlement rules now use `enrolled_in`. Migration `17.0.1.0.3`
+    rewrites the old `-SCOPE`/`-ENT` rules.
+  * The `rpcms_db` household queries now go through enrolments.
+    `programme_delivered` counts a ledger row only if it matches the
+    programme's benefit type and falls within its dates.
+  * New benefit type `ELDERLY_SUPPORT` (mapped to `CASH_DIGITAL`).
+  * New rule field *Members aged 60+*.
+* **UI.**
+  * The assignment screen has two modes, *Enrol households* and
+    *Enrolled · withdraw*. It shows the programme's benefit and dates, and has
+    a checkbox for households in no programme yet.
+  * Each row lists its programmes and shows a red note for a clash. The
+    *People* column shows *N aged 60+*.
+* **CLI.**
+  * New commands: `enrolled CODE` and `withdraw CODE … --reason`.
+  * `pool --none` replaces `--any`.
+  * IDs may be ProGres IDs or `HH-` references.
+* **Demo seed.**
+  * `PRG-2026-003` (school support) and `PRG-2026-004` (elderly support), each
+    holding some `PRG-2026-001` households too.
+  * `PRG-2026-005` (Yumbe food), left empty to show the refusal.
+  * The `ELDERLY_SUPPORT` code was added to `seed/master_data.sql`.
+* **`reset_demo.py`** now clears the enrolments table too (it was missed at
+  first), with a test.
+* **Docs:**
+  * HANDOVER (the assignment section and the seed state).
+  * DEMO_GUIDE (CLI, SQL, scope, seed table, the walkthrough rewritten,
+    troubleshooting, limitations).
+  * KT 00/02/03/04/05/06/07/08/09/10/11/12.
+
+**Verified:**
+
+* Registry suite: 373 passed, 7 skipped. PBMS static: 45 passed, including
+  the new `test_enrolled_in.py`.
+* Odoo module tests: 22/22 on a clean install of 17.0.1.0.3. The migration
+  rewrote a planted `programme_code` scope rule and left a hand-made rule alone.
+* Throwaway Postgres, real tables (`enrolcheck.py`), all passing:
+  * the backfill is idempotent;
+  * a household can be enrolled in a second programme, and the same benefit
+    twice is refused;
+  * re-enrolling is refused;
+  * a withdrawal keeps who, when and why, and the household can be enrolled
+    again afterwards;
+  * the database refuses a second ACTIVE row;
+  * the `programmes` copy, the trail and the move check are correct.
+* On the same tables:
+  * `rpcms_db.programme_households`, the counts and `programme_delivered` are
+    correct (delivered is split by benefit and dates);
+  * the adapter's `enrolled_in` returns the right households for `==`, `!=`
+    and `in_`.
+* UI: the Next build and type-check pass in a scratch image.
+* All throwaways were removed. The live stack was not touched. Nothing is
+  committed.
+
+**To run it:**
+
+1. `./run.sh`: rebuilds and upgrades PBMS to 17.0.1.0.3. The registry backfills
+   enrolments on start.
+2. `./run.sh seed-master-data`: adds `ELDERLY_SUPPORT`.
+3. `./run.sh seed`: form metadata.
+4. `./run.sh ui`.
+5. Optionally, `./run.sh demo-seed`.
+
+**Not done / to know:**
+
+* "Same benefit" is PBMS's benefit type. Two food programmes recorded under
+  different types are not caught.
+* The screen withdraws only from active programmes. For an ended programme,
+  use the CLI or the API.
+* The move check relies on the change request carrying `internal_record_id`.
+* The eSignet branch will need adapting.
+
+---
+
+## 2026-12-09 — Start failure explained; register export download fixed
+
+**`./run.sh` did not start (morning).** The PBMS celery image failed to build:
+its `pip install` step, which downloads from PyPI, did not finish. Docker's
+cache showed that step was never completed, and the same build passed on a
+retry, so this was a network failure, not a code fault. The run had already
+taken the registry containers down, and `set -e` ended it there, so nothing
+RPCMS was left running. The PBMS build output went to `/dev/null`, so the
+real error was never shown. Fixed in `run.sh` with `build_image`: each image
+build is retried once, and if it fails twice the end of its log is printed.
+Both build loops use it. After the retry, `./run.sh` completed (exit 0). PBMS
+is at 17.0.1.0.3, all four scope rules read `enrolled_in`, and the
+enrolments table exists. None of the 15 households had a programme, so the
+backfill had nothing to copy.
+
+**Export → Download failed.** The export itself worked: the queue held two
+COMPLETED exports with 21 records. The download link the platform stores is
+signed for `http://minio:9000/...`. The UI opens it with `window.open`, and a
+browser cannot resolve `minio` (the port is not even published). The link
+cannot be rewritten, because the signature covers the host. This is the
+platform's own behaviour on this local stack.
+
+Fixed in the UI overlay:
+
+* It replaces `src/app/api/register/get-export-queue-records/route.ts` (the
+  fourth replaced upstream file). The route rewrites each download link to
+  `/api/rpcms-export-file/<export_id>`.
+* It adds the new route `src/app/api/rpcms-export-file/[exportId]/route.ts`.
+  It looks the real link up in the backend's list of the user's own exports,
+  never trusting the browser, and streams the file from inside the network.
+
+**Verified** through :3000 with an admin token:
+
+* The list carries the same-origin links.
+* XLSX: 200, a real Excel file of 24,306 bytes.
+* ZIP_CSV: 200, 21 households and 75 members.
+* An unknown export ID: 404, with a message in words.
+* No login: 401.
+* `./run.sh ui` built (type-check included) and is running.
+
+Docs updated: `ui/README`, KT 09, HANDOVER, and a troubleshooting row in
+DEMO_GUIDE. Nothing is committed.
+
+---
+
+## 2026-12-10 — CSV household column is a temporary label (HH-1, HH-2, …)
+
+**Asked:** in the CSV, the officer should not have to write one member's
+ProGres ID in the household column. A temporary label such as `HH-1` should do;
+the system still issues the household's real ID when it is registered.
+
+**What was in the way:** the household column was validated as a ProGres ID
+(`UGA-` and eight digits, exactly 12 characters), and `_check_members`
+required it to equal one of that household's own members' IDs. Nothing
+downstream needed that. ProGres authentication, the duplicate check and the
+submission all use each person's own ID, and the household is registered under
+its head's ID from the members. The key is only used to group lines, to fill
+the staging row and to show which household a line belongs to.
+
+**Changed:**
+
+* `bulk_import/fields.py`: the household column is a label. It is 1–40
+  characters (letters, digits, `- _ . /`, single spaces), with a message that
+  gives `HH-1, HH-2` as the example, and new help text.
+* `bulk_import/contract.py`:
+  * New `group_key` (trimmed, inner spaces collapsed, upper-cased), so `hh-1`
+    and `HH-1` group together.
+  * The "must name one of its own people" rule is removed.
+  * The template's example rows now use `HH-1` and `HH-2`.
+  * The column matcher also recognises `temp_id`, `household_label`, `hh_ref`
+    and similar headers.
+* `bulk_import/service.py`: the duplicate check no longer falls back to
+  looking the key up as a person.
+* The staging column keeps its name, `progres_id` (`create_migrate` never
+  renames a column). Its comments were corrected, and so were the UI comments.
+* A member's ProGres ID still works as the label, so old files import
+  unchanged.
+* Sample files: all nine now use `HH-1, HH-2, …`, numbered per file. That
+  includes the user's half-edited Adjumani file and, on request, `data.csv` and
+  `refugee_household_1/2.csv`. Nothing else in them changed: the Smith
+  household's region-only address and `data.csv`'s child with no ID are
+  deliberate and documented.
+
+**Verified:**
+
+* Registry suite: 377 passed, 7 skipped. One old test was retired and five
+  were added: labels group, a label naming nobody is fine, case-insensitive
+  grouping, an odd label refused in words, and the template shows `HH-1`/`HH-2`.
+* Every sample file went through the real contract with auto column-matching:
+  * all clean batches have 0 issues, with keys `HH-1…`;
+  * the errors file shows only its column-stage case (HH-4, no location);
+  * the three older member-ID files still have 0 issues.
+
+**To run it:** `./run.sh` rebuilds the staff API. Batches already staged keep
+their old keys. Nothing is committed.
+
+---
+
+## 2026-12-10 — One partner per zone, across all programmes
+
+**Decision (OPM, through the user's manager):** only one partner may work in a
+zone, whatever the benefit, so there is never a question of which partner
+serves a household. It applies across all programmes, not per programme. If
+that changes later (say, a different partner per benefit type in one zone),
+the two places to change are `zone_holders` in the registry and `zone_rivals`
+in PBMS.
+
+**Who holds a zone:** an ACTIVE partner in the register that is not REJECTED.
+A rejected partner can never operate.
+
+**Changed:**
+
+* Registry (`domain_services.py`):
+  * New `zone_holders(zone)` and `require_own_zone(record)`.
+  * The partner's `validate_domain_attributes` calls `require_own_zone` right
+    after `require_full_address`. That covers every intake section save, the
+    re-check before approval, and every change request.
+  * The partner's own row is not counted as a rival (matched by
+    `internal_record_id` or `functional_record_id`), so an edit that keeps the
+    zone still passes. The refusal names the partner that holds the zone.
+* PBMS:
+  * `rpcms_db.zone_rivals(ref, partners)`.
+  * `agency_link.create` refuses the link, naming the other partner.
+  * The *Link partner* dialog has a new status, **Zone not its own** (shown
+    red, cannot be ticked).
+  * `program._rpcms_serving_by_zone` adds `CLASH_NOTE` when two linked
+    partners are in one zone, instead of showing them as sharing it.
+  * The *Served by* help text is now singular.
+* UI (`HouseholdPicker.tsx`): *Shared by N* is replaced by a red note: *Two
+  partners in one zone - only one may work here. Move one in the registry.*
+* Demo data:
+  * `PRT-812045` (Bidibidi Youth Empowerment) moves from Bidibidi Zone 1 to
+    **Zone 5**, which holds `UGA-00500006`, enrolled in both `-001` and `-004`.
+  * `demo_seed.py` will not load a partner into a zone someone else holds.
+  * `demo_seed.py` moves a seeded `PRT-812045` that is still in Zone 1
+    (`LEFT_SHARED_ZONE`). A partner an operator has moved is left alone.
+  * No two partners in `ngo_partners.json` share a zone.
+* Docs: HANDOVER, DEMO_GUIDE (the rule, the demo step 6 wording, limits), KT
+  04/06/08/09/10/11, and the demo CSV README.
+
+**Verified:**
+
+* Registry suite: 384 passed, 7 skipped. New tests:
+  * a taken zone is refused;
+  * the partner's own row is not a rival;
+  * a free zone, or a section without an address, passes;
+  * the partner form runs the check;
+  * no two demo partners share a zone;
+  * the seed's move;
+  * no seeded household has two partners;
+  * the elderly programme's partner still serves someone.
+* PBMS addon: 26 tests, 0 failed, run in a throwaway Odoo that was torn down
+  afterwards. New tests:
+  * linking is refused when the zone is shared;
+  * a rejected partner holds no zone;
+  * the dialog marks *Zone not its own*;
+  * a clash is flagged, not shared.
+
+**Live data, left for the user:** West Nile Relief Partners (`PRT-412900`) and
+Nile Hope Uganda (`PRT-318742`) are both in Nakivale Base Camp
+(`UG-SW-ISI-NKV-BASE`) and both linked to `PRG-026-001`. This predates the rule
+and now shows as a clash. One of them has to be moved to another zone in the
+registry (a change request), and unlinked if its new zone is outside the
+programme's target area.
+
+**Deployed and checked live** (`./run.sh`, exit 0):
+
+* PBMS addon upgraded; the dialog offers *Zone not its own*.
+* *Served by* for `PRG-026-001` reads "Nile Hope Uganda (PRT-318742), West
+  Nile Relief Partners (PRT-412900) - two partners in one zone: move one in
+  the registry".
+* The registry's `require_own_zone`, run against the live database:
+  * a new partner in Base Camp is refused, with both names;
+  * a free zone (Bidibidi Z4) passes;
+  * an address edit of either live partner that keeps Base Camp is refused
+    until the other one leaves.
+* The URSB mock serves `PRT-812045` at `UG-WN-YUM-BDB-Z5`.

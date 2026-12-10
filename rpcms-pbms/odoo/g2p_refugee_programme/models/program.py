@@ -12,11 +12,17 @@ from .rpcms_db import (
     connect,
     count_programme_households,
     domain_for,
+    partner_area_code,
     programme_delivered,
+    registry_partners,
     rows,
 )
 
 _logger = logging.getLogger(__name__)
+
+# Shown after the names when two linked partners work in one zone, which the
+# one-partner-per-zone rule (10 Dec 2026) no longer allows.
+CLASH_NOTE = " - two partners in one zone: move one in the registry"
 REFUGEE = "refugee_household"
 
 
@@ -61,7 +67,8 @@ class G2PProgramDefinition(models.Model):
     # and misled people, so the budget lives on the programme and the
     # per-household figure lives with the entitlement rule that applies it.
     #
-    #   rpcms_total_amount    the whole programme's budget   (programme page)
+    #   rpcms_total_amount    the whole programme's budget: its share of the
+    #                         AMP record it draws on    (programme page)
     #   rpcms_benefit_amount  what ONE household receives    (entitlement rule)
     #
     # PBMS only knows the second: it becomes the entitlement rule's quantity and
@@ -69,25 +76,31 @@ class G2PProgramDefinition(models.Model):
     # line — PBMS has no field for it — and is what the remaining amount is
     # measured against.
     rpcms_total_amount = fields.Float(
-        "Programme amount", digits=(16, 0),
-        help="The total budget for the whole programme: every household, every "
-             "cycle. RPCMS tracks the entitlements assigned against it and shows "
-             "what is left. It comes from the AMP record once one funds this "
-             "programme, so a programme can never budget money no donor committed.")
+        "Amount allocated to this programme", digits=(16, 0),
+        help="How much of the AMP record's commitment this programme takes: its "
+             "whole budget, every household, every cycle. Several programmes may "
+             "draw on one AMP record; together they can never take more than it "
+             "commits. RPCMS tracks the entitlements assigned against this amount "
+             "and shows what is left.")
 
     # --- funding: where the programme's money comes from --------------------
-    # One AMP record funds one programme. The link lives HERE rather than on the
-    # record because the uniqueness that matters is "this commitment is spent
-    # once": a UNIQUE index on this column says exactly that, and Postgres
-    # treats NULLs as distinct, so programmes with no record are unaffected.
+    # A programme draws on ONE AMP record and takes a share of it
+    # (rpcms_total_amount). Several programmes may share a record; together
+    # they never take more than it commits (_check_rpcms_amp_share). Until
+    # 8 Dec 2026 a record funded exactly one programme, which took all of it.
     rpcms_amp_record_id = fields.Many2one(
         "g2p.amp.record", string="AMP record", ondelete="restrict", copy=False,
         help="The donor commitment this programme draws on. Choosing one is what "
              "gives the programme its budget and its donor.")
     rpcms_donor_name = fields.Char(related="rpcms_amp_record_id.donor_name",
                                    string="Donor", readonly=True)
-    rpcms_amp_commitment = fields.Float(related="rpcms_amp_record_id.commitment_amount",
-                                        string="Commitment", readonly=True)
+    # The donor's whole commitment is deliberately NOT shown on the programme:
+    # what matters here is what this programme takes and what is left.
+    rpcms_amp_available = fields.Float(
+        "Still available on the AMP record", digits=(16, 0),
+        compute="_compute_rpcms_amp_available",
+        help="What is left of the AMP record's commitment after every programme drawing "
+             "on it, this one included, has taken its share.")
     rpcms_amount_delivered = fields.Float(
         "Recorded as delivered", digits=(16, 0), compute="_compute_rpcms_delivered",
         help="What partners have recorded in the registry's shared assistance ledger as "
@@ -139,6 +152,11 @@ class G2PProgramDefinition(models.Model):
         "Amount per household", digits=(16, 0), compute="_compute_rpcms_budget",
         help="What one eligible household is entitled to. Set it with the "
              "entitlement rule, in the Cycles & entitlements tab.")
+    rpcms_total_amount_shown = fields.Float(
+        "Amount allocated to this programme", digits=(16, 0),
+        compute="_compute_rpcms_budget",
+        help="The programme's share of its AMP record. Set it in the Funding group on the "
+             "first tab.")
     rpcms_budget_note = fields.Char("Budget", compute="_compute_rpcms_budget")
 
     @api.model
@@ -187,6 +205,7 @@ class G2PProgramDefinition(models.Model):
                            .filtered(lambda e: e.state == "assigned").mapped("amount"))
             total = rec.rpcms_total_amount or 0.0
             rec.rpcms_benefit_amount_shown = rec.rpcms_benefit_amount
+            rec.rpcms_total_amount_shown = total
             rec.rpcms_amount_assigned = assigned
             rec.rpcms_amount_remaining = (total - assigned) if total else 0.0
             rec.rpcms_over_budget = bool(total) and assigned > total
@@ -198,7 +217,7 @@ class G2PProgramDefinition(models.Model):
         if not self.is_refugee_programme:
             return False
         if not total:
-            return "Set the programme amount to track what is left."
+            return "Set the amount allocated to this programme to track what is left."
         if remaining < 0:
             return (f"Over budget by {money(self.env, -remaining)} — "
                     f"{money(self.env, assigned)} assigned against a programme "
@@ -217,14 +236,17 @@ class G2PProgramDefinition(models.Model):
 
         The ledger carries no programme code — it is the national record of
         assistance, not a programme's own book — so a row is attributed through
-        the household it was recorded against. A household belongs to one
-        programme at a time, which is what makes the attribution safe.
+        the household it was recorded against, its assistance type and its
+        date. A household may be in several programmes, but never two of one
+        benefit type whose dates overlap, which is what keeps that safe.
         """
         for rec in self:
             total = 0.0
             if rec.is_refugee_programme and rec.program_mnemonic:
                 try:
-                    total = programme_delivered(rec.program_mnemonic)
+                    total = programme_delivered(
+                        rec.program_mnemonic, rec.rpcms_benefit_type,
+                        rec.rpcms_start_date, rec.rpcms_end_date)
                 except Exception:  # noqa: BLE001 - registry down: show 0, do not break the form
                     total = 0.0
             rec.rpcms_amount_delivered = total
@@ -243,13 +265,13 @@ class G2PProgramDefinition(models.Model):
         """Could a partner working at `code` ever serve a household under this
         programme?
 
-        A household must be inside the programme's target area AND inside its
-        partner's operating area (the registry checks both). So the two areas
-        must share some place: one is at or below the other. A partner for all
-        of West Nile overlaps a programme targeting Bidibidi, and so does one
-        working in a zone of Bidibidi; one in South Western does not. A partner
-        with no area, or one this PBMS does not know (Master Data not synced
-        yet), cannot be shown to overlap.
+        A partner serves the households of its programmes in its own zone
+        (since 8 Dec 2026), and those households must be inside the target
+        area. So the two areas must share some place: one is at or below the
+        other. A partner working in a zone of Bidibidi overlaps a programme
+        targeting Bidibidi; one in South Western does not. A partner with no
+        area, or one this PBMS does not know (Master Data not synced yet),
+        cannot be shown to overlap.
         """
         self.ensure_one()
         targets = self.rpcms_target_location_ids
@@ -260,6 +282,54 @@ class G2PProgramDefinition(models.Model):
             return False
         return (area.is_within(set(targets.mapped("code")))
                 or any(t.is_within({code}) for t in targets))
+
+    def _rpcms_serving_by_zone(self):
+        """{zone code: "Name (REF), Name (REF)"} - who serves this programme's
+        households, place by place.
+
+        NOBODY ASSIGNS A HOUSEHOLD TO A PARTNER (8 Dec 2026). A household is
+        served by the partner linked to its programme that works in its zone.
+        Worked out here from the links and the registry, never stored on the
+        household, so linking or unlinking a partner changes who serves whom at
+        the next collection. Empty when the registry cannot be read: a blank
+        "Served by" beats a wrong one.
+
+        ONE PARTNER PER ZONE (10 Dec 2026, OPM), across all programmes, so
+        there is one name per zone. Two linked partners in one zone can only
+        be links made before the rule; both are named, followed by
+        CLASH_NOTE, so nobody takes it as a shared zone.
+        """
+        self.ensure_one()
+        linked = set(self.rpcms_partner_link_ids.agency_id.mapped("agency_mnemonic"))
+        if not linked:
+            return {}
+        try:
+            partners = registry_partners()
+        except Exception as exc:  # noqa: BLE001
+            _logger.warning("RPCMS partners not read for %s: %s", self.program_mnemonic, exc)
+            return {}
+        by_zone = {}
+        for ref in sorted(linked):
+            partner = partners.get(ref)
+            zone = partner and partner.get("operating_zones")
+            if zone and partner_area_code(partner) == zone:
+                by_zone.setdefault(zone, []).append(f"{partner['name'] or ref} ({ref})")
+        return {zone: ", ".join(names) + (CLASH_NOTE if len(names) > 1 else "")
+                for zone, names in by_zone.items()}
+
+    @api.depends("rpcms_amp_record_id", "rpcms_total_amount")
+    def _compute_rpcms_amp_available(self):
+        for rec in self:
+            amp = rec.rpcms_amp_record_id
+            if not amp:
+                rec.rpcms_amp_available = 0.0
+                continue
+            # Live while the form is edited: the others' shares as saved, this
+            # programme's as currently typed.
+            others = amp.programme_ids.filtered(lambda p: p.id != rec._origin.id)
+            rec.rpcms_amp_available = (amp.commitment_amount
+                                       - sum(others.mapped("rpcms_total_amount"))
+                                       - rec.rpcms_total_amount)
 
     def _compute_rpcms_next_step(self):
         for rec in self:
@@ -274,16 +344,20 @@ class G2PProgramDefinition(models.Model):
             (self.rpcms_benefit_type, "benefit type"),
             (self.rpcms_amp_record_id, "AMP record (Funding) — the donor commitment this "
                                        "programme draws on"),
-            (self.rpcms_total_amount > 0, "programme amount"),
+            (self.rpcms_total_amount > 0, "amount allocated to this programme (Funding)"),
             (self.rpcms_benefit_amount > 0, "amount per household (Cycles & entitlements tab)"),
             (self.rpcms_target_location_ids, "target locations")) if not ok]
         if missing:
             return f"Step 1 — complete the programme: {', '.join(missing)}."
-        if not self.rpcms_partner_link_ids:
+        # A programme may take households before any partner is linked
+        # (8 Dec 2026): they wait for a partner in their zone. So a missing
+        # partner is only the next step while there is nothing else to do.
+        if not self.rpcms_partner_link_ids and not self.rpcms_household_count:
             return "Step 5 — link a validated, compliant partner (Link partner)."
         if not self.rpcms_household_count:
-            return ("Step 6 — the linked partner registers households in the RPCMS "
-                    "registry, choosing this programme.")
+            return ("Step 6 — assign households to this programme on the registry's "
+                    "Assign households screen. The linked partners serve those in "
+                    "their own zones.")
         pending = self._rpcms_latest_list("enrollment")
         if pending and pending.eligibility_process_status in ("pending", "processing"):
             return "Step 7 — PBMS is evaluating eligibility… press Refresh results."
@@ -310,24 +384,34 @@ class G2PProgramDefinition(models.Model):
     # ------------------------------------------------------------ provisioning
     @api.constrains("rpcms_amp_record_id")
     def _check_rpcms_amp(self):
-        """One AMP record funds one programme.
-
-        The UNIQUE index below is the real guard - it cannot be routed around -
-        but a bare constraint violation says nothing useful, so the same rule is
-        stated here first, naming the programme already spending the money.
-        """
         for rec in self.filtered("rpcms_amp_record_id"):
             amp = rec.rpcms_amp_record_id
-            other = self.search([("rpcms_amp_record_id", "=", amp.id), ("id", "!=", rec.id)],
-                                limit=1)
-            if other:
-                raise ValidationError(
-                    f"{amp.name} is already funding {other.program_mnemonic}. One AMP record "
-                    "funds one programme — create a second record for this one.")
             if amp.state != "committed":
                 raise ValidationError(
                     f"{amp.name} is {amp.state}. Only a committed AMP record can fund a "
                     "programme.")
+
+    @api.constrains("rpcms_amp_record_id", "rpcms_total_amount")
+    def _check_rpcms_amp_share(self):
+        """The programmes drawing on one AMP record never take more than it
+        commits. Read with a search, not the record's one2many, so the shares
+        just written are the ones counted."""
+        for amp in self.mapped("rpcms_amp_record_id"):
+            progs = self.search([("rpcms_amp_record_id", "=", amp.id)])
+            allocated = sum(progs.mapped("rpcms_total_amount"))
+            if allocated <= amp.commitment_amount:
+                continue
+            mine = progs & self
+            others = progs - mine
+            taken = sum(others.mapped("rpcms_total_amount"))
+            left = max(amp.commitment_amount - taken, 0.0)
+            raise ValidationError(
+                f"{amp.display_name} commits {money(self.env, amp.commitment_amount)}"
+                + (f", and {', '.join(others.mapped('program_mnemonic'))} already "
+                   f"take{'s' if len(others) == 1 else ''} {money(self.env, taken)}"
+                   if others else "")
+                + f". {', '.join(mine.mapped('program_mnemonic')) or 'This programme'} "
+                f"can be allocated at most {money(self.env, left)}.")
 
     @api.constrains("rpcms_start_date", "rpcms_end_date", "rpcms_benefit_amount",
                     "rpcms_total_amount")
@@ -338,55 +422,21 @@ class G2PProgramDefinition(models.Model):
             if rec.rpcms_benefit_amount < 0:
                 raise ValidationError("The amount per household cannot be negative.")
             if rec.rpcms_total_amount < 0:
-                raise ValidationError("The programme amount cannot be negative.")
-            amp = rec.rpcms_amp_record_id
-            if amp and rec.rpcms_total_amount > amp.commitment_amount:
-                raise ValidationError(
-                    f"The programme amount ({money(self.env, rec.rpcms_total_amount)}) is "
-                    f"more than {amp.name} commits "
-                    f"({money(self.env, amp.commitment_amount)}). A programme "
-                    "cannot budget money no donor committed.")
+                raise ValidationError("The amount allocated to the programme cannot be negative.")
             if rec.rpcms_total_amount and rec.rpcms_benefit_amount > rec.rpcms_total_amount:
                 raise ValidationError(
                     f"The amount per household "
                     f"({money(self.env, rec.rpcms_benefit_amount)}) is more than the "
-                    f"whole programme amount "
+                    f"amount allocated to the programme "
                     f"({money(self.env, rec.rpcms_total_amount)}).")
 
-    # THE one-to-one rule, in the one place it cannot be routed around. Postgres
-    # treats NULLs as distinct, so any number of programmes may have no record.
-    _sql_constraints = [
-        ("rpcms_amp_record_unique", "unique(rpcms_amp_record_id)",
-         "That AMP record is already funding another programme. One AMP record funds "
-         "one programme."),
-    ]
-
-    @api.onchange("rpcms_amp_record_id")
-    def _onchange_rpcms_amp_record(self):
-        """The budget follows the commitment, and is not typed alongside it."""
-        if self.rpcms_amp_record_id:
-            self.rpcms_total_amount = self.rpcms_amp_record_id.commitment_amount
-
-    def _rpcms_amp_total(self, vals):
-        """The budget an AMP record sets, unless this write states one itself.
-
-        The form's onchange does this in the browser; a JSON-RPC caller - the
-        demo seed, a script, a test - never fires one, and a programme whose
-        budget silently stayed at zero would fail its own Step 1 check with no
-        hint why.
-        """
-        amp_id = vals.get("rpcms_amp_record_id")
-        if not amp_id or "rpcms_total_amount" in vals:
-            return None
-        amp = self.env["g2p.amp.record"].browse(amp_id)
-        return amp.commitment_amount if amp.exists() else None
+    # The UNIQUE(rpcms_amp_record_id) index that made a record fund one
+    # programme is gone (8 Dec 2026); migrations/17.0.1.0.2 drops it from
+    # existing databases. The amount is now typed: nothing fills it from the
+    # commitment, because the commitment is shared.
 
     @api.model_create_multi
     def create(self, vals_list):
-        for vals in vals_list:
-            total = self._rpcms_amp_total(vals)
-            if total is not None:
-                vals["rpcms_total_amount"] = total
         recs = super().create(vals_list)
         for rec in recs.filtered("is_refugee_programme"):
             rec._rpcms_provision()
@@ -398,9 +448,6 @@ class G2PProgramDefinition(models.Model):
                                "description", "target_registry"}
 
     def write(self, vals):
-        total = self._rpcms_amp_total(vals)
-        if total is not None:
-            vals = dict(vals, rpcms_total_amount=total)
         res = super().write(vals)
         if self._RPCMS_PROVISION_FIELDS & set(vals):
             for rec in self.filtered("is_refugee_programme"):
@@ -460,7 +507,7 @@ class G2PProgramDefinition(models.Model):
                         "description": f"{self.rpcms_benefit_type} per household",
                         "target_registry": REFUGEE, "quantity": self.rpcms_benefit_amount,
                         "decimal_places": 0,
-                        "pbms_domain": domain_for("programme_code", "=", code)}
+                        "pbms_domain": domain_for("enrolled_in", "=", code)}
             ent = Ent.search([("mnemonic", "=", ent_vals["mnemonic"])], limit=1)
             if ent:
                 ent.write(ent_vals)
@@ -481,9 +528,9 @@ class G2PProgramDefinition(models.Model):
             Rule = self.env["g2p.eligibility.rule.definition"].sudo()
             Rule.search([("program_id", "=", rec.id)]).unlink()
             Rule.create({"program_id": rec.id, "mnemonic": f"{code}-SCOPE", "rule_number": 1,
-                         "description": "Households registered under this programme",
+                         "description": "Households enrolled in this programme",
                          "target_registry": REFUGEE, "set_operator": "NONE",
-                         "pbms_domain": domain_for("programme_code", "=", code)})
+                         "pbms_domain": domain_for("enrolled_in", "=", code)})
             for n, r in enumerate(rec.rpcms_rule_ids.filtered("enabled"), start=2):
                 Rule.create({"program_id": rec.id, "mnemonic": f"{code}-R{n}", "rule_number": n,
                              "description": r.rule_text, "target_registry": REFUGEE,
@@ -536,7 +583,7 @@ class G2PProgramDefinition(models.Model):
         self.ensure_one()
         self._rpcms_require_ready()
         if not self.rpcms_household_count:
-            raise UserError("No households are registered under this programme yet (step 6).")
+            raise UserError("No households are enrolled in this programme yet (step 6).")
         enabled = self.rpcms_rule_ids.filtered("enabled")
         if not enabled:
             raise UserError("Enable at least one eligibility rule first.")

@@ -144,7 +144,7 @@ class G2PDisbursementCycle(models.Model):
             return False
         return (f"Budget: this assigns about {money(self.env, projected)} to "
                 f"{p.rpcms_eligible_count} households, but only "
-                f"{money(self.env, available)} of the programme amount "
+                f"{money(self.env, available)} of the amount allocated to the programme "
                 f"({money(self.env, p.rpcms_total_amount)}) is left. Recorded "
                 f"anyway — RPCMS makes no payments — but the programme is "
                 f"over-committed.")

@@ -17,11 +17,14 @@ WHY THE DONOR IS FREE TEXT AND NOT A CODE LIST
   the programme then shows as its donor, so the list builds itself from use
   rather than having to be maintained before anyone can work.
 
-ONE RECORD FUNDS ONE PROGRAMME
-  The link lives on the programme (`rpcms_amp_record_id`) and a UNIQUE index
-  there enforces it, so two programmes cannot quietly spend the same
-  commitment. Postgres treats NULLs as distinct, so programmes with no record
-  are unaffected.
+ONE RECORD, SEVERAL PROGRAMMES, EACH WITH ITS OWN SHARE (8 Dec 2026)
+  A programme names the record it draws on (`rpcms_amp_record_id`) and HOW
+  MUCH of it (`rpcms_total_amount`, "Amount allocated to this programme").
+  Several programmes may draw on one record; together they may never take
+  more than it commits (program._check_rpcms_amp_share). Until 8 Dec 2026 a
+  record funded exactly one programme, which took all of it: a commitment
+  meant for two programmes needed two records, and money a programme did not
+  need sat on its record unusable.
 
 ASSIGNED IS NOT DELIVERED, AND NEITHER IS PAID
   * assigned  — the entitlements the programme has assigned to households,
@@ -66,21 +69,30 @@ class G2PAmpRecord(models.Model):
     note = fields.Text("Note")
     active = fields.Boolean(default=True)
 
-    # --- the one programme this record funds --------------------------------
+    # --- the programmes this record funds, and how much each takes ---------
     programme_ids = fields.One2many("g2p.program.definition", "rpcms_amp_record_id",
-                                    string="Programme", readonly=True)
-    programme_id = fields.Many2one("g2p.program.definition", string="Funding",
-                                   compute="_compute_programme")
-    is_available = fields.Boolean("Not yet drawn on", compute="_compute_programme",
-                                  store=True, help="No programme is using this record.")
+                                    string="Programmes", readonly=True)
+    programme_count = fields.Integer("Programmes funded", compute="_compute_allocation",
+                                     store=True)
+    amount_allocated = fields.Float(
+        "Allocated to programmes", digits=(16, 0), compute="_compute_allocation",
+        store=True, help="What the programmes drawing on this record have taken: the sum "
+                         "of their allocations.")
+    amount_available = fields.Float(
+        "Still available", digits=(16, 0), compute="_compute_allocation", store=True,
+        help="The commitment not yet allocated to any programme.")
+    # Stored, so the programme's Funding dropdown can offer only records with
+    # money left. The name predates shares; it now means "has money left".
+    is_available = fields.Boolean("Money left to allocate", compute="_compute_allocation",
+                                  store=True,
+                                  help="Part of the commitment is not allocated to a "
+                                       "programme yet.")
 
     # --- what became of the money -------------------------------------------
     amount_assigned = fields.Float("Assigned to households", digits=(16, 0),
                                    compute="_compute_amounts")
     amount_delivered = fields.Float("Recorded as delivered", digits=(16, 0),
                                     compute="_compute_amounts")
-    amount_uncommitted = fields.Float("Still uncommitted", digits=(16, 0),
-                                      compute="_compute_amounts")
     household_count = fields.Integer("Households reached", compute="_compute_amounts")
     usage_note = fields.Char("Use", compute="_compute_amounts")
 
@@ -95,11 +107,14 @@ class G2PAmpRecord(models.Model):
             ref = rec.name if rec.name and rec.name != "New" else ""
             rec.display_name = " · ".join(filter(None, (rec.donor_name, ref))) or "New"
 
-    @api.depends("programme_ids")
-    def _compute_programme(self):
+    @api.depends("commitment_amount", "programme_ids", "programme_ids.rpcms_total_amount")
+    def _compute_allocation(self):
         for rec in self:
-            rec.programme_id = rec.programme_ids[:1]
-            rec.is_available = not rec.programme_ids
+            allocated = sum(rec.programme_ids.mapped("rpcms_total_amount"))
+            rec.programme_count = len(rec.programme_ids)
+            rec.amount_allocated = allocated
+            rec.amount_available = (rec.commitment_amount or 0.0) - allocated
+            rec.is_available = rec.amount_available > 0
 
     @api.depends("commitment_amount", "programme_ids",
                  "programme_ids.rpcms_amount_assigned",
@@ -113,7 +128,6 @@ class G2PAmpRecord(models.Model):
             total = rec.commitment_amount or 0.0
             rec.amount_assigned = assigned
             rec.amount_delivered = delivered
-            rec.amount_uncommitted = total - assigned
             rec.household_count = sum(progs.mapped("rpcms_household_count"))
             rec.usage_note = rec._usage_note(total, assigned, delivered)
 
@@ -125,31 +139,31 @@ class G2PAmpRecord(models.Model):
         reader has to interpret.
         """
         self.ensure_one()
-        prog = self.programme_id
-        if not prog:
-            return (f"Nothing drawn on this commitment yet — "
-                    f"{money(self.env, total)} is available. It stays at zero "
-                    f"until a programme is pointed at this record.")
-        # The two halves are said separately because they move independently: a
-        # partner can record a handover before PBMS has assigned anything, and
-        # PBMS can assign entitlements nobody has delivered yet. A sentence that
-        # assumed one followed the other would be wrong half the time.
-        code = prog.program_mnemonic
+        progs = self.programme_ids
+        if not progs:
+            return (f"No programme draws on this commitment yet — all "
+                    f"{money(self.env, total)} is available to allocate.")
+        # Allocated, assigned and delivered are said separately because they
+        # move independently: a programme takes its share before it assigns
+        # anything, and a partner can record a handover before PBMS has
+        # assigned anything.
+        codes = ", ".join(progs.mapped("program_mnemonic"))
+        allocated = sum(progs.mapped("rpcms_total_amount"))
+        first = (f"{money(self.env, allocated)} of {money(self.env, total)} is allocated "
+                 f"to {codes}; {money(self.env, total - allocated)} is still available.")
         if assigned:
-            first = (f"{code} has assigned {money(self.env, assigned)} of "
-                     f"{self.donor_name}'s {money(self.env, total)}.")
+            second = f"{money(self.env, assigned)} has been assigned to households."
         else:
-            first = (f"{code} is drawing on this commitment but has assigned no "
-                     "entitlements yet.")
+            second = "No entitlements have been assigned yet."
         if delivered:
             pct = (delivered / total * 100) if total else 0.0
-            second = (f"{money(self.env, delivered)} has been recorded as delivered "
-                      f"to households — {pct:.0f}% of the commitment.")
+            third = (f"{money(self.env, delivered)} has been recorded as delivered "
+                     f"— {pct:.0f}% of the commitment.")
         else:
-            second = ("Nothing has been recorded as delivered yet: that figure follows what "
-                      "partners record in the registry's shared assistance ledger, not what "
-                      "PBMS assigns.")
-        return f"{first} {second}"
+            third = ("Nothing has been recorded as delivered yet: that figure follows what "
+                     "partners record in the registry's shared assistance ledger, not what "
+                     "PBMS assigns.")
+        return f"{first} {second} {third}"
 
     # ------------------------------------------------------------ guardrails
     @api.constrains("commitment_amount")
@@ -157,14 +171,22 @@ class G2PAmpRecord(models.Model):
         for rec in self:
             if rec.commitment_amount <= 0:
                 raise ValidationError("The commitment must be more than zero.")
+            allocated = sum(rec.programme_ids.mapped("rpcms_total_amount"))
+            if rec.commitment_amount < allocated:
+                raise ValidationError(
+                    f"{rec.name} cannot commit {money(self.env, rec.commitment_amount)}: "
+                    f"{money(self.env, allocated)} of it is already allocated to "
+                    f"{', '.join(rec.programme_ids.mapped('program_mnemonic'))}. Reduce "
+                    "those programmes' allocations first.")
 
     @api.constrains("state")
     def _check_state(self):
         for rec in self:
             if rec.state != "committed" and rec.programme_ids:
                 raise ValidationError(
-                    f"{rec.name} is funding {rec.programme_id.program_mnemonic}. Take the "
-                    "programme off this record before putting it back to draft or closing it.")
+                    f"{rec.name} is funding "
+                    f"{', '.join(rec.programme_ids.mapped('program_mnemonic'))}. Take the "
+                    "programmes off this record before putting it back to draft or closing it.")
 
     @api.model_create_multi
     def create(self, vals_list):
@@ -191,26 +213,13 @@ class G2PAmpRecord(models.Model):
             if not Amp.search_count([("name", "=", ref)]):
                 return ref
 
-    def write(self, vals):
-        res = super().write(vals)
-        if "commitment_amount" in vals:
-            # The programme's budget IS this commitment; it is not a second
-            # figure kept in step by hand. If the new commitment is less than
-            # the programme has already assigned, the programme says so itself
-            # (its over-budget warning) rather than this write refusing: the
-            # donor really did reduce the commitment, and hiding that helps
-            # nobody.
-            for rec in self:
-                if rec.programme_ids:
-                    rec.programme_ids.write({"rpcms_total_amount": rec.commitment_amount})
-        return res
-
     def unlink(self):
         for rec in self:
             if rec.programme_ids:
                 raise UserError(
-                    f"{rec.name} is funding {rec.programme_id.program_mnemonic} and cannot be "
-                    "deleted. Take the programme off this record first.")
+                    f"{rec.name} is funding "
+                    f"{', '.join(rec.programme_ids.mapped('program_mnemonic'))} and cannot be "
+                    "deleted. Take the programmes off this record first.")
         return super().unlink()
 
     # ---------------------------------------------------------------- buttons
@@ -225,11 +234,3 @@ class G2PAmpRecord(models.Model):
     def action_close(self):
         self.write({"state": "closed"})
         return True
-
-    def action_open_programme(self):
-        self.ensure_one()
-        if not self.programme_id:
-            raise UserError(f"No programme is drawing on {self.name} yet.")
-        return {"type": "ir.actions.act_window", "res_model": "g2p.program.definition",
-                "res_id": self.programme_id.id, "view_mode": "form",
-                "name": self.programme_id.program_mnemonic}

@@ -35,9 +35,10 @@
         </div>
       </xpath>
       <xpath expr="//sheet/group[1]" position="after">
-        <!-- Funding: where this programme's money comes from. The budget is not
-             typed next to the commitment - it IS the commitment, so it is
-             read-only as soon as a record is chosen. -->
+        <!-- Funding: where this programme's money comes from, and how much of
+             it the programme takes. The donor's whole commitment is not shown
+             (8 Dec 2026): several programmes may share a record, so what
+             matters here is this programme's share and what is left. -->
         <group string="Funding" invisible="not is_refugee_programme">
           <group>
             <!-- no_create: an AMP record is made in the AMP menu, where its
@@ -49,18 +50,26 @@
             <field name="rpcms_donor_name"/>
           </group>
           <group>
-            <field name="rpcms_amp_commitment"/>
+            <field name="rpcms_total_amount" required="is_refugee_programme"
+                   invisible="not rpcms_amp_record_id" placeholder="e.g. 3000000"/>
+            <field name="rpcms_amp_available" invisible="not rpcms_amp_record_id"
+                   decoration-danger="rpcms_amp_available &lt; 0"/>
           </group>
           <div colspan="2" class="alert alert-warning mb-0" role="alert"
                invisible="rpcms_amp_record_id">
             <strong>No funding selected. </strong>
-            A programme draws its budget from one committed AMP record. Only records no other
-            programme is using are offered.
+            A programme draws its budget from a committed AMP record. Only records with money
+            left to allocate are offered.
+          </div>
+          <div colspan="2" class="alert alert-danger mb-0" role="alert"
+               invisible="not rpcms_amp_record_id or rpcms_amp_available &gt;= 0">
+            This is more than is left on the AMP record. Lower the amount allocated to this
+            programme.
           </div>
           <div colspan="2" class="text-muted" invisible="not rpcms_amp_record_id">
-            The donor and the commitment are read from the AMP record — they are never typed
-            again here. What this programme assigns and what its partners record as delivered
-            show up on that record.
+            Type how much of the AMP record this programme takes. Other programmes may draw on
+            the same record; together they can never take more than it commits. What this
+            programme assigns and what its partners record as delivered show up on that record.
           </div>
         </group>
         <group string="Refugee programme (RPCMS)" invisible="not is_refugee_programme">
@@ -68,8 +77,6 @@
             <field name="rpcms_start_date" required="is_refugee_programme"/>
             <field name="rpcms_end_date" required="is_refugee_programme"/>
             <field name="rpcms_benefit_type" required="is_refugee_programme"/>
-            <field name="rpcms_total_amount" required="is_refugee_programme"
-                   readonly="rpcms_amp_record_id"/>
           </group>
           <group>
             <field name="rpcms_target_location_ids" widget="many2many_tags" options="{'no_create': True}" required="is_refugee_programme"/>
@@ -126,7 +133,7 @@
             </tree>
           </field>
           <p class="text-muted">A household is eligible when it passes <strong>every enabled rule</strong>.
-            PBMS also limits every run to households registered under this programme.
+            PBMS also limits every run to households enrolled in this programme (a household may be in several).
             Disable a rule to switch it off without deleting it.</p>
         </page>
         <page string="Partners" name="rpcms_partners" invisible="not is_refugee_programme">
@@ -144,17 +151,19 @@
               <field name="rpcms_mou_signed_by"/>
               -->
               <field name="create_date" string="Linked on"/>
-              <!-- Unlinking is refused while the partner still serves households
-                   under this programme; agency_link.py says why. -->
+              <!-- Unlinking changes who serves the programme's households in
+                   this partner's zone, at once; agency_link.py says why. -->
               <button name="action_rpcms_unlink" type="object" string="Unlink"
                       class="btn-link" icon="fa-unlink"
-                      confirm="Take this partner off this programme?"/>
+                      confirm="Take this partner off this programme? The programme's households in its zone stop being served by it."/>
             </tree>
           </field>
           <p class="text-muted">Use <strong>Link partner</strong>. Only partners the RPCMS registry has
             validated, that are compliant and hold a current permit, can be linked.
-            <strong>Unlink</strong> removes one — it is refused while that partner still
-            serves households under this programme, which the assignment screens can move.</p>
+            A linked partner serves this programme's households in its own zone; two in one
+            zone share them. <strong>Unlink</strong> removes one, and the households in its
+            zone are then served by whoever else works there, or by nobody until a partner is
+            linked.</p>
         </page>
         <page string="Household results" name="rpcms_results" invisible="not is_refugee_programme">
           <field name="rpcms_result_ids" nolabel="1" readonly="1"
@@ -168,7 +177,9 @@
               <field name="rpcms_entitlement_rule_id"/>
             </group>
             <group>
-              <field name="rpcms_total_amount" readonly="1"/>
+              <!-- A mirror: the editable rpcms_total_amount is in Funding, and a
+                   readonly="1" copy here would freeze that one too. -->
+              <field name="rpcms_total_amount_shown"/>
               <field name="rpcms_amount_assigned"/>
               <field name="rpcms_amount_remaining"/>
             </group>
@@ -176,7 +187,7 @@
           <p class="text-muted">Every eligible household in a cycle is entitled to this one amount —
             PBMS writes it to the entitlement rule above. Change it and press
             <strong>Assign entitlements</strong> again: the amounts are replaced, not duplicated.
-            The <strong>programme amount</strong> is the budget the total is measured against; change
+            The <strong>amount allocated to this programme</strong> is the budget the total is measured against; change
             it on the first tab.</p>
           <div class="alert alert-warning" role="alert" invisible="not rpcms_over_budget">
             <field name="rpcms_budget_note" readonly="1" nolabel="1" class="oe_inline"/>

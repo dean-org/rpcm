@@ -5,19 +5,22 @@ THREE GATES, and nothing skips one.
   1 + 2  contract.py, with no database and no network: every cell the right
          shape, every required column present and filled. A file that fails at
          file level is refused whole and NOTHING is stored.
-  2b     reference checks here: is the location real, is this ProGres ID
-         already registered or already waiting for approval. One query for the
-         whole batch, not one per row.
-  3      ProGres v4, ONE HOUSEHOLD AT A TIME, in file order. An answer of NO
-         marks that household and moves on; it never aborts the batch.
+  2b     reference checks here: is the location real AND a zone (the full
+         address, down to the 4th level, since 8 Dec 2026), is any of these
+         people's ProGres IDs already registered or already waiting for
+         approval. One query for the whole batch, not one per row.
+  3      ProGres v4, ONE HOUSEHOLD AT A TIME, in file order, and within it ONE
+         PERSON AT A TIME (since 8 Dec 2026 every member has their own ID). A
+         NO for the head marks the household and moves on; a NO for anyone
+         else leaves that person out and the household goes ahead. It never
+         aborts the batch.
 
 WHERE THE PROGRAMME WENT
   Until 24 Nov 2026 there was a gate between 2 and 3: a programme and a partner
-  chosen for the whole upload. They are gone from here. Which NGO serves a
-  household and which programme it is registered under are coordination
-  decisions taken over the REGISTER afterwards - routinely splitting one file
-  between several partners by location - so they live on their own screens in
-  ../assignment/. A household now reaches the register with both empty, and is
+  chosen for the whole upload. They are gone from here. The programme is a
+  coordination decision taken over the REGISTER afterwards, on its own screen
+  in ../assignment/; the partners serving a household follow from its zone
+  (8 Dec 2026). A household reaches the register with no programme and is
   assigned there. See contract.ASSIGNED_LATER.
 
 Only a household that passed all three is submitted, and it is submitted
@@ -51,8 +54,11 @@ from ..register_domain.services.domain_services import (
     _pbms_rows,
     _registry_rows,
 )
+from ..register_domain.services.full_address import EXAMPLE as ADDRESS_EXAMPLE
+from ..register_domain.services.full_address import FULL_LEVEL
+from ..register_domain.services.full_address import SHAPE as ADDRESS_SHAPE
 from . import contract
-from .fields import GEO_FIELD, fields_from_sections, group_by_field
+from .fields import GEO_FIELD, fields_from_sections, for_import, group_by_field
 from .models import (
     BatchState,
     G2PRpcmsImportBatch,
@@ -71,7 +77,9 @@ _logger = logging.getLogger("rpcms-bulk-import")
 # assignment screens, writing to the register directly. The form still declares
 # it, and a single household typed into the staff form may still carry it.
 FORM_ID = "refugee_household_intake_form"
-HOUSEHOLD_SECTIONS = ("hh_identity", "hh_location")
+# hh_identity is no longer on the form (8 Dec 2026): the household's ID is
+# issued by RPCMS and its ProGres ID is its head's, from the members list.
+HOUSEHOLD_SECTIONS = ("hh_location",)
 MEMBER_SECTION = "hh_members"
 
 
@@ -98,7 +106,8 @@ class RpcmsBulkImportService(BaseService):
             raise LookupError(
                 "The refugee household intake form is not configured, so there is "
                 "nothing to map a file onto. Run ./run.sh seed.")
-        return fields_from_sections(sections, excluded=contract.ASSIGNED_LATER)
+        return for_import(FORM_ID, fields_from_sections(
+            sections, excluded=contract.ASSIGNED_LATER))
 
     async def template(self) -> str:
         return contract.template_csv(await self.form_fields())
@@ -258,11 +267,16 @@ class RpcmsBulkImportService(BaseService):
 
             for draft in drafts:
                 household_id = str(uuid.uuid4())
+                head = next((m for m in draft.members
+                             if m.get("relationship_to_head") == "HEAD"), {})
                 session.add(G2PRpcmsImportHousehold(
                     import_household_id=household_id,
                     batch_id=batch_id,
                     first_line=draft.first_line,
                     progres_id=draft.key,
+                    head_progres_id=head.get(contract.INDIVIDUAL_ID) or None,
+                    members_included=sum(1 for m in draft.members
+                                         if not contract.skipped(m)),
                     id_expiry_date=draft.values.get("id_expiry_date") or None,
                     location_code=draft.values.get(GEO_FIELD) or None,
                     geo_hierarchy=chains.get(draft.values.get(GEO_FIELD)),
@@ -274,12 +288,16 @@ class RpcmsBulkImportService(BaseService):
                     line = member["line"]
                     bad = [i.as_dict() for i in draft.issues
                            if i.line == line and i.column in member_columns]
+                    left_out = contract.skipped(member)
                     session.add(G2PRpcmsImportMember(
                         import_member_id=str(uuid.uuid4()),
                         batch_id=batch_id,
                         import_household_id=household_id,
                         line_number=line,
                         progres_id=draft.key,
+                        individual_progres_id=member.get(contract.INDIVIDUAL_ID) or None,
+                        included=not left_out,
+                        note=left_out,
                         member_name=member.get("member_name") or None,
                         sex=member.get("sex") or None,
                         age=member.get("age") or None,
@@ -358,31 +376,51 @@ class RpcmsBulkImportService(BaseService):
         valid = [d for d in drafts if d.valid]
         if not valid:
             return
-        ids = sorted({d.key for d in valid})
+        # Every person's own ID, not only the household column: since 8 Dec
+        # 2026 each member is registered under their own.
+        # The household column is a label, not a person (10 Dec 2026), so it is
+        # never looked up as one.
+        people = {d.key: [m[contract.INDIVIDUAL_ID] for m in d.members
+                          if m.get(contract.INDIVIDUAL_ID)] for d in valid}
+        ids = sorted({p for found in people.values() for p in found})
         locations = sorted({d.values.get(GEO_FIELD) for d in valid
                             if d.values.get(GEO_FIELD)})
 
         # --- already registered, or already on a submission waiting for approval
         try:
-            registered = {r["progres_id"] for r in await _registry_rows(
-                "select progres_id from g2p_register_refugee_households "
-                "where progres_id = any(:ids)", {"ids": ids})}
-            pending = {r["progres_id"] for r in await _registry_rows(
-                "select f.progres_id from g2p_intake_form_refugee_households f "
+            # A person is registered if they are a member of a household, or -
+            # for a household registered before members had their own IDs -
+            # if they are its head, which the household itself carries.
+            registered = {r["pid"] for r in await _registry_rows(
+                "select progres_id as pid from g2p_register_refugee_households "
+                "where progres_id = any(:ids) and record_status = 'ACTIVE' "
+                "union select individual_progres_id from g2p_register_household_members "
+                "where individual_progres_id = any(:ids) and record_status = 'ACTIVE'",
+                {"ids": ids})}
+            pending = {r["pid"] for r in await _registry_rows(
+                "select f.progres_id as pid from g2p_intake_form_refugee_households f "
                 "join g2p_intake_form_submissions s on s.submission_id = f.submission_id "
                 "where f.progres_id = any(:ids) "
+                "  and s.approval_status in ('PENDING', 'APPROVED') "
+                "union select f.individual_progres_id "
+                "from g2p_intake_form_household_members f "
+                "join g2p_intake_form_submissions s on s.submission_id = f.submission_id "
+                "where f.individual_progres_id = any(:ids) "
                 "  and s.approval_status in ('PENDING', 'APPROVED')", {"ids": ids})}
         except Exception as exc:  # noqa: BLE001
             _logger.warning("duplicate check skipped: %s", exc)
             registered = pending = set()
 
         # --- the location, from PBMS's mirror of the Master Data hierarchy
-        live_locations: set[str] = set()
+        # Since 8 Dec 2026 it must also be a ZONE - the full address, down to
+        # the 4th level - because the partners serving a household are the
+        # ones working in its zone (register_domain/services/full_address.py).
+        live_locations: dict[str, dict] = {}
         pbms_down = False
         try:
-            live_locations = {r["code"] for r in await _pbms_rows(
-                "select code from g2p_refugee_location where code = any($1::text[])",
-                locations)}
+            live_locations = {r["code"]: r for r in await _pbms_rows(
+                "select code, level, complete_name from g2p_refugee_location "
+                "where code = any($1::text[])", locations)}
         except Exception as exc:  # noqa: BLE001
             _logger.warning("PBMS reference checks skipped: %s", exc)
             pbms_down = True
@@ -395,19 +433,27 @@ class RpcmsBulkImportService(BaseService):
                 draft.issues.append(contract.Issue(
                     message, line=draft.first_line, column=column))
 
-            if draft.key in registered:
-                bad(f"{draft.key} is already registered. A household may be "
-                    f"registered once.", group_by)
-            elif draft.key in pending:
-                bad(f"{draft.key} is already on a submission waiting for "
-                    f"approval. Finish or reject that one first.", group_by)
+            for person in people[draft.key]:
+                if person in registered:
+                    bad(f"{person} is already registered, in another household. "
+                        f"A person may be registered once.", contract.INDIVIDUAL_ID)
+                elif person in pending:
+                    bad(f"{person} is already on a submission waiting for "
+                        f"approval. Finish or reject that one first.",
+                        contract.INDIVIDUAL_ID)
 
             if pbms_down:
                 continue
             location = draft.values.get(GEO_FIELD)
-            if location and location not in live_locations:
+            place = live_locations.get(location) if location else None
+            if location and place is None:
                 bad(f"'{location}' is not a location RPCMS knows. Use a Master Data "
-                    f"zone code, for example UG-SW-KYE-KYK-Z1.", GEO_FIELD)
+                    f"zone code, for example {ADDRESS_EXAMPLE}.", GEO_FIELD)
+            elif place and place["level"] != FULL_LEVEL:
+                bad(f"'{location}' is a {place['level']} ({place['complete_name']}), "
+                    f"not a full address. Give the zone code - the address down to "
+                    f"the 4th level, {ADDRESS_SHAPE} - for example {ADDRESS_EXAMPLE}.",
+                    GEO_FIELD)
 
     async def _location_chains(self, codes: list[str]) -> dict[str, dict]:
         """The full parent chain of each location, in the shape the registry's
@@ -445,7 +491,8 @@ class RpcmsBulkImportService(BaseService):
 
     # ----------------------------------------------------- 3. ProGres, in turn
     async def authenticate(self, batch_id: str, limit: int = 0) -> dict:
-        """GATE 3. One household, one ProGres call, in file order.
+        """GATE 3. One household at a time, in file order, and within it one
+        ProGres call per person (see _settle for what their answers add up to).
 
         Sequential on purpose. ProGres v4 is an external authority answering one
         question at a time, and an officer needs to be able to watch the list
@@ -481,52 +528,101 @@ class RpcmsBulkImportService(BaseService):
                 raise ValueError(
                     "Match this file's columns to the form's fields before "
                     "authenticating.")
-            query = (select(G2PRpcmsImportHousehold.import_household_id,
-                            G2PRpcmsImportHousehold.progres_id)
+            query = (select(G2PRpcmsImportHousehold.import_household_id)
                      .where(G2PRpcmsImportHousehold.batch_id == batch_id,
                             G2PRpcmsImportHousehold.state.in_(
                                 HouseholdState.AWAITING_PROGRES))
                      .order_by(G2PRpcmsImportHousehold.first_line))
             if limit:
                 query = query.limit(limit)
-            waiting = [(r[0], r[1]) for r in (await session.execute(query)).all()]
+            waiting = [r[0] for r in (await session.execute(query)).all()]
             batch.state = BatchState.AUTHENTICATING
             await session.commit()
 
-        for household_id, progres_id in waiting:
-            try:
-                result = await connector.authenticate(progres_id, b"face")
-                outcome, reference, when = (
-                    result.outcome, result.reference, result.authenticated_at)
-            except Exception as exc:  # noqa: BLE001
-                _logger.warning("ProGres unreachable for %s: %s", progres_id, exc)
-                outcome, reference, when = AuthOutcomeEnum.UNAVAILABLE.value, None, None
+        for household_id in waiting:
+            # Who in this household still needs an answer: everyone with an ID
+            # who has not been answered, or was only answered "unreachable".
+            # A retry after a dropped connection asks only those.
+            async with _session_maker()() as session:
+                people = [(m.import_member_id, m.individual_progres_id,
+                           m.relationship_to_head == "HEAD")
+                          for m in (await session.scalars(
+                              select(G2PRpcmsImportMember)
+                              .where(G2PRpcmsImportMember.import_household_id == household_id,
+                                     G2PRpcmsImportMember.individual_progres_id.is_not(None),
+                                     G2PRpcmsImportMember.included.is_not(False))
+                              .order_by(G2PRpcmsImportMember.line_number))).all()
+                          if m.progres_outcome in (None, AuthOutcomeEnum.UNAVAILABLE.value)]
 
-            state = {
-                AuthOutcomeEnum.YES.value: HouseholdState.AUTHENTICATED,
-                AuthOutcomeEnum.NO.value: HouseholdState.NOT_AUTHENTICATED,
-            }.get(outcome, HouseholdState.PROGRES_UNAVAILABLE)
-            asked[outcome if outcome in asked else "UNAVAILABLE"] += 1
+            for member_id, person, _is_head in people:
+                try:
+                    result = await connector.authenticate(person, b"face")
+                    outcome, reference, when = (
+                        result.outcome, result.reference, result.authenticated_at)
+                except Exception as exc:  # noqa: BLE001
+                    _logger.warning("ProGres unreachable for %s: %s", person, exc)
+                    outcome, reference, when = AuthOutcomeEnum.UNAVAILABLE.value, None, None
+                asked[outcome if outcome in asked else "UNAVAILABLE"] += 1
+                # Written one person at a time, in its own short session, so
+                # the table an officer is watching fills in as it goes and a
+                # crash keeps what was already answered.
+                async with _session_maker()() as session:
+                    member = await session.get(G2PRpcmsImportMember, member_id)
+                    if member is None:
+                        continue
+                    member.progres_outcome = outcome
+                    member.progres_reference = reference
+                    member.progres_at = (when.replace(tzinfo=None)
+                                         if when is not None and when.tzinfo else when)
+                    if outcome == AuthOutcomeEnum.NO.value:
+                        member.included = False
+                        member.note = ("ProGres v4 did not authenticate this ID, so "
+                                       "not registered.")
+                    session.add(member)
+                    await session.commit()
 
-            # Written one at a time, in its own short session, so the table an
-            # officer is watching fills in as it goes and a crash keeps what
-            # was already answered.
             async with _session_maker()() as session:
                 household = await session.get(G2PRpcmsImportHousehold, household_id)
                 if household is None:
                     continue
-                household.progres_outcome = outcome
-                household.progres_reference = reference
-                household.progres_at = (when.replace(tzinfo=None)
-                                        if when is not None and when.tzinfo else when)
-                household.progres_attempts = (household.progres_attempts or 0) + 1
-                household.state = state
+                members = (await session.scalars(select(G2PRpcmsImportMember).where(
+                    G2PRpcmsImportMember.import_household_id == household_id))).all()
+                self._settle(household, members)
                 session.add(household)
                 await session.commit()
 
         _logger.info("import %s ProGres pass: %s", batch_id, asked)
         await self._recount(batch_id)
         return await self.summary(batch_id)
+
+    @staticmethod
+    def _settle(household, members) -> None:
+        """The household's state from its people's answers.
+
+        The HEAD decides: a household is registered under its head, so a NO
+        for the head is a NO for the household. Anyone else answered NO is
+        left out (their row says so) and the household goes ahead without
+        them. Anyone not answered at all - ProGres unreachable - keeps the
+        whole household waiting, because registering it without them would
+        drop a person for want of a connection.
+        """
+        people = [m for m in members if m.individual_progres_id]
+        head = next((m for m in people if m.relationship_to_head == "HEAD"), None)
+        household.progres_attempts = (household.progres_attempts or 0) + 1
+        household.members_included = sum(1 for m in members if m.included is not False)
+        if head is not None:
+            household.progres_outcome = head.progres_outcome
+            household.progres_reference = head.progres_reference
+            household.progres_at = head.progres_at
+        unanswered = [m for m in people if m.included is not False
+                      and m.progres_outcome in (None, AuthOutcomeEnum.UNAVAILABLE.value)]
+        if head is not None and head.progres_outcome == AuthOutcomeEnum.NO.value:
+            household.state = HouseholdState.NOT_AUTHENTICATED
+        elif unanswered or head is None:
+            household.state = HouseholdState.PROGRES_UNAVAILABLE
+            household.progres_outcome = AuthOutcomeEnum.UNAVAILABLE.value
+        else:
+            household.state = HouseholdState.AUTHENTICATED
 
     # --------------------------------------------------------- 4. submission
     @staticmethod
@@ -659,8 +755,14 @@ class RpcmsBulkImportService(BaseService):
                     "id_expiry_date": household.id_expiry_date,
                     "location_code": household.location_code,
                     "geo_hierarchy": household.geo_hierarchy,
+                # Only the people who will be registered: an ID, and ProGres
+                # said YES to it. The rest are on their rows with the reason.
                 }, [{"member_name": m.member_name, "sex": m.sex, "age": m.age,
-                     "relationship_to_head": m.relationship_to_head} for m in members]))
+                     "relationship_to_head": m.relationship_to_head,
+                     "individual_progres_id": m.individual_progres_id}
+                    for m in members
+                    if m.included is not False and m.individual_progres_id
+                    and m.progres_outcome == AuthOutcomeEnum.YES.value]))
             batch.state = BatchState.SUBMITTING
             await session.commit()
 
@@ -700,7 +802,7 @@ class RpcmsBulkImportService(BaseService):
                           requester_sub: str | None = None) -> tuple[str, str | None]:
         """One household, section by section, then finalize.
 
-        A shared internal_record_id ties the three household sections to ONE
+        A shared internal_record_id ties the household's sections to ONE
         intake row - without it each section save would create its own, and the
         programme/location check (which merges what is already saved) would
         never see a complete set.
@@ -712,13 +814,13 @@ class RpcmsBulkImportService(BaseService):
         # No hh_programme. The household is registered without a partner and
         # without a programme, and both are set on the assignment screens once
         # it is in the register.
+        #
+        # No hh_identity either (8 Dec 2026): the household's ID is issued by
+        # the intake hook, and its ProGres ID is its head's, from the members.
+        # id_expiry_date is PAUSED (25 Nov 2026) and off the form, so a file
+        # no longer carries it; the staging column stays for the ID renewal
+        # flow.
         payloads = {
-            # id_expiry_date is PAUSED (25 Nov 2026): it is off the form, so it
-            # is off the import too, and a file can no longer carry it. The
-            # staging column stays for the ID renewal flow; restore the line
-            # below together with the form widget.
-            "hh_identity": {"progres_id": values["progres_id"]},
-            #               "id_expiry_date": values["id_expiry_date"] or None},
             "hh_location": {"geo_lowest_level_value_id": values["location_code"],
                             "geo_code_hierarchy_json": values["geo_hierarchy"]},
         }
@@ -751,6 +853,7 @@ class RpcmsBulkImportService(BaseService):
                     "sex": m["sex"],
                     "age": int(m["age"]) if (m["age"] or "").isdigit() else m["age"],
                     "relationship_to_head": m["relationship_to_head"],
+                    "individual_progres_id": m["individual_progres_id"],
                 } for m in members],
                 section_register_id=member_section["section_register_id"],
                 form_id=FORM_ID, register_id=register_id, created_by=created_by)
@@ -777,7 +880,24 @@ class RpcmsBulkImportService(BaseService):
                     f"be removed: {submission_id}. Delete it from the "
                     f"submissions list.") from exc
             raise
-        return submission_id, values["progres_id"]
+        return submission_id, await self._issued_reference(submission_id)
+
+    @staticmethod
+    async def _issued_reference(submission_id) -> str | None:
+        """The reference the intake hook issued, HH-<year>-<number>.
+
+        Only read back for the import's table: the submission has already
+        succeeded, so failing to read it must not mark the household failed.
+        """
+        try:
+            issued = await _registry_rows(
+                "select functional_record_id from g2p_intake_form_refugee_households "
+                "where submission_id = :sid and functional_record_id is not null "
+                "limit 1", {"sid": str(submission_id)})
+        except Exception as exc:  # noqa: BLE001
+            _logger.warning("reference of %s not read back: %s", submission_id, exc)
+            return None
+        return issued[0]["functional_record_id"] if issued else None
 
     # ---------------------------------------------------------- 5. approval
     async def _approval_rows(self, batch_id: str) -> list[dict]:
@@ -1096,6 +1216,8 @@ class RpcmsBulkImportService(BaseService):
         return [{
                 "line": h.first_line,
                 "progres_id": h.progres_id,
+                "head_progres_id": h.head_progres_id,
+                "members_included": h.members_included,
                 "location_code": h.location_code,
                 "location_name": names.get(h.location_code or ""),
                 "members": h.member_count,
@@ -1140,6 +1262,11 @@ class RpcmsBulkImportService(BaseService):
             return [{
                 "line": m.line_number,
                 "progres_id": m.progres_id,
+                "individual_progres_id": m.individual_progres_id,
+                "included": m.included is not False,
+                "note": m.note,
+                "progres_outcome": m.progres_outcome,
+                "progres_reference": m.progres_reference,
                 "member_name": m.member_name,
                 "sex": m.sex,
                 "age": m.age,

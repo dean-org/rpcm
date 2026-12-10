@@ -65,7 +65,10 @@ worker did.
 | Symptom | Cause / check |
 |---|---|
 | Addon change not visible | Image built but container not recreated, or addon not upgraded → `./run.sh pbms` |
-| *Run eligibility* says "no households" | None registered with this `programme_code` *and* `record_status = ACTIVE` in the registry |
+| *Run eligibility* says "no households" | None ACTIVE-enrolled in this programme (`g2p_rpcms_programme_enrolments`, `status = 'ACTIVE'`) with `record_status = ACTIVE` in the registry. Enrol them on the Assign households screen |
+| Eligibility finds nobody although households are enrolled | The `-SCOPE` rule still says `programme_code` — the module is older than 17.0.1.0.3. `./run.sh pbms` upgrades it and the migration rewrites the rule to `enrolled_in`; check with `select name, pbms_domain from g2p_eligibility_rule_definition where name like '%-SCOPE'` |
+| Enrolling is refused: *already receives … under PRG-…* | Intended: same benefit type, overlapping dates. `select program_mnemonic, rpcms_benefit_type, rpcms_start_date, rpcms_end_date from g2p_program_definition` shows why; withdraw from the other programme first if it should move |
+| *Delivered* is lower than the ledger total for the programme's households | Intended since 8 Dec 2026: only rows of the programme's benefit type, handed over within its dates, count for it |
 | Eligibility stays "processing" | `refugee-pbms-celery-beat` not running, or the worker errored → its log; `select … from g2p_beneficiary_list order by id desc` |
 | Results never appear | Cron runs every minute; press *Refresh results*; `rpcms_collected` on the list |
 | `mismatch = True` on a result | PBMS's verdict ≠ the rule explanation. A real bug: compare the compiled rules (`g2p_eligibility_rule_definition`) with the snapshot |
@@ -87,9 +90,14 @@ join g2p_intake_form_refugee_households f using (submission_id)
 where f.progres_id = 'UGA-00600006';
 
 -- 2. registry: the live record and its members
-select internal_record_id, programme_code, registered_by_partner, household_size,
+select internal_record_id, programmes, registered_by_partner, household_size,
        last_auth_outcome, last_auth_reference
-from g2p_register_refugee_households where functional_record_id = 'UGA-00600006';
+from g2p_register_refugee_households where progres_id = 'UGA-00600006';
+-- its enrolments (programmes is only a copy; this is the truth)
+select programme_code, status, enrolled_at, withdrawn_at, withdrawn_reason
+from g2p_rpcms_programme_enrolments where progres_id = 'UGA-00600006';
+-- progres_id is the head's ProGres ID; functional_record_id is HH-<year>-<n>
+-- (or the head's ID for a household registered before 8 Dec 2026).
 
 -- 3. pbms: was it evaluated, and what did PBMS say?
 select household_ref, eligible, explanation, mismatch, evaluated_at
@@ -158,5 +166,6 @@ paths and half-wired features — each one can mislead a reader or bite later.
 | 9 | `ext/register_domain/services/duplicate_check.py` docstring | Says PBMS's `CrossPartnerDuplicateRule` decides exclusions; it is switched off (`REGISTRY_ADAPTERS_DUPLICATE_*` empty) and the ledger has no writer | The duplicate rule is designed, not active |
 | 10 | `partner_blockers` | Exists twice — `ext/.../domain_services.py` and `g2p_refugee_programme/models/rpcms_db.py` | Must be changed in both places together |
 | 11 | Four registers (ledger, referral, survey, renewal) | Tables, models and services, but no intake form | Cannot be created from the UI |
+| 12 | `g2p_register_refugee_households.programme_code` | Superseded on 8 Dec 2026 by `g2p_rpcms_programme_enrolments`; read once by the startup backfill, never written | Kept because `create_migrate` never drops a column. Do not read it |
 
 When you fix one, remove its row.

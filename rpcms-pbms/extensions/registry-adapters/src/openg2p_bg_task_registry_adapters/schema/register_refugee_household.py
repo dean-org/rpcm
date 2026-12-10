@@ -11,12 +11,14 @@ class G2PRegisterRefugeeHouseholdPayload(G2PRegistryPayload):
     number_of_children: Optional[int] = None
     number_of_female_members: Optional[int] = None
     number_of_male_members: Optional[int] = None
+    number_of_elderly_members: Optional[int] = None
     settlement: Optional[str] = None
     zone: Optional[str] = None
     village: Optional[str] = None
     district: Optional[str] = None
     region: Optional[str] = None
     programme_code: Optional[str] = None
+    programmes: Optional[str] = None
     registered_by_partner: Optional[str] = None
     address_line_1: Optional[str] = None
     address_line_2: Optional[str] = None

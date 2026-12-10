@@ -74,6 +74,7 @@ class G2PBeneficiaryList(models.Model):
             program.rpcms_rule_ids.filtered("enabled").as_dict()
         eligible_ids = set(list_registrants(self.beneficiary_list_id))
         locations = self._rpcms_locations()
+        serving = program._rpcms_serving_by_zone()
         Result = self.env["g2p.refugee.eligibility.result"].sudo()
         existing = {r.household_ref: r for r in Result.search([("program_id", "=", program.id)])}
         now = fields.Datetime.now()
@@ -88,6 +89,7 @@ class G2PBeneficiaryList(models.Model):
                 "children": hh["number_of_children"] or 0,
                 "location": locations.get(hh["location_code"], hh["location_code"]),
                 "partner_ref": hh["registered_by_partner"],
+                "serving_partners": serving.get(hh["location_code"]) or False,
                 "eligible": eligible,
                 "explanation": "\n".join(
                     f"{'✓' if x['passed'] else '✗'} {x['text']} (is {x['actual']})" for x in reasons),
@@ -121,7 +123,9 @@ class G2PBeneficiaryList(models.Model):
             seen.add(res.household_ref)
             vals = {"cycle_id": cycle.id, "list_id": self.id, "household_ref": res.household_ref,
                     "internal_record_id": rid, "location": res.location,
-                    "partner_ref": res.partner_ref, "benefit_type": program.rpcms_benefit_type,
+                    "partner_ref": res.partner_ref,
+                    "serving_partners": res.serving_partners,
+                    "benefit_type": program.rpcms_benefit_type,
                     "amount": ent["amount"], "state": "assigned", "assigned_at": now}
             if res.household_ref in existing:
                 existing[res.household_ref].write(vals)

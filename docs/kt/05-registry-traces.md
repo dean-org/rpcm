@@ -82,7 +82,8 @@ POST /intake-form-data/save…  →  G2PIntakeFormDataService.get_component()
       │    └─ compliance_status = _compliance(ursb_ok, ngo_ok, permit_expiry)
       └─ super().save…  (platform)
            ├─ G2PRegisterDomainFactory.get_domain_service("NGOPartner")
-           │    → G2PRegisterDomainServiceNGOPartner.validate_domain_attributes()  (names, email)
+           │    → G2PRegisterDomainServiceNGOPartner.validate_domain_attributes()
+           │         (names, email; require_full_address — operating area down to the zone)
            └─ UPSERT g2p_intake_form_ngo_partners  (keyed by submission_id + internal_record_id)
 ```
 A failing URSB/NGO check does **not** block the save — the record is kept with
@@ -162,25 +163,36 @@ UGPass is **not** called: signing is a demo checkbox, recorded with signer and t
 ## Trace E — Step 6: register a refugee household with the form
 
 Form `refugee_household_intake_form`, sections in order:
-`hh_identity` → `hh_programme` → `hh_location` → `hh_members`.
+`hh_location` → `hh_members` (since 8 Dec 2026; `hh_identity` and
+`hh_programme` are on the saved record only).
 
 ```
-save hh_identity  →  G2PRefugeeIntakeFormDataService._verify_households
-   ├─ strip HOUSEHOLD_SERVER_OWNED; _derive_location; _check_composition
-   ├─ _check_programme_and_location   (incomplete yet → returns)
-   ├─ _already_used(progres_id)  — registered, or on another PENDING/APPROVED submission ⇒ refuse
-   ├─ get_connector("progres").authenticate(progres_id)
+save hh_location  →  G2PRefugeeIntakeFormDataService._verify_households
+   ├─ strip HOUSEHOLD_SERVER_OWNED (incl. progres_id, functional_record_id)
+   ├─ _derive_location; _check_composition; _check_programme_and_location
+   ├─ functional_record_id = the submission's own, or household_ids.next_household_id()
+   │     → HH-<year>-<number> from sequence rpcms_household_number_seq
+   └─ progres_id = the head's individual_progres_id, if the members were saved first
+save hh_members   →  _verify_members, per person
+   ├─ strip MEMBER_SERVER_OWNED; upper-case individual_progres_id
+   ├─ _already_used × 2 — a member anywhere, or an old household's progres_id ⇒ refuse
+   ├─ get_connector("progres").authenticate(individual_progres_id)   (skipped if
+   │     already YES with this ID on this submission)
    │     POST mock-progres /v4/authenticate → {outcome YES|NO, reference PGV4-AUTH-…, authenticated_at}
-   │     unreachable ⇒ refuse "needs a connection";  NO ⇒ refuse "did not authenticate"
-   └─ functional_record_id = progres_id; last_auth_outcome/_reference/_at = the answer
-save hh_programme / hh_location
-   └─ _check_programme_and_location: merges with the saved half; once programme,
-      partner AND location exist → G2PRegisterDomainServiceRefugeeHousehold.check_programme
+   │     unreachable ⇒ refuse "needs a connection";  NO ⇒ refuse, naming the person
+   ├─ last_auth_outcome/_reference/_at = that person's answer
+   └─ head's ID → household_progres_id on every member, progres_id on the household's intake row
+   then validate_domain_attributes: every member has an ID, once; one HEAD; …
+ingest (after approval) → post_ingest → recompute_composition
+   └─ size/counts from the members; household progres_id + last_auth_* = the head's
+   └─ validate_domain_attributes → require_full_address (full_address.py):
+      the location must be a ZONE (region › district › settlement › zone), else refused
+   └─ _check_programme_and_location: merges with the saved half; once programme
+      AND location exist → G2PRegisterDomainServiceRefugeeHousehold.check_programme
          _pbms_rows(REFUGEE_PBMS_DB_DSN):
            g2p_program_definition   ACTIVE, target_registry = refugee_household, not ended
-           g2p_agency_program_benefit_codes   partner linked
-         _registry_rows: g2p_register_ngo_partners → partner_blockers()
          recursive CTE over g2p_refugee_location ∩ g2p_refugee_program_location_rel → inside target area
+         (no partner check since 8 Dec 2026 — who serves follows from the zone)
 save hh_members  (section_register_id = HouseholdMember)
    └─ G2PRegisterDomainServiceHouseholdMember.validate_domain_attributes
         names, sex, age 0–120, relationship, exactly one HEAD, no person twice
@@ -209,12 +221,12 @@ intake form itself (`ext/bulk_import/fields.py`, 04 §10).
 |---|---|---|---|
 | **1 Upload** | `POST /upload` → `stage(file_name, bytes, uploaded_by)` | `contract.read_any_csv` — **shape only**: UTF-8, one header row, no blank or duplicate header, at least one data row. Any column names are accepted | `g2p_rpcms_import_batches` state `UNMAPPED`, with `raw_csv`, `headers` and a suggested `column_mapping`. REJECTED + `file_errors` if the shape is unusable — nothing else stored |
 | | `suggest_mapping` / `_saved_mapping` | Field name, then label, then both normalised. A mapping confirmed for these exact headers before is **reused outright** (`g2p_rpcms_import_mappings`, keyed by a digest of the header row) | — |
-| **2 Match columns** | `GET /batches/{id}/columns` then `POST` → `apply_columns(mapping, remember)` | `check_mapping`: every required field mapped, no column used twice, no column that is not in the file. Then per row `check_values` — required, allowed values, pattern **and its message**, length, date, number — all read from the form, plus `EXTRA_RULES` (name, age range) imported from the domain service the form itself uses. Then `group_records`: one HEAD, lines that agree with each other, the same person twice | **Replaces** whatever the last mapping staged: `…_import_households` (`READY`/`INVALID`), `…_import_members`. Errors name the **file's own column**, which is what the officer has to fix |
+| **2 Match columns** | `GET /batches/{id}/columns` then `POST` → `apply_columns(mapping, remember)` | `check_mapping`: every required field mapped, no column used twice, no column that is not in the file. Then per row `check_values` — required, allowed values, pattern **and its message**, length, date, number — all read from the form, plus `EXTRA_RULES` (name, age range) imported from the domain service the form itself uses. Then `group_records`, keyed by `group_key(household column)` — trimmed, upper-cased: since 10 Dec 2026 the column is a **temporary label** of the officer's own (`HH-1`, `HH-2`; `fields._HOUSEHOLD_LABEL_PATTERN`), no longer required to be one of the household's ProGres IDs (that still works) — one HEAD, lines that agree with each other, the same person twice | **Replaces** whatever the last mapping staged: `…_import_households` (`READY`/`INVALID`), `…_import_members`. Errors name the **file's own column**, which is what the officer has to fix |
 | | | Re-runnable until something is submitted; refused afterwards (*"…already been submitted…"*) | `column_mapping`, `mapped_columns_by/_at`; the mapping is remembered |
-| 2b Reference | `_reference_checks(drafts, group_by)` (one query each) | ProGres ID already registered / pending; location exists in PBMS's mirror | household state and `errors` |
+| 2b Reference | `_reference_checks(drafts, group_by)` (one query each) | ProGres ID already registered / pending; location exists in PBMS's mirror **and is a zone** — an empty location, a settlement, a district or a region is INVALID with *"…not a full address. Give the zone code…"* (8 Dec 2026) | household state and `errors` |
 | | `_location_chains` | Resolves each location's parent chain once (recursive CTE on `g2p_refugee_location`) | `geo_hierarchy` on the household row |
 | **3 ProGres** | `POST /batches/{id}/authenticate?limit=1` (the UI loops) → `authenticate` | Refuses (409) before the columns are matched. One household per call, file order, resumable; **no DB session held across the HTTP call** (pool is 2 wide) | `progres_outcome/_reference/_at`, state `AUTHENTICATED` / `NOT_AUTHENTICATED` / `PROGRES_UNAVAILABLE` |
-| **4 Submit** | `POST /batches/{id}/submit?limit=1` → `submit(…, bearer_token, requester_sub)` → `_submit_one` | `create_submission` → `save_intake_form_submission` for `hh_identity`, `hh_location`, `hh_members` — **not `hh_programme`** (**through the override**: ProGres is asked again) → `finalize_submission(bearer_token=…)` ⇒ AWE. Any failure ⇒ `delete_submission` of the half-built draft | household `SUBMITTED` + `submission_id`, or `SUBMIT_FAILED` + `submit_error`. The register row lands with `programme_code` and `registered_by_partner` **empty** |
+| **4 Submit** | `POST /batches/{id}/submit?limit=1` → `submit(…, bearer_token, requester_sub)` → `_submit_one` | `create_submission` → `save_intake_form_submission` for `hh_location`, then `hh_members` with each included person's `individual_progres_id` — **not `hh_programme`**, not `hh_identity` (**through the override**: ProGres is asked again per person, and the household is issued HH-…) → `finalize_submission(bearer_token=…)` ⇒ AWE. Any failure ⇒ `delete_submission` of the half-built draft | household `SUBMITTED` + `submission_id`, or `SUBMIT_FAILED` + `submit_error`. The register row lands with `programme_code` and `registered_by_partner` **empty** |
 | **5 Approve** | `POST /batches/{id}/approve?limit=1` (the UI loops) → `approve(…, bearer_token)` | Refuses (403) without a staff token — an approval is recorded against a person, so there is **no service-token fallback** here, unlike submit. Per submission: `list_tasks_for_request` → the open task → `submit_task_decision(action="approve", artifact_type="registry.intake_form", current_stage)` through the platform's own `G2PAweProxyControllerService`, so every check the Tasks screen runs still runs. One refusal is named and the pass continues | Nothing of ours: AWE records the decision and calls the registry back, and the platform ingests the submission into the register. Our `summary` reads the result from `g2p_intake_form_submissions.approval_status` |
 | Approval (the other way) | Tasks › Form Submissions, as Trace C 4–5 | | the same, and both agree: the counts are **read** from the submission table on every request, never mirrored onto the batch |
 
@@ -225,7 +237,7 @@ State machine: `UNMAPPED` → (match columns) → `STAGED` →
 `AUTHENTICATING`/`AUTHENTICATED` → `SUBMITTING` → `COMPLETED`.
 
 **Approving is on the import screen** (25 Nov 2026). A submitted household is
-an intake submission, not a register row, so the assignment screens could not
+an intake submission, not a register row, so the assignment screen could not
 see it and an import looked like it had done nothing. The gate did not move —
 the walk did: *Approve and register* takes the same decision, by the same
 route, with the officer's own token, instead of making them find the same five
@@ -250,65 +262,80 @@ The **bearer token** reaches `finalize_submission` only via the HTTP route
 `approval_workflow_note()` before submitting, because in that container AWE is
 unconfigured and submissions would be created with no approval task.
 
-## Trace G — Steps 6b and 6c: assign a household to a partner, then to a programme
+## Trace G — Step 6b: enrol a household in programmes (its partners follow from its zone)
 
-**Entry:** `/en/rpcms-assign/partner` and `/en/rpcms-assign/programme` →
-`/api/rpcms-assign/*` (Next route handler) → `/rpcms-assignment/*`, or
-`./run.sh assign …`. All drive `ext/assignment/service.py`
-`RpcmsAssignmentService`.
+**Entry:** `/en/rpcms-assign/programme` (modes *Enrol households* and
+*Enrolled · withdraw*) → `/api/rpcms-assign/*` (Next route handler) →
+`/rpcms-assignment/*`, or `./run.sh assign …`. All drive
+`ext/assignment/service.py` `RpcmsAssignmentService`.
 
-**The pool is the REGISTER, not an upload.** Every ACTIVE household with no
-partner yet, whatever brought it in — a CSV, or one typed into the staff form.
-That is the whole reason this is not part of Trace F: one file is routinely
-split between several partners by location, and the decision is often taken
-days later.
+**The pool is the REGISTER, not an upload.** Every ACTIVE household, whatever
+brought it in — a CSV, or one typed into the staff form. That is the whole
+reason this is not part of Trace F: the decision is often taken days later,
+over households from several files.
+
+**A household may be in several programmes** (8 Dec 2026). Each enrolment is a
+row in `g2p_rpcms_programme_enrolments` (03 §2.7). The one thing refused is
+**the same benefit twice**: a household already ACTIVE in another programme
+whose `rpcms_benefit_type` is the same and whose dates overlap (`overlaps`; an
+open end runs forever). The rule needs every refugee programme's benefit and
+dates, so `_programme_terms` reads them from PBMS — running or not, because an
+ended programme's enrolment still says what was received in its period — and
+if PBMS is down the run is refused, never guessed.
+
+**Nobody assigns a household to a partner** (8 Dec 2026; the partner screen,
+`/assign-partner` and `/partners/{ref}/programmes` are gone). The partners
+serving a household under a programme are **computed, never stored**: the
+partners PBMS has linked to that programme (`g2p_agency_program_benefit_codes`)
+**whose zone is the household's zone**. Several → shared; none → *"No partner
+serves this location yet"*, which does not stop the enrolment. Linking or
+unlinking in PBMS changes who serves whom at once, with nothing to reassign.
+`registered_by_partner` now only records who registered the household.
 
 | Stage | Call | Checks | Writes |
 |---|---|---|---|
-| Open | `GET /overview` | — | — (counts: total, without partner, without programme, assigned) |
-| | `GET /partners` | `partner_blockers` per partner. A blocked partner is **returned, not hidden** — with its reason | — |
+| Open | `GET /overview` | — | — (counts: total, without programme, in at least one, `enrolments`, address incomplete) |
+| | `GET /programmes` | PBMS: ACTIVE, both refugee predicates, not ended. Each with its benefit type and label, dates, target area codes and names and its linked partner refs. PBMS down → `AssignmentError` | — |
+| | `GET /partners` | Each partner's zone, `full_address`, and `partner_blockers`. A blocked partner is **returned, not hidden** — with its reason | — |
 | | `GET /locations` | PBMS's mirror `g2p_refugee_location`, flat | — |
-| **6b Pool** | `GET /households?unassigned=true&location_code=…&search=…&serving_partner=PRT-…` | Location matches a household **at, below OR above** that place (see below). With `serving_partner`, **also** only households **at or below that partner's operating area**; the rest are counted in `outside_partner_area` and the area returned in `partner_area` | — |
-| **6b Assign** | `POST /assign-partner {partner_ref, household_ids}` → `assign_partner` | Partner registered and ACTIVE; `partner_blockers`; has an operating area (`_partner_area`) — **once, for the whole run**, refusing all of it. Then per household: still in the register, still ACTIVE, **inside the partner's operating area** (`_inside`), not already this partner | `g2p_register_refugee_households.registered_by_partner`; one `g2p_rpcms_assignments` row per change |
-| **6c Programmes** | `GET /partners/{ref}/programmes` | PBMS: ACTIVE, both refugee predicates, not ended, **linked to this partner**. Target area returned with each | — |
-| **6c Held** | `GET /households?partner_ref=…&programme=none&min_age=&max_age=` | `programme` is `none`, `any` or a code. Age is *has a member in this range* (EXISTS on `g2p_register_household_members`) | — |
-| **6c Assign** | `POST /assign-programme {partner_ref, programme_code, household_ids}` → `assign_programme` | Partner's standing and the pair-is-linked check **once**; then **per household** the programme's target area **and** the partner's operating area, both from the household's own location chain | `…refugee_households.programme_code`; one `g2p_rpcms_assignments` row per change |
-| Trail | `GET /history[?internal_record_id=]` | — | — |
+| **Pool** | `GET /households?programme=none&for_programme=PRG-…&location_code=…&search=…&min_age=&max_age=` | `programme` is `none` (no ACTIVE enrolment), `any`, or a code (ACTIVE in it — the withdraw mode's list). `for_programme` keeps only households **inside its target area** and **not already in it**, counting the rest in `outside_target_area` and `already_enrolled`. Location matches **at or below** that place. Age is *has a member in this range*. Each row carries `household_ref`, `programmes` (its ACTIVE codes), **`clash`** (the double-benefit reason, or null), `number_of_elderly_members`, `address_complete` / `address_stops_at`, `registered_by`, `served_under` and `serving_partners` | — |
+| **Enrol** | `POST /assign-programme {programme_code, household_ids}` → `assign_programme` → `_enrol` | Programme known, active, not ended, with a target area (`_programme`), and the terms of all programmes (`_programme_terms`) — **once, for the whole run**. Then per household: still in the register, still ACTIVE, **address down to the zone**, **inside the target area** (`_inside`), *not already enrolled in this programme*, **no `benefit_clash`** with the programmes it is already ACTIVE in. **No partner check** | one ACTIVE `g2p_rpcms_programme_enrolments` row; `…refugee_households.programmes` refreshed; one `g2p_rpcms_assignments` row (`None → code`), its `partner_ref` holding the partners serving it at that moment, or empty |
+| **Withdraw** | `POST /withdraw-programme {programme_code, household_ids, reason}` → `withdraw_programme` | A reason of at least 3 characters. Per household: ACTIVE in this programme, else *"not enrolled in …"*. The programme **need not be running** | the enrolment → `WITHDRAWN`, `withdrawn_by/_at/_reason`; `programmes` refreshed; trail row `code → None` with the reason in `note`. Its other enrolments are untouched |
+| Trail | `GET /history[?internal_record_id=]` | — | — (each row with `action` ENROL / WITHDRAW and `note`) |
 
-**The location filter looks both ways.** A household may be recorded at any
-level: one file gives a village, the next only the region. So a filter on `L`
-matches a household
+**Every address reaches the zone.** `register_domain/services/full_address.py`
+(`require_full_address`) is called by both domain services'
+`validate_domain_attributes` — every intake section save, every change request,
+and the submission — so a household or a partner cannot be saved at a
+settlement, a district or a region. The CSV import refuses the same in its
+reference checks (Trace F). Records made before 8 Dec 2026 may still stop
+higher: the pool shows them with `address_stops_at`, the overview counts them,
+and enrolling one is refused by name until a change request gives the zone.
 
-* **at or below `L`** — `geo_code_hierarchy_json -> 'hierarchy' @> [{"level_value_id": L}]`, and
-* **at or above `L`** — `geo_lowest_level_value_id = any(chain_up(L))`, resolved
-  once from PBMS with a recursive CTE.
+**A move cannot strand an enrolment.** The household domain service's
+`check_enrolments_still_fit` runs on every change request: for each ACTIVE
+enrolment it calls `check_programme(..., running_only=True)`, so a new zone
+outside a running programme's target area is refused with *"Withdraw it from …
+on the Assign households screen first"*.
 
-Only the first is obvious; without the second a zone filter returns nothing for
-a file that gave no zone, which is most of them.
+**The location filter looks down only.** A filter on `L` matches a household
+at `L` (`geo_lowest_level_value_id`) or below it (`L` appears in the
+`geo_code_hierarchy_json` chain).
 
-**A partner only takes households inside its operating area** (25 Nov 2026).
-*Inside* means at that place or below it — the household's own chain
-(`geo_code_hierarchy_json` plus its leaf) contains the partner's
-`geo_lowest_level_value_id`. **Not above it**: a household recorded only as
-"Yumbe" might be anywhere in Yumbe, so it is not known to be inside a Bidibidi
-partner. This is the same test as the programme's target area (`_inside`, used
-by both). It was added after a Western-region household could be given to a
-partner registered in South Western: the screen pre-filled the partner's area
-as a filter, and nothing behind it checked. A partner with no operating area
-is refused outright. Note the asymmetry with the location FILTER, which also
-looks upwards: the filter is for *finding* work, the area rule is for *giving*
-it, and a household not known to be inside a partner's area cannot be given to
-it.
+**Partial refusal is the normal outcome, and it is not an error.** The enrol
+reply carries `action: "ENROL"`, `assigned`, `skipped`, `in_other_programmes`
+(how many were already in another programme — the point of the change),
+`without_partner` and `not_assigned[]` — every household that did not go
+through, named, with its own reason (*"outside PRG-2026-001's target area
+(West Nile › Yumbe › Bidibidi)"*, *"already receives cash for food under
+PRG-2026-001 (2026-01-01 to 2026-12-31)"*). The withdraw reply carries
+`action: "WITHDRAW"`, `withdrawn`, `skipped`, `not_withdrawn[]`. Only a refusal
+of the WHOLE run — an unknown or ended programme, one with no target area,
+PBMS unreachable, no reason given — raises.
 
-**Partial refusal is the normal outcome, and it is not an error.** The reply
-carries `assigned`, `skipped` and `not_assigned[]` — every household that did
-not go through, named, with its own reason (*"outside PRG-2026-001's target
-area (West Nile › Yumbe › Bidibidi)"*). Only a refusal of the WHOLE run — a
-blocked partner, an unlinked programme, PBMS unreachable — raises.
-
-**The register row is written in place**, and deliberately: this is the same
+**The register is written in place**, and deliberately: this is the same
 pattern `recompute_composition` uses for values the registry derives rather
-than a reviewer types. An assignment is not a correction of what the household
+than a reviewer types. An enrolment is not a correction of what the household
 told us; it is OPM recording a decision *about* it, so it does not go through
 the change-request and approval machinery that exists to protect the
 household's own data. The audit trail is `g2p_rpcms_assignments` (03 §2.7) —
@@ -316,9 +343,13 @@ a separate honest log rather than a fabricated change request in the
 register's own history.
 
 **PBMS picks it up with no further step.** Eligibility is scoped by
-`programme_code` on the register (`rpcms_db.py`), so a household assigned here
-is counted by its programme immediately — `rpcms_household_count` rises and the
-programme's *next step* asks for eligibility to be re-run.
+`[('enrolled_in', '=', code)]` — an `EXISTS` on the enrolments table (06, 07
+Trace C) — and `rpcms_db.py` counts through the same table, so a household
+enrolled here is counted by its programme immediately; withdrawn, it drops out
+at the next eligibility run. `rpcms_household_count` rises and the programme's
+*next step* asks for eligibility to be re-run. Its results and entitlements
+carry **Served by**, worked out the same way
+(`program._rpcms_serving_by_zone()`).
 
 ## What is not wired
 

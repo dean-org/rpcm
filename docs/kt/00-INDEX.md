@@ -21,7 +21,7 @@ celery container"*, that is where its log lines are.
 | 02 | [Containers, networks and `run.sh`](02-runtime-containers-and-run-sh.md) | Every container, port, image and volume; what `run.sh` does line by line |
 | 03 | [Databases](03-databases.md) | Both Postgres servers, every database, every RPCMS table, the three-table register pattern |
 | 04 | [Registry extension — module by module](04-registry-extension.md) | Every file in `refugee-extension/` and **how the platform finds it by name** |
-| 05 | [Registry — execution traces](05-registry-traces.md) | Boot, partner registration, approval, ingest, MoU signing, household registration, bulk import, **assigning households to a partner and a programme** — step by step |
+| 05 | [Registry — execution traces](05-registry-traces.md) | Boot, partner registration, approval, ingest, MoU signing, household registration, bulk import, **enrolling households in programmes — several each, never the same benefit twice, withdrawn with a reason (the partners serving them follow from the zone)** — step by step |
 | 06 | [PBMS — module by module](06-pbms.md) | Our PBMS fork: four Odoo addons, the registry adapter, the images |
 | 07 | [PBMS — execution traces](07-pbms-traces.md) | AMP commitments, programme creation, partner linking, eligibility, cycles, entitlements, what was delivered — step by step |
 | 08 | [How the registry and PBMS are connected](08-registry-pbms-integration.md) | Every cross-system read and write, with the env var and the file that does it |

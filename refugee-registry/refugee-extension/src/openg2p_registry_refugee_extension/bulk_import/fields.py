@@ -23,6 +23,21 @@ WHAT IS LEFT OUT, AND WHY
 THE ONE THING THE FORM DOES NOT SAY is which field groups rows into records: a
 form has no notion of "this column is the key". That is domain knowledge, and
 it is declared in GROUP_BY below, per form, in the open.
+
+WHAT A FILE HAS THAT THE FORM DOES NOT (8 Dec 2026)
+  On the form a household is one screen, so it needs no key. In a file it is a
+  set of lines, and something must say which lines belong together. That is
+  the HOUSEHOLD column (IMPORT_ONLY below): a temporary label the officer
+  makes up - HH-1, HH-2, ... - written the same on every one of its lines
+  (since 10 Dec 2026; until then it had to be the ProGres ID of one of its
+  members, which still works). It only groups the lines - the household is
+  issued its own ID, HH-<year>-<number>, when it is registered - and it is
+  never stored on the household.
+
+  Each person's own ProGres ID is a member column on the form. In a file it may
+  be left empty (SKIPPABLE below): that person is left out of the household and
+  the import says so, rather than the whole household being refused for it. A
+  household whose HEAD has no ID is refused (contract._check_members).
 """
 
 from __future__ import annotations
@@ -40,7 +55,25 @@ GEO_FIELD = "location_code"
 # people becomes households by repeating the household's identifier on every
 # one of its lines; nothing in the form schema can say which column that is.
 GROUP_BY = {
-    "refugee_household_intake_form": "progres_id",
+    "refugee_household_intake_form": "household_key",
+}
+
+# The household column is a LABEL the officer makes up for the file - HH-1,
+# HH-2, ... - not an identifier anyone else holds (10 Dec 2026). Letters,
+# digits and - _ . / and single spaces, starting with a letter or digit: enough
+# for HH-1, FAMILY 12 or a ProGres ID, which still works. Compared without
+# regard to case (contract.group_key), so hh-1 and HH-1 are one household.
+HOUSEHOLD_LABEL_MAX = 40
+_HOUSEHOLD_LABEL_PATTERN = r"^[A-Za-z0-9](?:[A-Za-z0-9_./-]| (?! ))*$"
+_HOUSEHOLD_LABEL_MESSAGE = (
+    "The household column is a short label of your own, the same on every line "
+    "of one household - for example HH-1, HH-2. Letters, digits and - _ . / only.")
+
+# Member fields whose cell may be EMPTY in a file even though the form requires
+# them: the person is left out, not the household. The column must still be
+# matched, so a file cannot silently drop everyone's ID.
+SKIPPABLE = {
+    "refugee_household_intake_form": ("individual_progres_id",),
 }
 
 
@@ -60,6 +93,9 @@ class ImportField:
     min_length: int | None = None
     max_length: int | None = None
     helptext: str | None = None
+    # Required to be MAPPED, but an empty cell leaves that person out rather
+    # than failing the line. See SKIPPABLE.
+    skippable: bool = False
 
     def as_dict(self) -> dict:
         return {
@@ -73,7 +109,32 @@ class ImportField:
             "pattern": self.pattern,
             "pattern_message": self.pattern_message,
             "help": self.helptext,
+            "skippable": self.skippable,
         }
+
+
+# Fields that exist only in a FILE, never on the form. See the module note.
+IMPORT_ONLY = {
+    "refugee_household_intake_form": (
+        ImportField(
+            field_id="household_key",
+            label="Household",
+            section="import",
+            is_member=False,
+            required=True,
+            kind="text",
+            pattern=_HOUSEHOLD_LABEL_PATTERN,
+            pattern_message=_HOUSEHOLD_LABEL_MESSAGE,
+            min_length=1,
+            max_length=HOUSEHOLD_LABEL_MAX,
+            helptext="A temporary label of your own, the same on every line of "
+                     "that household: HH-1, HH-2, ... It only tells the import "
+                     "which lines are one household and is never stored. RPCMS "
+                     "issues the household its own ID (HH-<year>-<number>) when "
+                     "it is registered.",
+        ),
+    ),
+}
 
 
 def _widgets(node):
@@ -168,6 +229,17 @@ def fields_from_sections(sections: list[dict], excluded: tuple[str, ...] = ()) -
             seen.add(field_id)
             out.append(_spec(widget, field_id, widget.get("widget-label"), mnemonic, is_list))
     return out
+
+
+def for_import(form_id: str, fields: list[ImportField]) -> list[ImportField]:
+    """The form's fields as a FILE carries them: the import-only household
+    column first, and the skippable member cells marked so."""
+    skippable = set(SKIPPABLE.get(form_id, ()))
+    adjusted = [ImportField(**{**f.__dict__, "skippable": True})
+                if f.field_id in skippable else f for f in fields]
+    own = {f.field_id for f in adjusted}
+    extra = [f for f in IMPORT_ONLY.get(form_id, ()) if f.field_id not in own]
+    return [*extra, *adjusted]
 
 
 def group_by_field(form_id: str, fields: list[ImportField]) -> str | None:
