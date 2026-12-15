@@ -89,6 +89,12 @@ def central_start():
         command("git", "clone", "--depth", "1", "--branch", "v2026.4.0",
                 "--recurse-submodules", "--shallow-submodules",
                 "https://github.com/getodk/central.git", str(CENTRAL))
+    # Central's legacy PostgreSQL image requires this marker even on a fresh install.
+    upgrade_marker = CENTRAL / "files/allow-postgres14-upgrade"
+    if upgrade_marker.is_dir():
+        raise RuntimeError(f"{upgrade_marker} must be an empty file")
+    if not upgrade_marker.exists():
+        upgrade_marker.touch()
     settings = CENTRAL / ".env"
     if not settings.exists():
         settings.write_text("DOMAIN=localhost\nSYSADMIN_EMAIL=rpcms-admin@example.test\n"
