@@ -1,0 +1,170 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+  <!-- THE DISTRIBUTION DESK (10 Dec 2026). One row per person who receives a
+       share: the head, for a programme for the whole household; else each
+       eligible member. Verify sends the officer's browser to eSignet, where the
+       person COLLECTING (the recipient, or an adult of the household for a
+       child) is matched by fingerprint or face against their own ProGres ID.
+       Mark distributed then records it and prints the receipt. -->
+  <record id="view_rpcms_distribution_tree" model="ir.ui.view">
+    <field name="name">g2p.refugee.distribution.tree</field>
+    <field name="model">g2p.refugee.distribution</field>
+    <field name="arch" type="xml">
+      <tree string="Distribution" create="0" delete="0" editable="bottom"
+            decoration-muted="status == 'superseded'"
+            decoration-success="status == 'distributed'">
+        <field name="household_ref" readonly="1"/>
+        <field name="recipient_name" readonly="1"/>
+        <field name="recipient_progres_id" readonly="1"/>
+        <field name="recipient_age" readonly="1"/>
+        <field name="entitlement_id" column_invisible="1"/>
+        <field name="recipient_is_minor" column_invisible="1"/>
+        <field name="distributed" column_invisible="1"/>
+        <field name="cycle_state" column_invisible="1"/>
+        <field name="collector_id" options="{'no_create': True, 'no_open': True}"
+               readonly="distributed or not recipient_is_minor or cycle_state != 'active'"/>
+        <field name="benefit_type" optional="hide" readonly="1"/>
+        <field name="amount" sum="Total" readonly="1"/>
+        <field name="status" widget="badge"
+               decoration-muted="status in ('not_verified', 'superseded')"
+               decoration-info="status == 'verified'"
+               decoration-warning="status == 'expired'"
+               decoration-success="status == 'distributed'"/>
+        <field name="beneficiary_auth_expires_at" string="Verified until" optional="show"
+               invisible="status != 'verified'"/>
+        <button name="action_rpcms_verify" type="object" string="Verify"
+                icon="fa-id-card" class="btn-link"
+                invisible="cycle_state != 'active' or status not in ('not_verified', 'expired')"
+                groups="g2p_pbms.group_disbursement_operation,g2p_pbms.group_program_administration,g2p_pbms.group_program_super_administration"/>
+        <button name="action_rpcms_mark_distributed" type="object" string="Mark distributed"
+                icon="fa-check" class="btn-primary"
+                invisible="cycle_state != 'active' or status != 'verified'"
+                confirm="Hand the aid over now, record it as distributed and print the receipt?"
+                groups="g2p_pbms.group_disbursement_operation,g2p_pbms.group_program_administration,g2p_pbms.group_program_super_administration"/>
+        <button name="action_rpcms_print_receipt" type="object" string="Receipt"
+                icon="fa-print" class="btn-link" invisible="not distributed"/>
+        <field name="receipt_number" optional="show" readonly="1"/>
+        <field name="distributed_at" optional="show" readonly="1"/>
+        <field name="distributed_by_id" optional="hide" readonly="1"/>
+        <field name="location" optional="hide" readonly="1"/>
+        <field name="serving_partners" optional="hide" readonly="1"/>
+      </tree>
+    </field>
+  </record>
+
+  <record id="view_rpcms_distribution_form" model="ir.ui.view">
+    <field name="name">g2p.refugee.distribution.form</field>
+    <field name="model">g2p.refugee.distribution</field>
+    <field name="arch" type="xml">
+      <form string="Distribution" create="0" delete="0">
+        <header>
+          <field name="distributed" invisible="1"/>
+          <field name="cycle_state" invisible="1"/>
+          <field name="recipient_is_minor" invisible="1"/>
+          <field name="entitlement_id" invisible="1"/>
+          <button name="action_rpcms_verify" type="object" string="Verify (eSignet)"
+                  class="btn-primary" icon="fa-id-card"
+                  invisible="cycle_state != 'active' or status not in ('not_verified', 'expired')"
+                  groups="g2p_pbms.group_disbursement_operation,g2p_pbms.group_program_administration,g2p_pbms.group_program_super_administration"/>
+          <button name="action_rpcms_mark_distributed" type="object" string="Mark distributed"
+                  class="btn-primary" icon="fa-check"
+                  invisible="cycle_state != 'active' or status != 'verified'"
+                  confirm="Hand the aid over now, record it as distributed and print the receipt?"
+                  groups="g2p_pbms.group_disbursement_operation,g2p_pbms.group_program_administration,g2p_pbms.group_program_super_administration"/>
+          <button name="action_rpcms_print_receipt" type="object" string="Print receipt"
+                  icon="fa-print" invisible="not distributed"/>
+          <field name="status" widget="statusbar"
+                 statusbar_visible="not_verified,verified,distributed"/>
+        </header>
+        <sheet>
+          <div class="oe_title">
+            <h1><field name="recipient_name" readonly="1"/></h1>
+            <div class="text-muted">
+              <field name="recipient_progres_id" readonly="1" class="oe_inline"/> ·
+              age <field name="recipient_age" readonly="1" class="oe_inline"/> ·
+              household <field name="household_ref" readonly="1" class="oe_inline"/>
+            </div>
+          </div>
+          <div class="alert alert-info" role="alert"
+               invisible="not recipient_is_minor or distributed">
+            A child's share is collected by an adult of the same household, and it is that
+            adult who is verified. Choose who collects before pressing <strong>Verify</strong>;
+            choosing someone else afterwards needs a new verification.
+          </div>
+          <group>
+            <group string="What">
+              <field name="program_id" readonly="1"/>
+              <field name="cycle_id" readonly="1"/>
+              <field name="benefit_type" readonly="1"/>
+              <field name="rpcms_currency"/>
+              <field name="amount"/>
+              <field name="location" readonly="1"/>
+              <field name="serving_partners" readonly="1"/>
+            </group>
+            <group string="Who collects">
+              <field name="collector_id" options="{'no_create': True, 'no_open': True}"
+                     readonly="distributed or not recipient_is_minor or cycle_state != 'active'"/>
+              <field name="collector_progres_id"/>
+              <field name="beneficiary_authenticated_at" string="Verified at"/>
+              <field name="beneficiary_auth_expires_at" string="Verified until"
+                     invisible="status != 'verified'"/>
+              <field name="beneficiary_auth_reference" string="Verification reference"/>
+            </group>
+          </group>
+          <group string="Distributed" invisible="not distributed">
+            <group>
+              <field name="receipt_number"/>
+              <field name="distributed_at"/>
+              <field name="distributed_by_id"/>
+            </group>
+            <group>
+              <field name="collected_by_name"/>
+              <field name="collected_by_progres_id"/>
+              <field name="distributed_auth_reference"/>
+              <field name="receipt_prints" string="Receipts printed"/>
+            </group>
+          </group>
+          <p class="text-muted">RPCMS records what was handed over; it makes no payment.</p>
+        </sheet>
+      </form>
+    </field>
+  </record>
+
+  <record id="view_rpcms_distribution_search" model="ir.ui.view">
+    <field name="name">g2p.refugee.distribution.search</field>
+    <field name="model">g2p.refugee.distribution</field>
+    <field name="arch" type="xml">
+      <search>
+        <field name="recipient_progres_id"/>
+        <field name="recipient_name"/>
+        <field name="household_ref"/>
+        <field name="receipt_number"/>
+        <field name="program_id"/>
+        <field name="cycle_id"/>
+        <filter name="to_distribute" string="To distribute"
+                domain="[('distributed', '=', False), ('entitlement_id.state', '=', 'assigned')]"/>
+        <filter name="distributed" string="Distributed" domain="[('distributed', '=', True)]"/>
+        <filter name="active_cycles" string="Active cycles"
+                domain="[('cycle_id.rpcms_state', '=', 'active')]"/>
+        <group expand="0" string="Group by">
+          <filter name="group_household" string="Household" context="{'group_by': 'household_ref'}"/>
+          <filter name="group_cycle" string="Cycle" context="{'group_by': 'cycle_id'}"/>
+          <filter name="group_programme" string="Programme" context="{'group_by': 'program_id'}"/>
+        </group>
+      </search>
+    </field>
+  </record>
+
+  <record id="action_rpcms_distribution" model="ir.actions.act_window">
+    <field name="name">Distribution</field>
+    <field name="res_model">g2p.refugee.distribution</field>
+    <field name="view_mode">tree,form</field>
+    <field name="context">{'create': False, 'search_default_to_distribute': 1, 'search_default_active_cycles': 1}</field>
+    <field name="help" type="html">
+      <p class="o_view_nocontent_smiling_face">Nobody to distribute to yet</p>
+      <p>Assign entitlements in an active cycle. Each person who receives a share then
+        appears here: verify them through eSignet, hand the aid over, mark it distributed
+        and print the receipt.</p>
+    </field>
+  </record>
+</odoo>

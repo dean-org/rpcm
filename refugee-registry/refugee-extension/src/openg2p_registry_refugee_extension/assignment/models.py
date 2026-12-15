@@ -1,11 +1,16 @@
-"""The assignment log: who put which household with which partner, and when.
+"""Programme enrolments, and the assignment log.
 
-NOT a register, and not the system of record for the assignment itself. The
-answer to "who serves this household" is the household's own
-`registered_by_partner` / `programme_code`, on the register row. This table is
-the TRAIL: one row per change, carrying what it was before, so that
+G2PRpcmsProgrammeEnrolment (since 8 Dec 2026) is the SYSTEM OF RECORD for
+"which programmes is this household in". A household may be in several at once
+- cash for food and education support, say - so it is a table, one row per
+household per programme, not a column on the household. PBMS scopes each
+programme's eligibility through it (rule 1: enrolled_in = <programme>). An
+enrolment is never deleted: withdrawing ends it, with who, when and why.
 
-  * reassigning a household to another partner can be explained afterwards,
+G2PRpcmsAssignment is the TRAIL: one row per change, carrying what it was
+before, so that
+
+  * an enrolment or a withdrawal can be explained afterwards,
   * a screen can show "250 of 1,000 assigned, by Grace, this morning",
   * and a mistake can be found without reading the register's own history.
 
@@ -21,15 +26,55 @@ import uuid
 from datetime import datetime
 
 from openg2p_fastapi_common.models import BaseORMModel
-from sqlalchemy import DateTime, Index, String, Text
+from sqlalchemy import DateTime, Index, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 
 class AssignmentKind:
-    """What was set. Two separate decisions, taken on two separate screens."""
+    """What changed."""
 
-    PARTNER = "PARTNER"      # which NGO partner serves the household
-    PROGRAMME = "PROGRAMME"  # which PBMS programme it is registered under
+    # Rows from before 8 Dec 2026 only: a partner is no longer assigned.
+    PARTNER = "PARTNER"
+    # Enrolled (previous_value empty, new_value the programme) or withdrawn
+    # (previous_value the programme, new_value empty, note the reason).
+    PROGRAMME = "PROGRAMME"
+
+
+class EnrolmentStatus:
+    ACTIVE = "ACTIVE"
+    WITHDRAWN = "WITHDRAWN"
+
+
+class G2PRpcmsProgrammeEnrolment(BaseORMModel):
+    """One household in one programme.
+
+    At most one ACTIVE row per (household, programme): the partial unique index
+    below is the backstop for the service's own check. A withdrawn row stays,
+    and the household may be enrolled again later with a new row.
+    """
+
+    __tablename__ = "g2p_rpcms_programme_enrolments"
+
+    enrolment_id: Mapped[str] = mapped_column(
+        String, primary_key=True, default=lambda: str(uuid.uuid4()))
+    internal_record_id: Mapped[str] = mapped_column(String, nullable=False, index=True)
+    progres_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    programme_code: Mapped[str] = mapped_column(String, nullable=False, index=True)
+    status: Mapped[str] = mapped_column(
+        String, nullable=False, default=EnrolmentStatus.ACTIVE, index=True)
+
+    enrolled_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    enrolled_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=datetime.now)
+    withdrawn_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    withdrawn_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    withdrawn_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    __table_args__ = (
+        Index("ux_rpcms_enrolment_active", "internal_record_id", "programme_code",
+              unique=True, postgresql_where=text("status = 'ACTIVE'")),
+        Index("ix_rpcms_enrolment_programme_status", "programme_code", "status"),
+    )
 
 
 class G2PRpcmsAssignment(BaseORMModel):
@@ -47,8 +92,9 @@ class G2PRpcmsAssignment(BaseORMModel):
     previous_value: Mapped[str | None] = mapped_column(String, nullable=True)
     new_value: Mapped[str | None] = mapped_column(String, nullable=True)
 
-    # For a PROGRAMME row: the partner the household belonged to at the time.
-    # Kept so the trail still reads correctly after a later reassignment.
+    # For a PROGRAMME row: the partners serving the household at the time,
+    # joined. Worked out from its zone, kept so the trail still reads
+    # correctly after a partner is linked or unlinked.
     partner_ref: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
 
     # Where the household was, copied at the time of the decision. The target

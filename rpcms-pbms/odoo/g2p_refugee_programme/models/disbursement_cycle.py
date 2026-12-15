@@ -26,14 +26,18 @@ class G2PDisbursementCycle(models.Model):
                                            string="Total", digits=(16, 0))
     rpcms_assignment_state = fields.Char(compute="_compute_rpcms_assignment",
                                          string="Assignment")
-    # Distribution: of the households entitled in this cycle, how many have
-    # been authenticated and how many have collected.
-    rpcms_authenticated_count = fields.Integer(compute="_compute_rpcms_distribution",
-                                               string="Authenticated now")
-    rpcms_collected_count = fields.Integer(compute="_compute_rpcms_distribution",
-                                           string="Collected")
-    rpcms_collected_total = fields.Float(compute="_compute_rpcms_distribution",
-                                         string="Collected value", digits=(16, 0))
+    # Distribution: the people who receive this cycle's aid (one per household
+    # for a whole-household programme, else one per eligible person), how many
+    # are verified right now and how many have received their share.
+    rpcms_distribution_ids = fields.One2many("g2p.refugee.distribution", "cycle_id")
+    rpcms_share_count = fields.Integer(compute="_compute_rpcms_distribution",
+                                       string="People to receive")
+    rpcms_verified_count = fields.Integer(compute="_compute_rpcms_distribution",
+                                          string="Verified now")
+    rpcms_distributed_count = fields.Integer(compute="_compute_rpcms_distribution",
+                                             string="Distributed")
+    rpcms_distributed_total = fields.Float(compute="_compute_rpcms_distribution",
+                                           string="Distributed value", digits=(16, 0))
 
     @api.depends("rpcms_entitlement_ids.amount", "rpcms_entitlement_ids.state")
     def _compute_rpcms_totals(self):
@@ -44,12 +48,24 @@ class G2PDisbursementCycle(models.Model):
 
     def _compute_rpcms_distribution(self):
         for rec in self:
-            ents = rec.rpcms_entitlement_ids
-            done = ents.filtered("collected")
-            rec.rpcms_collected_count = len(done)
-            rec.rpcms_collected_total = sum(done.mapped("amount"))
-            rec.rpcms_authenticated_count = len(ents.filtered(
-                lambda e: e.distribution_status == "authenticated"))
+            lines = rec.rpcms_distribution_ids.filtered(
+                lambda d: d.distributed or d.entitlement_state == "assigned")
+            done = lines.filtered("distributed")
+            rec.rpcms_share_count = len(lines)
+            rec.rpcms_distributed_count = len(done)
+            rec.rpcms_distributed_total = sum(done.mapped("amount"))
+            rec.rpcms_verified_count = len(lines.filtered(lambda d: d.status == "verified"))
+
+    def action_rpcms_open_distribution(self):
+        """The distribution desk for this cycle: one row per person to receive."""
+        self.ensure_one()
+        action = self.env["ir.actions.act_window"]._for_xml_id(
+            "g2p_refugee_programme.action_rpcms_distribution")
+        action["domain"] = [("cycle_id", "=", self.id)]
+        action["context"] = {"create": False, "search_default_to_distribute": 1,
+                             "search_default_group_household": 1}
+        action["name"] = f"Distribution · {self.rpcms_name or self.display_name}"
+        return action
 
     def _rpcms_latest_list(self):
         self.ensure_one()
@@ -156,12 +172,19 @@ class G2PDisbursementCycle(models.Model):
         # Re-assigning replaces this cycle's own entitlements, so what it
         # already holds is available again.
         available = p.rpcms_amount_remaining + self.rpcms_entitlement_total
-        projected = p.rpcms_eligible_count * p.rpcms_benefit_amount
+        # Per household, or per eligible person: PBMS multiplies by the count.
+        people = (p.rpcms_eligible_count if (p.rpcms_recipient or "household") == "household"
+                  else sum(p.rpcms_result_ids.filtered("eligible").mapped("recipient_count")))
+        projected = people * p.rpcms_benefit_amount
         if projected <= available:
             return False
+        who = (f"{p.rpcms_eligible_count} households"
+               if (p.rpcms_recipient or "household") == "household"
+               else f"{people} {p._rpcms_per_label(plural=True)} in "
+                    f"{p.rpcms_eligible_count} households")
         return (f"Budget: this assigns about {money(self.env, projected)} to "
-                f"{p.rpcms_eligible_count} households, but only "
-                f"{money(self.env, available)} of the programme amount "
+                f"{who}, but only "
+                f"{money(self.env, available)} of the amount allocated to the programme "
                 f"({money(self.env, p.rpcms_total_amount)}) is left. Recorded "
                 f"anyway — RPCMS makes no payments — but the programme is "
                 f"over-committed.")

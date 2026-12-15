@@ -88,6 +88,10 @@ RPCMS_IMPORT = (
     # about them is noise at best and a demo full of yesterday's decisions at
     # worst.
     "g2p_rpcms_assignments",
+    # Which programmes each household is in (8 Dec 2026). Same reasoning: the
+    # households are gone, and an enrolment left behind would be picked up by
+    # PBMS's `enrolled_in` scope if an internal id were ever reused.
+    "g2p_rpcms_programme_enrolments",
 )
 
 # Platform tables that hold RPCMS rows. Emptied whole: this registry serves

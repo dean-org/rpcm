@@ -62,7 +62,6 @@ class G2PRegisterRefugeeHousehold(models.Model):
 
     # --- refugee identity (opaque identifiers only) -------------------------
     progres_id = fields.Char(string="ProGres ID", index=True)
-    id_expiry_date = fields.Date(string="Refugee ID Expiry Date", index=True)
 
     # --- composition --------------------------------------------------------
     household_size = fields.Integer(string="Household Size")
@@ -73,5 +72,4 @@ class G2PRegisterRefugeeHousehold(models.Model):
     # --- settlement location ------------------------------------------------
     settlement = fields.Char(string="Settlement", index=True)
     zone = fields.Char(string="Zone", index=True)
-    village = fields.Char(string="Village")
     district = fields.Char(string="District", index=True)

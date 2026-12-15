@@ -20,10 +20,19 @@ Stages 1 and 3 run with NO database and NO network. The reference checks that
 need the database (is this ID already registered, does this location exist)
 live in service.py, and ProGres is a gate after all of it.
 
-ONE FILE LINE PER PERSON, grouped by the form's own key field (fields.GROUP_BY).
+ONE FILE LINE PER PERSON, grouped by the household column (fields.GROUP_BY):
+a temporary label of the officer's own - HH-1, HH-2, ... - repeated on every
+line of that household (10 Dec 2026; a member's ProGres ID still works as the
+label). It only groups the lines and is never stored: the household is issued
+its own ID, HH-<year>-<number>, when it is registered.
 That is how partner lists actually arrive, and the registry needs the members
 anyway: a household is not valid without exactly one head of household, and its
 size is counted from them.
+
+EVERY PERSON HAS THEIR OWN PROGRES ID (8 Dec 2026). A line with no ID is a
+person who cannot be registered: they are LEFT OUT and the import says so on
+their line, and the rest of the household goes ahead. A household whose head
+has no ID is refused whole, because a household is registered under its head.
 """
 
 from __future__ import annotations
@@ -39,20 +48,21 @@ from .fields import ImportField
 ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 # Fields a CSV never carries, and which the import no longer asks for at all.
-# Both are coordination decisions taken over the REGISTER after the households
-# are in, on the assignment screens (see ../assignment/service.py):
+# The programme is a coordination decision taken over the REGISTER after the
+# households are in, on the Assign households screen (see
+# ../assignment/service.py):
 #
 #   - a partner filling a spreadsheet in a settlement has no way to know a PBMS
 #     programme code, and a typo in one is only caught at submission;
-#   - a partner must be LINKED to the programme in PBMS, which is a pair check
-#     no single cell can make;
-#   - and the decision is rarely about a whole file. One upload is routinely
-#     split between several partners by location, which is the thing this
-#     system exists to coordinate.
+#   - and the decision is rarely about a whole file.
+#
+# The partner is not decided at all any more (8 Dec 2026): the partners serving
+# a household follow from its zone, which is why the file's location must be a
+# zone. `registered_by_partner` only records who registered a household, and a
+# file says nothing about that either.
 #
 # Excluded from the mappable fields, so a column cannot be matched to one by
-# accident. A household is therefore submitted with neither, and the register
-# carries them as empty until somebody assigns them.
+# accident. A household is therefore submitted with neither.
 ASSIGNED_LATER = ("programme_code", "registered_by_partner")
 
 # What the form schema does NOT declare, kept here rather than invented.
@@ -179,10 +189,21 @@ def _norm(text: str) -> str:
 # drops simply stops being suggested, and a field with no entry here still
 # matches on its name and label. Written normalised (see _norm).
 SYNONYMS: dict[str, tuple[str, ...]] = {
-    "progres_id": ("id", "progres", "progres_id", "progres_no", "progres_number",
-                   "progres_ref", "unhcr_id", "unhcr_no", "refugee_id", "refugee_no",
-                   "individual_id", "case_id", "case_no", "id_no", "id_number",
-                   "household_id"),
+    # The household column: which lines are one household. "household_id" is
+    # what the sample file and most partner exports call it.
+    "household_key": ("household", "household_id", "household_key", "hh", "hh_id",
+                      "hh_no", "household_no", "household_number",
+                      "household_progres_id", "household_progres", "family",
+                      "family_id", "group", "group_id", "case_id", "case_no",
+                      # 10 Dec 2026: the column is a temporary label, HH-1 ...
+                      "household_label", "household_ref", "hh_ref", "hh_label",
+                      "temp_id", "temporary_id", "household_temp_id", "hh_temp_id"),
+    # Each person's own ProGres ID.
+    "individual_progres_id": ("id", "progres", "progres_id", "progres_no",
+                              "progres_number", "progres_ref", "unhcr_id", "unhcr_no",
+                              "refugee_id", "refugee_no", "individual_id",
+                              "individual_progres_id", "member_id", "member_progres_id",
+                              "person_id", "id_no", "id_number"),
     "location_code": ("location", "location_code", "zone", "zone_code", "settlement",
                       "settlement_code", "place", "geo", "geo_code", "address_code"),
     "member_name": ("name", "names", "full_name", "fullname", "member", "member_name",
@@ -309,7 +330,7 @@ def check_values(values: dict, line: int, mapping: dict,
     for spec in fields:
         value = values.get(spec.field_id, "")
         if not value:
-            if spec.required:
+            if spec.required and not spec.skippable:
                 bad(spec, f"{spec.label} is empty, and the form requires it."
                           + (f" {spec.helptext}" if spec.helptext else ""))
             continue
@@ -351,6 +372,14 @@ def check_values(values: dict, line: int, mapping: dict,
     return issues
 
 
+def group_key(value: str) -> str:
+    """The household column as a grouping key: trimmed, inner spaces
+    collapsed, upper-cased - so 'hh-1' and 'HH-1 ' are the same household. It
+    is a label typed by hand, and a difference of case is not a different
+    family."""
+    return " ".join((value or "").split()).upper()
+
+
 def group_records(rows: list[tuple[int, dict]], mapping: dict,
                   fields: list[ImportField], group_by: str) -> tuple[list[RecordDraft], list[Issue]]:
     """Gather lines into records and apply the checks a single line cannot.
@@ -366,7 +395,7 @@ def group_records(rows: list[tuple[int, dict]], mapping: dict,
     for line, row in rows:
         values = apply_mapping(row, mapping, fields)
         issues = check_values(values, line, mapping, fields)
-        key = values.get(group_by, "")
+        key = group_key(values.get(group_by, ""))
         if not key:
             # No key, so this line belongs to no record. Reported, not grouped.
             orphans.extend(issues)
@@ -393,7 +422,44 @@ def group_records(rows: list[tuple[int, dict]], mapping: dict,
                     column=(mapping or {}).get(spec.field_id)))
 
     _check_members(drafts.values(), member_fields, mapping)
+    _check_people_across(drafts.values(), mapping)
     return list(drafts.values()), orphans
+
+
+# The member field holding each person's own ProGres ID. A form without one
+# (any form but the household's) simply skips the rules about it.
+INDIVIDUAL_ID = "individual_progres_id"
+NO_ID_NOTE = "No ProGres ID, so not registered. Add their ID to include them."
+
+
+def skipped(member: dict) -> str | None:
+    """Why this person is left out of the household, or None if they are in."""
+    if INDIVIDUAL_ID in member and not member.get(INDIVIDUAL_ID):
+        return NO_ID_NOTE
+    return None
+
+
+def _check_people_across(drafts, mapping) -> None:
+    """One person is in one household: the same ProGres ID on two households'
+    lines is a mistake in the file, and neither can be registered with it."""
+    where: dict[str, list[tuple[str, int]]] = {}
+    for draft in drafts:
+        for member in draft.members:
+            person = member.get(INDIVIDUAL_ID)
+            if person:
+                where.setdefault(person, []).append((draft.key, member["line"]))
+    by_key = {d.key: d for d in drafts}
+    for person, places in where.items():
+        households = {k for k, _ in places}
+        if len(households) < 2:
+            continue
+        lines = ", ".join(f"line {line} ({key})" for key, line in places)
+        for key in households:
+            by_key[key].issues.append(Issue(
+                f"{person} appears in more than one household: {lines}. A person "
+                f"belongs to one household; correct the household column or the ID.",
+                line=next(line for k, line in places if k == key),
+                column=(mapping or {}).get(INDIVIDUAL_ID)))
 
 
 def _check_members(drafts, member_fields, mapping) -> None:
@@ -404,7 +470,11 @@ def _check_members(drafts, member_fields, mapping) -> None:
     age = next((f for f in member_fields if f.field_id == "age"), None)
     sex = next((f for f in member_fields if f.field_id == "sex"), None)
 
+    individual = next((f for f in member_fields if f.field_id == INDIVIDUAL_ID), None)
+    id_column = (mapping or {}).get(INDIVIDUAL_ID)
+
     for draft in drafts:
+        heads = []
         if relationship is not None:
             heads = [m for m in draft.members if m.get("relationship_to_head") == "HEAD"]
             if len(heads) != 1:
@@ -415,6 +485,32 @@ def _check_members(drafts, member_fields, mapping) -> None:
                        else "None of its lines is marked HEAD."),
                     line=draft.first_line,
                     column=(mapping or {}).get("relationship_to_head")))
+
+        if individual is not None:
+            # A household is registered under its head: without the head's own
+            # ID there is nothing to register it under.
+            if len(heads) == 1 and not heads[0].get(INDIVIDUAL_ID):
+                head = heads[0]
+                draft.issues.append(Issue(
+                    f"The head of household {draft.key}"
+                    + (f", {head['member_name']}," if head.get("member_name") else "")
+                    + " has no ProGres ID, so the household cannot be registered. "
+                      "Add the head's ID.", line=head["line"], column=id_column))
+            # The household column is only a label (10 Dec 2026): it need not
+            # be anyone's ProGres ID. Until then it had to name one of the
+            # household's own people, so a file written that way still works.
+            seen_ids: dict[str, int] = {}
+            for member in draft.members:
+                person = member.get(INDIVIDUAL_ID)
+                if not person:
+                    continue
+                if person in seen_ids:
+                    draft.issues.append(Issue(
+                        f"{person} is on line {seen_ids[person]} and line "
+                        f"{member['line']} of {draft.key}. Each person has their own "
+                        f"ProGres ID.", line=member["line"], column=id_column))
+                else:
+                    seen_ids[person] = member["line"]
 
         if not (name and age and sex):
             continue
@@ -452,22 +548,27 @@ def template_csv(fields: list[ImportField]) -> str:
 
 
 def _examples(fields: list[ImportField]) -> list[list[str]]:
-    """Two households, the first with three members, so the grouping is obvious."""
-    people = [("Deng Akot", "MALE", "41", "HEAD"),
-              ("Ayak Deng", "FEMALE", "38", "SPOUSE"),
-              ("Nyibol Deng", "FEMALE", "9", "CHILD"),
-              ("Okello Lado", "MALE", "33", "HEAD")]
-    keys = ["UGA-00600001"] * 3 + ["UGA-00600002"]
+    """Two households, the first with three members, so the grouping is obvious.
+
+    The household column is a temporary label, HH-1 and HH-2: it only groups
+    the lines, and the household gets its real ID when registered. Fictional
+    IDs from the mock's spares (mocks/data/progres_individuals.json).
+    """
+    people = [("Deng Akot", "UGA-00600001", "MALE", "41", "HEAD"),
+              ("Ayak Deng", "UGA-00600003", "FEMALE", "38", "SPOUSE"),
+              ("Nyibol Deng", "UGA-00600004", "FEMALE", "9", "CHILD"),
+              ("Okello Lado", "UGA-00600002", "MALE", "33", "HEAD")]
+    keys = ["HH-1"] * 3 + ["HH-2"]
     zones = ["UG-SW-KYE-KYK-Z1"] * 3 + ["UG-SW-KYE-KYK-Z2"]
     rows = []
-    for i, (name, sex, age, relationship) in enumerate(people):
-        member = {"member_name": name, "sex": sex, "age": age,
+    for i, (name, person, sex, age, relationship) in enumerate(people):
+        member = {"member_name": name, INDIVIDUAL_ID: person, "sex": sex, "age": age,
                   "relationship_to_head": relationship}
         row = []
         for spec in fields:
             if spec.field_id in member:
                 row.append(member[spec.field_id])
-            elif spec.field_id == "progres_id":
+            elif spec.field_id == "household_key":
                 row.append(keys[i])
             elif spec.kind == "geo":
                 row.append(zones[i])

@@ -17,7 +17,7 @@ rather than using it.
 
 from .contract import ASSIGNED_LATER, Issue, RecordDraft, template_csv
 from .controller import RpcmsHouseholdImportController
-from .fields import GROUP_BY, ImportField, fields_from_sections
+from .fields import GROUP_BY, ImportField, fields_from_sections, for_import
 from .models import (
     BatchState,
     G2PRpcmsImportBatch,
@@ -43,5 +43,6 @@ __all__ = [
     "RpcmsBulkImportService",
     "RpcmsHouseholdImportController",
     "fields_from_sections",
+    "for_import",
     "template_csv",
 ]

@@ -4,7 +4,8 @@ import logging
 from odoo import api, fields, models
 from odoo.exceptions import UserError
 
-from .rpcms_db import explain, list_registrants, programme_households
+from .rpcms_db import (explain, household_members, list_registrants, programme_households,
+                       recipient_multiplier)
 
 _logger = logging.getLogger(__name__)
 
@@ -74,9 +75,11 @@ class G2PBeneficiaryList(models.Model):
             program.rpcms_rule_ids.filtered("enabled").as_dict()
         eligible_ids = set(list_registrants(self.beneficiary_list_id))
         locations = self._rpcms_locations()
+        serving = program._rpcms_serving_by_zone()
         Result = self.env["g2p.refugee.eligibility.result"].sudo()
         existing = {r.household_ref: r for r in Result.search([("program_id", "=", program.id)])}
         now = fields.Datetime.now()
+        multiplier = recipient_multiplier(program.rpcms_recipient)
         for hh in programme_households(program.program_mnemonic):
             reasons = [explain(r, hh) for r in rules]
             eligible = hh["internal_record_id"] in eligible_ids
@@ -86,8 +89,10 @@ class G2PBeneficiaryList(models.Model):
                 "internal_record_id": hh["internal_record_id"],
                 "household_size": hh["household_size"] or 0,
                 "children": hh["number_of_children"] or 0,
+                "recipient_count": (hh.get(multiplier) or 0) if multiplier else 1,
                 "location": locations.get(hh["location_code"], hh["location_code"]),
                 "partner_ref": hh["registered_by_partner"],
+                "serving_partners": serving.get(hh["location_code"]) or False,
                 "eligible": eligible,
                 "explanation": "\n".join(
                     f"{'✓' if x['passed'] else '✗'} {x['text']} (is {x['actual']})" for x in reasons),
@@ -113,6 +118,8 @@ class G2PBeneficiaryList(models.Model):
         Ent = self.env["g2p.refugee.entitlement"].sudo()
         existing = {e.household_ref: e for e in Ent.search([("cycle_id", "=", cycle.id)])}
         seen, now = set(), fields.Datetime.now()
+        # Who in each household receives it (models/distribution.py).
+        members = household_members([rid for rid in computed if rid in eligible])
         for rid, ent in computed.items():
             res = eligible.get(rid)
             # Only eligible households: checked here as well as by PBMS.
@@ -120,20 +127,24 @@ class G2PBeneficiaryList(models.Model):
                 continue
             seen.add(res.household_ref)
             old = existing.get(res.household_ref)
-            if old and old.collected:
-                # Handed over: what the refugee received is history. A
+            if old and old.distribution_started:
+                # Distribution started: what refugees received is history. A
                 # re-assignment never changes it, whatever the new amount.
                 continue
             vals = {"cycle_id": cycle.id, "list_id": self.id, "household_ref": res.household_ref,
                     "internal_record_id": rid, "location": res.location,
-                    "partner_ref": res.partner_ref, "benefit_type": program.rpcms_benefit_type,
+                    "partner_ref": res.partner_ref,
+                    "serving_partners": res.serving_partners,
+                    "benefit_type": program.rpcms_benefit_type,
                     "amount": ent["amount"], "state": "assigned", "assigned_at": now}
             if res.household_ref in existing:
-                existing[res.household_ref].write(vals)
+                rec = existing[res.household_ref]
+                rec.write(vals)
             else:
-                Ent.create(vals)
+                rec = Ent.create(vals)
+            rec._rpcms_build_distribution(members.get(rid, []))
         for ref, old in existing.items():
-            if ref not in seen and old.state == "assigned" and not old.collected:
+            if ref not in seen and old.state == "assigned" and not old.distribution_started:
                 old.state = "superseded"
         self.rpcms_collected = True
         return True

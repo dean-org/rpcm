@@ -193,8 +193,8 @@ export default function RpcmsImportBatchPage() {
     const discarded = summary.state === 'DISCARDED';
     const busy = progres.running || submission.running || approval.running;
     // Matched columns are the only thing ProGres waits for now. The programme
-    // and the partner are assigned over the register after approval, on
-    // /rpcms-assign, so nothing on this screen chooses them.
+    // is assigned over the register after approval, on /rpcms-assign, and the
+    // partners follow from each household's zone, so nothing here chooses them.
     const canAuthenticate =
         !rejected && !discarded && summary.columns_matched && awaitingProgres(summary) > 0;
     const canSubmit =
@@ -321,10 +321,10 @@ export default function RpcmsImportBatchPage() {
                             for the assignment screens to see. */}
                         {summary.approved > 0 ? (
                             <Link
-                                href="/rpcms-assign/partner"
+                                href="/rpcms-assign/programme"
                                 className={`flex h-10 items-center gap-2 rounded-[8px] ${tone('assign')}`}
                             >
-                                {label('rpcms_import_go_assign', 'Assign households to a partner')} →
+                                {label('rpcms_import_go_assign', 'Assign households to a programme')} →
                             </Link>
                         ) : null}
 

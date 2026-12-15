@@ -40,14 +40,14 @@
       "ngo_bureau_status": "VALID",
       "permit_expiry": "2026-12-31",
       "_outcome": "COMPLIANT",
-      "_note": "LOADED BY ./run.sh demo-seed as PRT-412900, already validated and linked to both demo programmes. Do not re-register it; it is the partner that registers households. It operates across the WHOLE West Nile region (UG-WN): a partner may only be given households inside its operating area, and its households are in Bidibidi (Yumbe, PRG-2026-001) and Adjumani (PRG-2026-002). Until 25 Nov 2026 this said Adjumani only, which the operating-area rule showed to be wrong.",
+      "_note": "LOADED BY ./run.sh demo-seed as PRT-412900, already validated and linked to PRG-2026-001. Do not re-register it. It works in Bidibidi Zone 1 (UG-WN-YUM-BDB-Z1): since 8 Dec 2026 a partner serves the households of its programmes in its own zone, and since 10 Dec 2026 only ONE partner may work in a zone, across all programmes - so no other demo partner is in Zone 1. Every partner and household is recorded down to the zone (region > district > settlement > zone). Until 8 Dec 2026 it covered the whole West Nile region.",
       "_demo_profile": {
         "country_director": "Peter Draku",
         "contact_person": "Joyce Ayikoru",
         "contact_email": "joyce@example.org",
-        "operating_area": "West Nile (the whole region)",
+        "operating_area": "West Nile > Yumbe > Bidibidi > Zone 1",
         "sector": "Livelihoods",
-        "operating_area_code": "UG-WN",
+        "operating_area_code": "UG-WN-YUM-BDB-Z1",
         "sector_code": "LIVELIHOODS"
       },
       "partner_ref": "PRT-412900",
@@ -67,9 +67,9 @@
         "country_director": "Grace Atim",
         "contact_person": "Samuel Okello",
         "contact_email": "samuel@example.org",
-        "operating_area": "West Nile > Yumbe > Bidibidi",
+        "operating_area": "West Nile > Yumbe > Bidibidi > Zone 2",
         "sector": "Food Security",
-        "operating_area_code": "UG-WN-YUM-BDB",
+        "operating_area_code": "UG-WN-YUM-BDB-Z2",
         "sector_code": "FOOD_SECURITY"
       },
       "partner_ref": "PRT-318742",
@@ -89,9 +89,9 @@
         "country_director": "Moses Ezati",
         "contact_person": "Agnes Driciru",
         "contact_email": "agnes@example.org",
-        "operating_area": "West Nile > Yumbe",
+        "operating_area": "West Nile > Yumbe > Bidibidi > Zone 3",
         "sector": "Livelihoods",
-        "operating_area_code": "UG-WN-YUM",
+        "operating_area_code": "UG-WN-YUM-BDB-Z3",
         "sector_code": "LIVELIHOODS"
       },
       "partner_ref": "PRT-988001",
@@ -106,14 +106,14 @@
       "ngo_bureau_status": "VALID",
       "permit_expiry": "2028-03-31",
       "_outcome": "COMPLIANT",
-      "_note": "FREE - not loaded by the demo seed. Register this one LIVE in front of the audience to show steps 2, 3 and 4 end to end.",
+      "_note": "FREE - not loaded by the demo seed. Register this one LIVE in front of the audience to show steps 2, 3 and 4 end to end. It works in Pagirinya Block A (pick West Nile > Adjumani > Pagirinya > Block A on the form): link it to PRG-2026-002 in PBMS and the Adjumani households in Block A are served by it at once, with nothing reassigned.",
       "_demo_profile": {
         "country_director": "Esther Nabirye",
         "contact_person": "Ruth Akello",
         "contact_email": "ruth@example.org",
-        "operating_area": "West Nile > Adjumani > Pagirinya",
+        "operating_area": "West Nile > Adjumani > Pagirinya > Block A",
         "sector": "Food Security",
-        "operating_area_code": "UG-WN-ADJ-PAG",
+        "operating_area_code": "UG-WN-ADJ-PAG-BA",
         "sector_code": "FOOD_SECURITY"
       },
       "partner_ref": "PRT-733105"
@@ -132,9 +132,9 @@
         "country_director": "Betty Anguparu",
         "contact_person": "Harriet Candiru",
         "contact_email": "harriet@example.org",
-        "operating_area": "West Nile > Koboko > Lobule",
+        "operating_area": "West Nile > Koboko > Lobule > Zone 1",
         "sector": "Protection",
-        "operating_area_code": "UG-WN-KOB-LBR",
+        "operating_area_code": "UG-WN-KOB-LBR-Z1",
         "sector_code": "PROTECTION"
       },
       "partner_ref": "PRT-561230"
@@ -153,9 +153,9 @@
         "country_director": "Denis Okumu",
         "contact_person": "Florence Lamwaka",
         "contact_email": "florence@example.org",
-        "operating_area": "South Western > Isingiro > Nakivale",
+        "operating_area": "South Western > Isingiro > Nakivale > Base Camp",
         "sector": "Water, Sanitation and Hygiene",
-        "operating_area_code": "UG-SW-ISI-NKV",
+        "operating_area_code": "UG-SW-ISI-NKV-BASE",
         "sector_code": "WASH"
       },
       "partner_ref": "PRT-644890"
@@ -169,14 +169,14 @@
       "ngo_bureau_status": "VALID",
       "permit_expiry": "2028-09-30",
       "_outcome": "COMPLIANT",
-      "_note": "LOADED BY ./run.sh demo-seed as PRT-812045, validated and MoU signed, and linked to PRG-2026-001 alongside PRT-412900. It is the SECOND operating partner: the assignment screens need two, because the point of them is splitting a pool of households between partners by location. It works at Bidibidi, where the unassigned demo households are.",
+      "_note": "LOADED BY ./run.sh demo-seed as PRT-812045, validated and linked to PRG-2026-001 alongside PRT-412900, and to PRG-2026-004. It works in Bidibidi Zone 5, so one programme has two partners, each serving its own zone. Until 10 Dec 2026 it shared Zone 1 with PRT-412900; one partner per zone is now the rule. Until 8 Dec 2026 it covered the whole of Bidibidi.",
       "_demo_profile": {
         "country_director": "Sarah Aciro",
         "contact_person": "Isaac Dradria",
         "contact_email": "isaac@example.org",
-        "operating_area": "West Nile > Yumbe > Bidibidi",
+        "operating_area": "West Nile > Yumbe > Bidibidi > Zone 5",
         "sector": "Education",
-        "operating_area_code": "UG-WN-YUM-BDB",
+        "operating_area_code": "UG-WN-YUM-BDB-Z5",
         "sector_code": "EDUCATION"
       },
       "partner_ref": "PRT-812045",

@@ -40,4 +40,8 @@ node_modules/
 Thumbs.db
 *~
 *.swp
-.claude/settings.local.json
+
+# --- Claude Code files: local only, never committed -----------------------
+CLAUDE.md
+CLAUDE.local.md
+.claude/

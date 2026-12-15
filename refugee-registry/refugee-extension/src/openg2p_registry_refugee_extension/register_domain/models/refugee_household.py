@@ -25,9 +25,17 @@ from sqlalchemy.orm import Mapped, mapped_column
 class G2PRefugeeHousehold:
     """Shared column set for the register, its history and its intake form.
 
-    `functional_record_id` (inherited from G2PRegister) carries the ProGres
-    individual ID of the household representative, e.g. 'UGA-00423318'. It is
-    already unique and indexed on the base model, so it is not redeclared here.
+    `functional_record_id` (inherited from G2PRegister) is the household's
+    own reference, HH-<year>-<number>, issued by RPCMS when the household is
+    registered (register_domain/services/household_ids.py). It is already
+    unique and indexed on the base model, so it is not redeclared here.
+
+    Until 8 Dec 2026 it carried the head's ProGres ID, e.g. 'UGA-00423318', and
+    households registered before then keep that reference.
+
+    `progres_id` is the HEAD's individual ProGres ID, taken from the members
+    list (each member has their own; see household_member.py). The assistance
+    ledger and PBMS key on it.
     """
 
     # --- identity (opaque identifiers only) ---------------------------------
@@ -35,15 +43,9 @@ class G2PRefugeeHousehold:
         String,
         nullable=True,
         index=True,
-        comment="UNHCR ProGres v4 individual ID of the household representative. "
+        comment="UNHCR ProGres v4 individual ID of the head of household, from the "
+        "members list. "
         "Opaque identifier. NOT a key into any data RPCMS holds about the person.",
-    )
-    id_expiry_date: Mapped[Date] = mapped_column(
-        Date,
-        nullable=True,
-        index=True,
-        comment="Expiry printed on the refugee ID card, read at the point of scan. "
-        "RPCMS only FLAGS expiry; renewal happens in ProGres v4. Drives demo step 7.",
     )
 
     # --- household composition (given to RPCMS directly, not from ProGres) --
@@ -51,11 +53,18 @@ class G2PRefugeeHousehold:
     number_of_children: Mapped[int] = mapped_column(Integer, nullable=True)
     number_of_female_members: Mapped[int] = mapped_column(Integer, nullable=True)
     number_of_male_members: Mapped[int] = mapped_column(Integer, nullable=True)
+    # Members aged ELDERLY_AGE (60) or over, counted from the members like
+    # the others (8 Dec 2026). What an elderly-support or pension programme
+    # asks: "has a member aged 60+" is number_of_elderly_members >= 1.
+    number_of_elderly_members: Mapped[int] = mapped_column(Integer, nullable=True)
+    # Members aged 18 or over (10 Dec 2026). A programme whose aid is for adults
+    # gives an amount per adult: PBMS multiplies by this count.
+    number_of_adult_members: Mapped[int] = mapped_column(Integer, nullable=True)
 
     # --- where they are ------------------------------------------------------
     # AUTHORITY: `geo_lowest_level_value_id`, inherited from G2PGeo, which
     # references the Master Data Service geo hierarchy (district -> settlement
-    # -> zone -> village). Setting it makes the platform populate
+    # -> zone). Setting it makes the platform populate
     # `geo_code_hierarchy_json` from the Master Data API automatically — see
     # G2PGeo.update_geo_hierarchy and G2PGeoHierarchyService.
     #
@@ -75,22 +84,20 @@ class G2PRefugeeHousehold:
         String, nullable=True, index=True,
         comment="DERIVED from the Master Data geo hierarchy. Not authoritative.",
     )
-    village: Mapped[str] = mapped_column(
-        String, nullable=True,
-        comment="DERIVED from the Master Data geo hierarchy. Not authoritative.",
-    )
     district: Mapped[str] = mapped_column(
         String, nullable=True, index=True,
         comment="DERIVED from the Master Data geo hierarchy. Not authoritative.",
     )
 
-    # --- registration context (workflow step 6) -----------------------------
-    # A household is registered BY a partner linked to a programme, UNDER that
-    # programme. PBMS eligibility is scoped by programme_code, so a programme
-    # only ever evaluates the households registered for it.
-    programme_code: Mapped[str] = mapped_column(
-        String, nullable=True, index=True,
-        comment="PBMS programme mnemonic the household was registered under.",
+    # --- programmes (workflow step 6) ---------------------------------------
+    # Since 8 Dec 2026 a household may be in SEVERAL programmes. The system of
+    # record is g2p_rpcms_programme_enrolments (assignment/models.py), and PBMS
+    # scopes eligibility through it. `programmes` is a read-only copy for the
+    # record screen, rewritten on every enrolment and withdrawal.
+    programmes: Mapped[str] = mapped_column(
+        String, nullable=True,
+        comment="DERIVED: the household's active programmes, comma-separated. "
+                "The enrolments table is the authority.",
     )
     registered_by_partner: Mapped[str] = mapped_column(
         String, nullable=True, index=True,
@@ -113,6 +120,7 @@ class G2PRegisterRefugeeHousehold(G2PRegister, G2PGeo, G2PRefugeeHousehold):
     __tablename__ = "g2p_register_refugee_households"
 
     def get_search_text_fields(self) -> list[str]:
+        # The platform adds functional_record_id (the HH-... reference) itself.
         return [self.progres_id or "", self.settlement or "", self.zone or ""]
 
     def get_record_name_fields(self) -> list[str]:

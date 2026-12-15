@@ -7,7 +7,7 @@
 Runs **inside `refugee-registry-staff-api:local`** (the only place the platform's
 own packages are installed at the right versions), with `refugee-extension/`,
 `test/`, `scripts/`, `mocks/`, `docker/`, `helm/` mounted **read-only from disk**
-— so it tests your edits without a rebuild. Last run: **274 passed, 6 skipped** (25 Nov 2026).
+— so it tests your edits without a rebuild. Last run: **373 passed, 7 skipped** (8 Dec 2026).
 
 | File | Tests | Guards |
 |---|---|---|
@@ -17,15 +17,15 @@ own packages are installed at the right versions), with `refugee-extension/`,
 | `…/test_intake_form_fixes.py` | 19 | The generated form metadata: `section-editable` left out, evidence fields read-only, server-owned partner fields stripped, MoU set only by signing, cascading location widget, composition calculated not typed, `VIEW_ONLY` sections on the record but deleted from the form, and **the committed SQL matches the generator** |
 | `…/test_geo_derivation.py` | 6 | `GeoDerivationService.flatten` against the Master Data hierarchy shape |
 | `…/test_referral_and_idempotency.py` | 11 | Ledger idempotency (`client_event_uuid`) vs the duplicate rule; PRECHECK/RACE referrals |
-| `…/test_demo_data_files.py` | 15 | The mock data files are complete and consistent (`PRT-` = last six URSB digits, stated outcome = derived compliance, an inactive ProGres ID and free spares exist); `reset_demo` covers every register table and keeps metadata and policies; the demo programmes are complete and within budget |
+| `…/test_demo_data_files.py` | 15 | The mock data files are complete and consistent (`PRT-` = last six URSB digits, stated outcome = derived compliance, an inactive ProGres ID and free spares exist); `reset_demo` covers every register table and keeps metadata and policies; the demo programmes are complete and within budget; `reset_demo` also clears the enrolments and the trail; since 8 Dec 2026 no demo household gets the same benefit twice, some are in several programmes, a rival same-benefit programme exists, the also-enrolled households pass their programme's rule, and every rule field is one PBMS offers |
 | `…/test_connectors_against_mocks.py` | 6 | The real HTTP connectors against the running mocks (**skipped** when the mocks are not reachable — that is most of the 6 skips) |
 | `…/test_bulk_import.py` | 39 | The CSV contract **held against the form's own metadata** (every required form field is mappable or assigned later; vocabularies are the form's; no server-owned column), line numbering, grouping, next-step wording, that the staff token reaches `finalize_submission`, and that **the programme section is never submitted** |
-| `…/test_assignment.py` | 13 | A household may be registered with neither a partner nor a programme, but not with half of the pair; the approval gate skips an unassigned one; the location filter looks **up as well as down** and refuses a place PBMS does not know; a blocked partner or a missing selection refuses the whole run |
+| `…/test_assignment.py` | 34 | Since 8 Dec 2026: `overlaps` and `benefit_clash` (same benefit + overlapping dates refused; different benefit, or a later period, allowed; an open end runs forever); `_enrol` enrols in a second programme, refuses *already enrolled* and the clash, writes one enrolment + one trail row; PBMS down refuses rather than guesses; `withdraw_programme` needs a reason, ends only an ACTIVE enrolment and keeps who/when/why; the pool's `already_enrolled` / `outside_target_area` counts and the `none` filter; each row lists its programmes and clash; the location filter looks down; a place PBMS does not know is refused |
 | `refugee-registry/test/test_rp_pin_lockstep.py` | 5 | The registry pin is identical in every Dockerfile and the Helm chart |
 
 ### 1.2 PBMS fork — run inside its celery image
 
-Not part of `run.sh`. Verified command (41 passed):
+Not part of `run.sh`. Verified command (45 passed, 8 Dec 2026):
 
 ```bash
 cd rpcms-pbms
@@ -37,6 +37,7 @@ docker run --rm -v "$PWD:/w:ro" -w /w --entrypoint sh refugee-pbms-celery:local 
 |---|---|
 | `test/test_duplicate_rule.py` | `CrossPartnerDuplicateRule` (PBMS's side of the duplicate decision) |
 | `test/test_compound_rules.py` | Three or more eligibility rules chain (the upstream `CompoundSelect` bug, 06 §4) |
+| `test/test_enrolled_in.py` | The scope rule `[('enrolled_in', '=', code)]` compiles, through the stock `domain.py`, to an `EXISTS` on `g2p_rpcms_programme_enrolments` with `status = 'ACTIVE'`; `!=` / `in` / `not in` likewise (8 Dec 2026) |
 | `test/test_register_config.py` | Every register is configurable end to end; connection strings decode |
 | `test/test_pbms_pin_lockstep.py` | The PBMS pin is identical everywhere |
 
@@ -55,10 +56,10 @@ TypeScript type check.
 | Script | Run as | What it does |
 |---|---|---|
 | `generate_register_metadata.py` | `python3 scripts/generate_register_metadata.py` (host) | Writes 8 of the 9 SQL files in `meta_data/register-metadata/` from `SECTIONS`, `TABS`, `FORMS`, `SEARCH`, `TRANSLATIONS`. Then `./run.sh seed` |
-| `demo_seed.py` | `./run.sh demo-seed` | **Idempotent, non-destructive.** Partners from `mocks/data/ngo_partners.json` (real URSB/NGO calls); PBMS programmes `PRG-2026-001` (complete through entitlements) and `PRG-2026-002` (ready for eligibility) over Odoo JSON-RPC; households authenticated with ProGres. **Writes register rows directly** — no submission, no AWE request, no history row. Also seeds the **unassigned pool** (`UGA-00500015`–`24`, no partner, no programme) and a second operating partner, `PRT-812045`, linked to `PRG-2026-001` alongside `PRT-412900` |
-| `reset_demo.py` | `./run.sh reset-demo` (dry run) / `--yes` / `--orphans` | Removes RPCMS data from the registry, AWE requests, PBMS refugee programmes and everything under them, and their bg-task rows. **Keeps** registers, forms, policies, Master Data, logins. `--orphans` removes only AWE requests whose record is gone. A full reset ends with a **sweep** over every table in the registry DB outside its KEPT list, so a missed table is reported rather than surfacing as stale rows later |
+| `demo_seed.py` | `./run.sh demo-seed` | **Idempotent, non-destructive.** Partners from `mocks/data/ngo_partners.json` (real URSB/NGO calls); PBMS programmes `PRG-2026-001` (complete through entitlements), `PRG-2026-002` (ready for eligibility), and since 8 Dec 2026 `PRG-2026-003` (school support), `PRG-2026-004` (elderly support) and `PRG-2026-005` (Yumbe food, empty — shows the same-benefit refusal) over Odoo JSON-RPC; households authenticated with ProGres. **Writes register rows directly** — no submission, no AWE request, no history row. Also seeds the **unassigned pool** (`UGA-00500015`–`24`, no partner, no programme) and a second operating partner, `PRT-812045` (Bidibidi Zone 5), linked to `PRG-2026-001` alongside `PRT-412900` (Zone 1). One partner per zone (10 Dec 2026): it will not load a partner into a zone another holds, and moves `PRT-812045` out of Zone 1 if an older seed left it there (`LEFT_SHARED_ZONE`). Households are **enrolled** (`ALSO_ENROLLED` puts five `PRG-2026-001` households in `-003` / `-004` too); an existing enrolment of any status is never re-created, so a live withdrawal survives a re-seed |
+| `reset_demo.py` | `./run.sh reset-demo` (dry run) / `--yes` / `--orphans` | Removes RPCMS data from the registry, AWE requests, PBMS refugee programmes and everything under them, and their bg-task rows. **Keeps** registers, forms, policies, Master Data, logins. `--orphans` removes only AWE requests whose record is gone. Clears `g2p_rpcms_programme_enrolments` with the other RPCMS tables (8 Dec 2026). A full reset ends with a **sweep** over every table in the registry DB outside its KEPT list, so a missed table is reported rather than surfacing as stale rows later |
 | `bulk_import.py` | `./run.sh import <cmd>` | CSV import CLI (`template`, `fields`, `upload`, `columns`, `list`, `show`, `lines`, `auth`, `submit`, `discard`). Aliases the extension on line one. `submit` warns that it has no staff session |
-| `assignment.py` | `./run.sh assign <cmd>` | Assignment CLI (`overview`, `partners`, `locations`, `pool`, `to-partner`, `programmes`, `held`, `to-programme`, `history`). Same service the screens drive. `--all` means *everything the same filters show*, which is why the filter options repeat on the write commands |
+| `assignment.py` | `./run.sh assign <cmd>` | Enrolment CLI (`overview`, `partners`, `locations`, `programmes`, `pool [--none]`, `to-programme`, `enrolled CODE`, `withdraw CODE … --reason`, `history`; since 8 Dec 2026 a household may be in several programmes, nothing assigns a partner — `pool --for PRG-…` shows who would serve each household and any same-benefit clash). IDs may be ProGres IDs or `HH-` references. Same service the screens drive. `--all` means *everything the same filters show*, which is why the filter options repeat on the write commands |
 | `bump-rp-version.sh` | `scripts/bump-rp-version.sh [-n] <ver>` | Moves the registry pin in every Dockerfile **and** the Helm chart at once; refuses a version not published on both Docker Hub and the Helm index |
 
 `in_registry` / `bulk_import` in `run.sh` run these inside a throwaway

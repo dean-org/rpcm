@@ -1,16 +1,16 @@
 # ruff: noqa: B018
 {
     "name": "RPCMS Refugee Programmes",
-    "version": "17.0.1.0.0",
+    "version": "17.0.1.0.4",
     "summary": "Refugee programmes on PBMS: targeting, rule builder, partner gate, cycles, results",
     "description": """
 Refugee programmes for RPCMS (Uganda OPM), on the refugee_household register.
 
 * AMP records: a donor commitment (donor, amount, generated reference), with
-  what the programme drawing on it has assigned and what partners have recorded
-  as delivered against it. One AMP record funds one programme
-* Programme: dates, benefit type, the AMP record that funds it (which sets the
-  programme amount) and target locations; the amount per household is the entitlement rule, and the
+  what the programmes drawing on it have taken, assigned and had recorded as
+  delivered. Several programmes may share one record, each taking a share
+* Programme: dates, benefit type, the AMP record that funds it and the share of
+  it allocated to this programme, and target locations; the amount per household is the entitlement rule, and the
   programme shows what is assigned and what is left of the budget
 * Eligibility rule builder (field / comparison / value, enable / disable),
   compiled into PBMS eligibility rules, always scoped to the programme
@@ -20,11 +20,14 @@ Refugee programmes for RPCMS (Uganda OPM), on the refugee_household register.
 * Disbursement cycles: Draft -> Active -> Closed
 * Per-household eligibility results with the reason for each rule, and the
   entitlements PBMS computed per cycle
-* Distribution: each entitlement is Not authenticated -> Authenticated (the
-  refugee's fingerprint or face, through eSignet, matched against the
-  household's ProGres ID; valid for a set time) -> Collected (handover
-  recorded with who, when and the authentication reference). Built on the
-  reusable g2p_beneficiary_authentication addon
+* Who receives it: the whole household (one amount, the head collects) or a
+  group in it (children, adults, female / male members, the elderly, everyone):
+  an amount per eligible person, multiplied by PBMS by the household's count
+* Distribution: one line per person who receives a share. Not verified ->
+  Verified (the person collecting - the recipient, or an adult of the household
+  for a child - matched by fingerprint or face through eSignet against their
+  own ProGres ID; valid for a set time) -> Distributed, with a numbered,
+  printable receipt. Built on the reusable g2p_beneficiary_authentication addon
 
 RPCMS records assistance and makes no payments: disbursement lists of refugee
 programmes are never meant to be approved for disbursement.
@@ -37,11 +40,14 @@ programmes are never meant to be approved for disbursement.
         "security/ir.model.access.csv",
         "data/amp_sequence.xml",
         "data/auth_provider.xml",
+        "data/distribution_sequence.xml",
+        "report/distribution_receipt.xml",
         "wizards/link_partner_wizard_view.xml",
         "wizards/settings_wizard_view.xml",
         "views/amp_record_view.xml",
         "views/location_view.xml",
         "views/result_view.xml",
+        "views/distribution_view.xml",
         "views/program_view.xml",
         "views/disbursement_cycle_view.xml",
         "views/menu.xml",

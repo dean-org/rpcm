@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- noupdate: an upgrade must never reset the counter (the AMP sequence's
+     lesson, data/amp_sequence.xml). -->
+<odoo noupdate="1">
+  <!-- Distribution receipt numbers: RCPT-2026-000001 and up. Generated, never
+       typed, and unique (a database constraint backs it). -->
+  <record id="seq_g2p_refugee_distribution_receipt" model="ir.sequence">
+    <field name="name">Distribution receipt</field>
+    <field name="code">g2p.refugee.distribution.receipt</field>
+    <field name="prefix">RCPT-%(year)s-</field>
+    <field name="padding">6</field>
+    <field name="number_next">1</field>
+    <field name="number_increment">1</field>
+    <field name="implementation">standard</field>
+    <field name="company_id" eval="False"/>
+  </record>
+</odoo>

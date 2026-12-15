@@ -65,13 +65,25 @@ export interface ImportIssue {
 
 export interface ImportHousehold {
     line: number;
+    /**
+     * The household column as the file wrote it: a temporary label such as
+     * HH-1 (since 10 Dec 2026; one member's ProGres ID also works), used only
+     * to group the lines. Not the household's own ID - RPCMS issues that
+     * (household_reference) when it is registered.
+     */
     progres_id: string | null;
+    /** The head's own ProGres ID: the household's, once registered. */
+    head_progres_id: string | null;
+    /** People who will be registered: an ID, and not refused by ProGres. */
+    members_included: number | null;
     location_code: string | null;
     /** "Kyaka II › Zone 1"; null when the code is not a known place. */
     location_name: string | null;
+    /** Every line of the household, included or not. */
     members: number;
     state: HouseholdState;
-    /** Everything ProGres v4 is permitted to return, and nothing else. */
+    /** The HEAD's answer. Everything ProGres v4 is permitted to return, and
+     *  nothing else; each person's own is on their line. */
     progres_outcome: string | null;
     progres_reference: string | null;
     progres_at: string | null;
@@ -86,7 +98,15 @@ export interface ImportHousehold {
 
 export interface ImportLine {
     line: number;
+    /** The household column (see ImportHousehold.progres_id). */
     progres_id: string | null;
+    /** This person's own ProGres ID. Empty: they are left out. */
+    individual_progres_id: string | null;
+    /** False: left out of the household, and `note` says why. */
+    included: boolean;
+    note: string | null;
+    progres_outcome: string | null;
+    progres_reference: string | null;
     member_name: string | null;
     sex: string | null;
     age: string | null;
@@ -109,6 +129,9 @@ export interface ImportFieldSpec {
     pattern: string | null;
     pattern_message: string | null;
     help: string | null;
+    /** Must be matched to a column, but an empty cell leaves that person out
+     *  rather than failing the line (each member's ProGres ID). */
+    skippable?: boolean;
 }
 
 /** Everything the column-matching panel needs. */
@@ -120,7 +143,8 @@ export interface ColumnsView {
     fields: ImportFieldSpec[];
     mapping: Record<string, string | null>;
     issues: ImportIssue[];
-    /** Fields never taken from the file: the programme and the partner, which
-     *  are assigned over the register afterwards on /rpcms-assign. */
+    /** Fields never taken from the file: the programme, assigned over the
+     *  register afterwards on /rpcms-assign, and "registered by". The
+     *  partners serving a household follow from its zone. */
     assigned_later: string[];
 }

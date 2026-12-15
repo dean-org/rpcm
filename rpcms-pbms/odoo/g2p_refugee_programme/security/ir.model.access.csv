@@ -22,3 +22,14 @@ rpcms_wizard_line_super,link wizard line super admin,model_g2p_refugee_link_part
 rpcms_wizard_line_admin,link wizard line admin,model_g2p_refugee_link_partner_wizard_line,g2p_pbms.group_program_administration,1,1,1,1
 rpcms_settings_super,settings super admin,model_rpcms_settings,g2p_pbms.group_program_super_administration,1,1,1,1
 rpcms_settings_admin,settings admin,model_rpcms_settings,g2p_pbms.group_program_administration,1,1,1,1
+rpcms_member_super,member super admin,model_g2p_refugee_household_member,g2p_pbms.group_program_super_administration,1,1,1,1
+rpcms_member_admin,member admin,model_g2p_refugee_household_member,g2p_pbms.group_program_administration,1,1,1,1
+rpcms_member_view,member viewer,model_g2p_refugee_household_member,g2p_pbms.group_program_viewer,1,0,0,0
+rpcms_member_disb,member disbursement,model_g2p_refugee_household_member,g2p_pbms.group_disbursement_viewer,1,0,0,0
+rpcms_member_disb_op,member disbursement operation,model_g2p_refugee_household_member,g2p_pbms.group_disbursement_operation,1,0,0,0
+rpcms_dist_super,distribution super admin,model_g2p_refugee_distribution,g2p_pbms.group_program_super_administration,1,1,1,1
+rpcms_dist_admin,distribution admin,model_g2p_refugee_distribution,g2p_pbms.group_program_administration,1,1,1,1
+rpcms_dist_view,distribution viewer,model_g2p_refugee_distribution,g2p_pbms.group_program_viewer,1,0,0,0
+rpcms_dist_disb,distribution disbursement viewer,model_g2p_refugee_distribution,g2p_pbms.group_disbursement_viewer,1,0,0,0
+rpcms_dist_disb_op,distribution disbursement operation,model_g2p_refugee_distribution,g2p_pbms.group_disbursement_operation,1,1,0,0
+rpcms_ent_disb_op,entitlement disbursement operation,model_g2p_refugee_entitlement,g2p_pbms.group_disbursement_operation,1,0,0,0

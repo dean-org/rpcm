@@ -5,13 +5,12 @@ import { useLabel } from '../labels';
 import Select from './Select';
 
 /**
- * The filters both assignment screens offer.
+ * The filters the assignment screen offers.
  *
- * LOCATION is the important one. A household may be recorded at any level of
- * the hierarchy - one file gives a village, the next gives only the region -
- * so the API matches a household at, below OR above the place chosen. The
- * helptext says so, because a filter that quietly returns more than the place
- * asked for would otherwise look broken.
+ * LOCATION matches a household at the place chosen or inside it. Every
+ * household is recorded down to the zone (8 Dec 2026), so a settlement shows
+ * all of its zones' households. One registered before then may stop at a
+ * settlement or a district; it is shown under that place and flagged.
  *
  * AGE is a property of the people, so it reads as "has a member aged", which
  * is what "a programme for households with an elderly member" actually means.
@@ -38,12 +37,10 @@ export default function FilterBar({
     maxAge: string;
     onAges: (min: string, max: string) => void;
     showAges?: boolean;
-    /** What "no location filter" means here - "Anywhere in Kyaka II" once a
-     * partner has narrowed the list to its own area. */
+    /** What "no location filter" means here - "Anywhere in the target area"
+     * once a programme has narrowed the list. */
     anywhereLabel?: string;
-    /** Replaces the note about coarse households; null hides it. Once a
-     * partner is chosen it is no longer true - only households inside the
-     * partner's area are listed - so the partner screen turns it off. */
+    /** Replaces the note under the filters; null hides it. */
     locationHelp?: string | null;
 }) {
     const label = useLabel();
@@ -114,7 +111,7 @@ export default function FilterBar({
                     {locationHelp ??
                         label(
                             'rpcms_assign_location_help',
-                            'A location also matches households recorded above it: a household entered only as a region belongs to every zone inside it, so it is shown here too.',
+                            'A location matches the households in it and in every place inside it. Households are recorded down to the zone.',
                         )}
                 </p>
             )}

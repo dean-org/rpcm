@@ -5,30 +5,59 @@
 
 ## What it does
 
-A refugee whose household is entitled in an **active cycle** comes to the
-office. On the cycle in PBMS the officer:
+Distribution is the step after entitlements are assigned (rebuilt 10 Dec 2026;
+the first version of 3 Dec authenticated a household against "its" ProGres
+ID, which stopped existing when every member got their own on 8 Dec).
 
-1. presses **Authenticate** on the household's row. The browser goes to the
-   **eSignet** login page;
-2. types the household's ProGres ID there and presses **Scan and Verify**. The
-   fingerprint scanner (or face camera) captures the person, eSignet asks the
-   identity system (**UNHCR BIMS**, mocked) whether it matches that ID, and the
-   refugee allows the ID to be shared;
-3. lands back on the cycle. The row now says **Authenticated**, valid for 30
-   minutes, with the identity system's reference (`BIMS-AUTH-…`);
-4. hands the assistance over and presses **Record handover**. The row says
-   **Collected**, with who, when and the authentication reference.
+**Who receives it** is set on the programme (*Who receives it*, first tab):
+
+| Setting | Lines per household | Amount | Who is verified |
+|---|---|---|---|
+| Whole household (cash for food, shelter…) | 1, for the head | per household | the head |
+| Children (under 18) | 1 per child | per child | an adult of the household (the head unless the officer picks another) |
+| Adults (18+), Female / Male members, Members aged 60+, Every member | 1 per eligible person | per person | each adult themselves; a minor's share as for children |
+
+For a group, PBMS computes the household's entitlement itself: the
+entitlement rule's **multiplier** is the household's count of that group
+(`number_of_children`, `number_of_adult_members`, …), so three children get
+three times the amount. The lines are made from the registry's member list
+with the same test (`RECIPIENTS` in `models/rpcms_db.py`), so the two agree.
+Rules on a group's count (e.g. *Children ≥ 1*) suggest the setting; once any
+aid has been distributed it can no longer change.
+
+On the active cycle, **Distribution** opens the desk: one row per person to
+receive a share. The officer:
+
+1. for a child, checks **Collected by** (an adult of the same household);
+2. presses **Verify**. The browser goes to the **eSignet** login page; the
+   person collecting types their own ProGres ID, presses **Scan and Verify**,
+   and the fingerprint (or face) is matched by **UNHCR BIMS** (mocked);
+3. lands back on the row: **Verified**, for 30 minutes, with the BIMS
+   reference (`BIMS-AUTH-…`);
+4. hands the aid over and presses **Mark distributed**. The row becomes
+   **Distributed**, gets a receipt number (`RCPT-2026-000001`…) and the
+   **receipt** (A5 PDF) opens for printing. **Receipt** prints it again,
+   marked COPY.
 
 | Status | Meaning | Buttons |
 |---|---|---|
-| Not authenticated | entitled, nobody has proved to be this household yet | Authenticate |
-| Authenticated | biometric match within the last 30 min, not yet used | Record handover |
-| Authentication expired | matched, but too long ago | Authenticate |
-| Collected | handed over; final | — |
+| Not verified | nobody has proved to be the collector yet | Verify |
+| Verified | biometric match within the last 30 min, not yet used | Mark distributed |
+| Verification expired | matched, but too long ago | Verify |
+| Distributed | handed over; final; has a receipt | Receipt |
 | Superseded | a later assignment no longer lists the household | — |
 
-The cycle shows **Authenticated now**, **Collected** and **Collected value**.
-RPCMS records the handover. It pays nothing.
+The household's entitlement shows *2 of 3* distributed; the cycle shows
+**People to receive**, **Verified now**, **Distributed** and **Distributed
+value**. Changing who collects drops a verification (it proved someone
+else). A refresh that changes nothing keeps the lines and their
+verifications; a household that has received anything is never re-assigned.
+
+The receipt names the programme, cycle, household, the person it was **for**
+(name, ProGres ID), who **collected** it if not them, the assistance and
+value, the partner, the verification reference and the officer, with lines
+for a signature or thumbprint. RPCMS records what was handed over. It pays
+nothing.
 
 ## The pieces
 
@@ -53,7 +82,7 @@ RPCMS records the handover. It pays nothing.
 | Biometric device service (SBI 0.9.5) | `refugee-registry/mocks/refugee_mocks/sbi.py` (`MOCK_SERVICE=sbi`) | **MOCK** scanner |
 | Biometric enrolments | `refugee-registry/mocks/data/bims_biometrics.json`, written by `scripts/make_mock_biometrics.py` | **FICTIONAL** |
 | OIDC client, log, callback, mixin | `rpcms-pbms/odoo/g2p_beneficiary_authentication/` | ours, generic |
-| Statuses, buttons, handover | `rpcms-pbms/odoo/g2p_refugee_programme/` (`models/result.py`, `views/result_view.xml`) | ours, RPCMS |
+| Who receives it, distribution lines, receipt | `rpcms-pbms/odoo/g2p_refugee_programme/` (`models/distribution.py`, `views/distribution_view.xml`, `report/distribution_receipt.xml`) | ours, RPCMS |
 
 ### Why PBMS and not the registry
 
@@ -106,8 +135,8 @@ system:
 | id_token signature against eSignet's JWKS (PS256), `iss`, `aud`, `exp`, `nonce` | a forged or replayed token |
 | `acr` is `mosip:idp:acr:biometrics` | completing with a weaker method |
 | user info signature, and same `sub` as the id_token | mixing two people's answers |
-| `individual_id` **equals the household's ProGres ID** | the officer typing someone else's ID, or that person standing at the scanner |
-| handover needs an unused authentication younger than 30 min | one authentication serving two handovers |
+| `individual_id` **equals the collector's own ProGres ID** | the officer typing someone else's ID, or that person standing at the scanner |
+| distribution needs an unused verification younger than 30 min | one verification serving two shares |
 
 **Kept:** who started it, when, the outcome, the authenticated ID, the BIMS
 reference and the method (`acr`). See *Authentication log*.
@@ -140,14 +169,15 @@ re-registers the client (update, not duplicate).
 
 ### Demo (3 minutes, after step 9)
 
-1. Open the scanner page **http://127.0.0.1:4501/** in a second tab and put
-   the household's ProGres ID "at the scanner".
+1. Open the scanner page **http://127.0.0.1:4501/** in a second tab.
 2. PBMS → the programme → *Cycles & entitlements* → the active cycle →
-   **Authenticate** on that household.
-3. On eSignet: type the same ProGres ID in *UIN/VID* → **Scan and Verify** →
-   **Allow**. You are back on the cycle; the row is **Authenticated**.
-4. **Record handover** → **Collected**.
-5. To show a refusal, put a *different* person at the scanner and try again.
+   **Distribution**. Pick a row; note the ProGres ID of the person who
+   collects (the recipient, or *Collected by* for a child).
+3. On the scanner page, put that ProGres ID "at the scanner".
+4. **Verify** → on eSignet type the same ProGres ID in *UIN/VID* → **Scan and
+   Verify** → **Allow**. You are back on the row: **Verified**.
+5. **Mark distributed** → the receipt opens; the row is **Distributed**.
+6. To show a refusal, put a *different* person at the scanner and try again.
    eSignet says *Biometric authentication failed*. Or type and scan someone
    else's ID: eSignet accepts, and PBMS refuses ("Authenticated as …, but this
    is …'s entitlement").
@@ -157,6 +187,14 @@ households. `UGA-00402277` (inactive in ProGres) always fails.
 
 ## Traps
 
+* **eSignet cannot be restarted in place.** Its start script unzips the HSM
+  client into the container's own filesystem; a second start (a reboot, a
+  crash, `docker start`) finds the files, `unzip` waits for "replace?", gets
+  no answer, and the container restarts in a loop (`docker logs` shows only
+  `replace client/libpkcs11-proxy.so.0.1?`). `./run.sh esignet` therefore
+  recreates the container unless eSignet is already answering. By hand:
+  `docker compose -f docker-compose.esignet.yaml up -d --force-recreate --no-deps esignet`.
+  The data is in the volumes, so nothing is lost.
 * **The scanner needs `uvicorn --http h11`.** The default parser (httptools)
   answers "Invalid HTTP request" to MOSIPDISC / MOSIPDINFO / CAPTURE before the
   app sees them. The compose file sets it.
@@ -179,8 +217,8 @@ households. `UGA-00402277` (inactive in ProGres) always fails.
 
 ## Not done (decisions for OPM / UNHCR)
 
-* **The national assistance ledger is not written.** A handover is recorded
-  on the PBMS entitlement only, so the AMP *delivered* figure (read from the
+* **The national assistance ledger is not written.** A distribution is
+  recorded on the PBMS distribution line only, so the AMP *delivered* figure (read from the
   registry's ledger) does not move, and the cross-partner duplicate rule does
   not see PBMS handovers. Writing the ledger needs a registry endpoint PBMS can
   call, since PBMS only reads the registry today. Decide before building it.
@@ -192,3 +230,8 @@ households. `UGA-00402277` (inactive in ProGres) always fails.
   distribution points**, and what happens to uncollected entitlements when a
   cycle closes: not designed.
 * The 30-minute validity is a placeholder, set on the provider.
+* **Ages are as registered.** A child who turned 18 since registration is
+  still a child until the household is updated in the registry.
+* **Proxy collection** beyond the household (a neighbour collecting for an
+  elderly person) is not built: only an adult of the same household may
+  collect, and only for a minor.

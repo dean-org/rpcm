@@ -84,7 +84,37 @@ def test_progres_ids_are_well_formed_and_unique():
 def test_progres_has_an_inactive_id_and_free_spares():
     assert any(not i["active"] for i in INDIVIDUALS), "needed to show a refused household"
     free = [i for i in INDIVIDUALS if i["progres_id"].startswith("UGA-0060") and i["active"]]
-    assert len(free) >= 10, "keep spare IDs for registering households live"
+    # Every member needs their own ID since 8 Dec 2026, so a live household of
+    # four takes four spares.
+    assert len(free) >= 40, "keep spare IDs for registering households live"
+
+
+def _demo_people():
+    """(household head's ID, person's ID, relationship) for every seeded person."""
+    out = []
+    for name in ("HOUSEHOLDS", "UNASSIGNED"):
+        literal = _seed_literal(name)
+        rows = ([r for rows in literal.values() for r in rows]
+                if isinstance(literal, dict) else literal)
+        for head_id, _place, spec in rows:
+            for part in spec.split("|"):
+                _n, _sex, _age, rel, pid = part.split(":")
+                out.append((head_id, pid, rel))
+    return out
+
+
+def test_every_demo_member_has_their_own_id_known_to_the_mock():
+    """The seed authenticates each person, as the intake hook does: a member
+    the mock does not know would be left out of their household silently."""
+    known = {i["progres_id"] for i in INDIVIDUALS if i["active"]}
+    people = _demo_people()
+    assert people
+    ids = [pid for _h, pid, _r in people]
+    assert len(ids) == len(set(ids)), "one person in two demo households"
+    for head_id, pid, rel in people:
+        assert pid in known, f"{pid} ({head_id}) is not an active mock ProGres ID"
+        assert (pid == head_id) == (rel == "HEAD"), (
+            f"{head_id}: the head's own ID is the household's, and only the head's")
 
 
 # --------------------------------------------------------------- reset-demo
@@ -121,6 +151,21 @@ def test_reset_covers_every_register_table():
         and hasattr(cls, "__tablename__")
         and cls.__tablename__ not in covered
     )
+    assert not missing, f"reset_demo would leave these tables behind: {missing}"
+
+
+def test_reset_covers_the_assignment_tables():
+    """The enrolments (8 Dec 2026) and the trail are RPCMS's own tables, not
+    registers, so the register check above does not see them. Left behind,
+    an enrolment would outlive its household."""
+    from openg2p_registry_refugee_extension import assignment
+
+    reset = _reset_module()
+    missing = sorted(
+        cls.__tablename__
+        for cls in (assignment.G2PRpcmsProgrammeEnrolment,
+                    assignment.G2PRpcmsAssignment)
+        if cls.__tablename__ not in reset.RPCMS_IMPORT)
     assert not missing, f"reset_demo would leave these tables behind: {missing}"
 
 
@@ -224,23 +269,26 @@ def test_demo_programme_entry_is_complete(programme):
     assert re.fullmatch(r"PRG-\d{4}-\d{3}", programme["code"])
     assert date.fromisoformat(programme["start"]) < date.fromisoformat(programme["end"])
     assert programme["targets"], "a programme with no target area accepts no household"
-    assert programme["partners"], (
-        f"{programme['code']} has no partner, so nothing can be registered under it")
+    # No partner is allowed (8 Dec 2026): households are registered under the
+    # programme and wait for a partner working in their zone.
+    assert isinstance(programme["partners"], list)
 
 
 def test_each_demo_programme_has_its_own_donor():
-    """One AMP record funds one programme. Two programmes seeded with the same
-    donor would still get a record each, but a demo that reads as though one
-    commitment paid for both teaches the wrong model."""
+    """Since 8 Dec 2026 one AMP record may fund several programmes, each with
+    its own share. The demo still names a different donor per programme, so the
+    AMP screen shows two commitments and the seed never has to work out which
+    programme's share an existing record was meant for."""
     donors = [p["donor"] for p in DEMO_PROGRAMMES]
     assert len(set(donors)) == len(donors), f"two demo programmes share a donor: {donors}"
 
 
-def test_one_demo_programme_is_served_by_two_partners():
-    """The assignment screens exist to split a pool of households between
-    partners. A demo in which every programme had exactly one would never show
-    that, so one of them deliberately has two."""
+def test_one_demo_programme_has_two_partners_and_one_has_none():
+    """Since 8 Dec 2026 a household is served by the partner linked to its
+    programme in its zone. The demo shows both ends: a programme with two
+    partners, each in its own zone, and a programme no partner serves yet."""
     assert any(len(p["partners"]) > 1 for p in DEMO_PROGRAMMES)
+    assert any(not p["partners"] for p in DEMO_PROGRAMMES)
 
 
 @pytest.mark.parametrize("programme", DEMO_PROGRAMMES, ids=lambda p: p["code"])
@@ -262,11 +310,10 @@ def test_demo_programme_budget_is_worth_demonstrating(programme):
         "would show nothing remaining")
 
 
-# ------------------------------------- partners work inside their own area
-# 25 Nov 2026: a partner may only be given households inside its operating area
-# (assignment/service.py `_partner_area`). The seed had West Nile Relief
-# Partners registered for Adjumani while serving Bidibidi households in Yumbe -
-# data the rule itself refuses. These keep the demo inside the rule.
+# ------------------------------------- a full address, down to the zone
+# 8 Dec 2026: every partner and every household is recorded down to the zone,
+# and a household is served by the partners linked to its programme who work
+# in that zone (assignment/service.py). These keep the demo inside the rule.
 def _seed_literal(name):
     import ast
 
@@ -286,6 +333,12 @@ def _parents():
     return {code: parent or None for code, parent in rows}
 
 
+def _levels():
+    """code -> level, from the Master Data seed the demo runs on."""
+    seed = (ROOT.parent / "seed" / "master_data.sql").read_text()
+    return dict(re.findall(r"\('([A-Z0-9-]+)',\s*'lvl-(\w+)'", seed))
+
+
 def _inside(code, area, parents):
     while code:
         if code == area:
@@ -299,22 +352,170 @@ def _area(ref):
                 if p.get("partner_ref") == ref)
 
 
-def test_every_seeded_household_is_inside_its_partners_area():
+@pytest.mark.parametrize("partner", PARTNERS, ids=lambda p: p["partner_ref"])
+def test_every_demo_partner_works_in_a_zone(partner):
+    """Including the ones registered live: the operator types what this says."""
+    code = partner["_demo_profile"]["operating_area_code"]
+    assert _levels().get(code) == "zone", f"{partner['partner_ref']} works at {code}"
+    assert partner["_demo_profile"]["operating_area"].count(">") == 3
+
+
+def test_every_demo_household_has_a_full_address():
+    levels = _levels()
+    seeded = [h for spec in _seed_literal("HOUSEHOLDS").values() for h in spec]
+    for progres_id, place, _members in seeded + _seed_literal("UNASSIGNED"):
+        assert levels.get(place) == "zone", f"{progres_id} is recorded at {place}"
+
+
+def test_every_demo_household_is_inside_its_programmes_target_area():
     parents = _parents()
     households = _seed_literal("HOUSEHOLDS")
     for spec in DEMO_PROGRAMMES:
-        partner = spec["partners"][0]            # the partner that registers them
         for progres_id, place, _members in households.get(spec["code"], []):
-            assert _inside(place, _area(partner), parents), (
-                f"{progres_id} at {place} is outside {partner}'s operating area "
-                f"{_area(partner)} - assignment would refuse it")
+            assert any(_inside(place, t, parents) for t in spec["targets"]), (
+                f"{progres_id} at {place} is outside {spec['code']}'s target area")
 
 
-def test_every_unassigned_demo_household_can_go_to_some_ready_partner():
-    """The pool exists to be split between partners. A household no ready
-    partner may take would sit in it for ever, and the demo would look broken."""
+def test_every_linked_demo_partner_works_inside_the_target_area():
+    """PBMS refuses to link one that does not (agency_link.create)."""
     parents = _parents()
-    ready = [p["partner_ref"] for p in PARTNERS if p.get("_demo_seed") == "READY"]
+    for spec in DEMO_PROGRAMMES:
+        for ref in spec["partners"]:
+            assert any(_inside(_area(ref), t, parents) for t in spec["targets"]), (
+                f"{ref} at {_area(ref)} is outside {spec['code']}'s target area")
+
+
+def test_no_two_demo_partners_work_in_one_zone():
+    """One partner per zone, across all programmes (10 Dec 2026). Including the
+    partners an operator registers live: the registry would refuse the second."""
+    zones = {}
+    for partner in PARTNERS:
+        zones.setdefault(partner["_demo_profile"]["operating_area_code"], []).append(
+            partner["partner_ref"])
+    assert {z: refs for z, refs in zones.items() if len(refs) > 1} == {}
+
+
+def test_the_partner_that_left_the_shared_zone_is_moved_by_the_seed():
+    """Before 10 Dec 2026 PRT-812045 shared Bidibidi Zone 1 with PRT-412900. A
+    re-seed moves it where the file now puts it; it must not move it back into
+    a zone another partner holds."""
+    moved = _seed_literal("LEFT_SHARED_ZONE")
+    for ref, old_zone in moved.items():
+        assert _area(ref) != old_zone
+        assert old_zone in {_area(p["partner_ref"]) for p in PARTNERS if p["partner_ref"] != ref}
+
+
+def test_the_demo_shows_served_households_and_a_zone_nobody_serves():
+    """Each household is served by its zone's partner, or by nobody yet. Both
+    are what the Assign households screen has to show, and no seeded household
+    is served by two."""
+    households = _seed_literal("HOUSEHOLDS")
+    served = served_by_none = False
+    for spec in DEMO_PROGRAMMES:
+        zones = [_area(ref) for ref in spec["partners"]]
+        for _pid, place, _members in households.get(spec["code"], []):
+            serving = zones.count(place)
+            assert serving <= 1, f"{_pid} at {place} would have two partners"
+            served |= serving == 1
+            served_by_none |= serving == 0
+    assert served and served_by_none
+
+
+def test_both_partners_of_the_elderly_programme_serve_someone():
+    """PRT-812045 moved to Zone 5, where a PRG-2026-004 household lives, so the
+    elderly programme still shows a partner serving a household."""
+    parents = _parents()
+    zone5 = _area("PRT-812045")
+    also = _seed_literal("ALSO_ENROLLED")["PRG-2026-004"]
+    places = {pid: place for pid, place, _m in _seed_literal("HOUSEHOLDS")["PRG-2026-001"]}
+    assert any(places.get(pid) == zone5 for pid in also)
+    assert _inside(zone5, "UG-WN-YUM-BDB", parents)
+
+
+def test_every_unassigned_demo_household_fits_some_demo_programme():
+    """The pool exists to be assigned. A household inside no programme's target
+    area would sit in it for ever, and the demo would look broken."""
+    parents = _parents()
     for progres_id, place, _members in _seed_literal("UNASSIGNED"):
-        assert any(_inside(place, _area(ref), parents) for ref in ready), (
-            f"{progres_id} at {place} is inside no ready partner's area {ready}")
+        assert any(_inside(place, t, parents)
+                   for spec in DEMO_PROGRAMMES for t in spec["targets"]), (
+            f"{progres_id} at {place} is inside no demo programme's target area")
+
+
+# ------------------------------- several programmes, never one benefit twice
+# 8 Dec 2026: a household may be in several programmes, but never two of the
+# same benefit type whose dates overlap (assignment/service.py benefit_clash).
+def _programme(code):
+    return next(p for p in DEMO_PROGRAMMES if p["code"] == code)
+
+
+def _enrolments():
+    """head ProGres ID -> the programmes the seed puts it in."""
+    out = {}
+    for code, rows in _seed_literal("HOUSEHOLDS").items():
+        for head, _place, _members in rows:
+            out.setdefault(head, []).append(code)
+    for code, heads in _seed_literal("ALSO_ENROLLED").items():
+        for head in heads:
+            out.setdefault(head, []).append(code)
+    return out
+
+
+def _overlap(a, b):
+    return a["start"] <= b["end"] and b["start"] <= a["end"]
+
+
+def test_the_seed_never_gives_a_household_the_same_benefit_twice():
+    for head, codes in _enrolments().items():
+        for i, first in enumerate(codes):
+            for second in codes[i + 1:]:
+                a, b = _programme(first), _programme(second)
+                assert not (a["benefit_type"] == b["benefit_type"] and _overlap(a, b)), (
+                    f"{head} would get {a['benefit_type']} under {first} and {second}")
+
+
+def test_the_demo_has_households_in_several_programmes():
+    assert any(len(codes) >= 2 for codes in _enrolments().values())
+
+
+def test_the_demo_has_a_programme_that_would_give_the_same_benefit_twice():
+    """So the refusal can be shown live: an empty programme of PRG-2026-001's
+    benefit type, whose dates overlap it, and which covers its households."""
+    first = _programme("PRG-2026-001")
+    parents = _parents()
+    rivals = [p for p in DEMO_PROGRAMMES if p["code"] != first["code"]
+              and p["benefit_type"] == first["benefit_type"] and _overlap(p, first)]
+    assert rivals
+    head, place, _ = _seed_literal("HOUSEHOLDS")["PRG-2026-001"][0]
+    assert any(_inside(place, t, parents) for p in rivals for t in p["targets"]), head
+
+
+def test_households_also_enrolled_pass_that_programmes_rule():
+    """School support takes households with a child; the elderly pension,
+    households with a member aged 60+. The seed must not contradict itself."""
+    people = {head: members for rows in _seed_literal("HOUSEHOLDS").values()
+              for head, _place, members in rows}
+    places = {head: place for rows in _seed_literal("HOUSEHOLDS").values()
+              for head, place, _m in rows}
+    parents = _parents()
+    for code, heads in _seed_literal("ALSO_ENROLLED").items():
+        spec = _programme(code)
+        for head in heads:
+            ages = [int(p.split(":")[2]) for p in people[head].split("|")]
+            counts = {"number_of_children": sum(a < 18 for a in ages),
+                      "number_of_elderly_members": sum(a >= 60 for a in ages)}
+            for field, op, value, _note in spec.get("rules", []):
+                assert op == ">=" and counts[field] >= value, (head, code, field)
+            assert any(_inside(places[head], t, parents) for t in spec["targets"])
+
+
+def test_demo_rule_fields_are_ones_pbms_offers():
+    pbms = (ROOT.parent.parent / "rpcms-pbms" / "odoo" / "g2p_refugee_programme"
+            / "models" / "rpcms_db.py")
+    if not pbms.exists():
+        pytest.skip("PBMS addon not mounted here")
+    offered = set(re.findall(r'\("(\w+)", "[^"]+"\)', pbms.read_text().split(
+        "RULE_FIELDS = [", 1)[1].split("]", 1)[0]))
+    for spec in DEMO_PROGRAMMES:
+        for field, *_ in spec.get("rules", []):
+            assert field in offered, (spec["code"], field)

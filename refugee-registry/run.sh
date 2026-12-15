@@ -15,9 +15,11 @@
 #   ./run.sh import ...       bulk household import from a CSV
 #                             (template|fields|upload|columns|list|show|lines|
 #                              auth|submit|discard)
-#   ./run.sh assign ...       assign registered households to a partner, then
-#                             to a programme (overview|partners|locations|pool|
-#                             to-partner|programmes|held|to-programme|history)
+#   ./run.sh assign ...       enrol registered households in programmes (several
+#                             each, never the same benefit twice) or withdraw
+#                             them; the partners follow from their zone
+#                             (overview|partners|locations|programmes|pool|
+#                             enrolled|to-programme|withdraw|history)
 #   ./run.sh ui               build and run the staff UI with the RPCMS screens
 #   ./run.sh esignet          start eSignet + MOCK BIMS + MOCK scanner (biometric
 #                             authentication at distribution) and register PBMS
@@ -111,10 +113,32 @@ SERVICES
   return 1
 }
 
+build_image() {
+  # build_image COMPOSE_FILE SERVICE - build one image, once more if it fails.
+  #
+  # The builds download from PyPI / apt / apk, and one dropped connection used
+  # to end the whole start (`set -e`) after the registry containers had already
+  # been taken down - leaving nothing RPCMS running and, for PBMS, no message
+  # (its build output went to /dev/null). A second attempt reuses every cached
+  # layer, so it only redoes the step that failed. The log is kept and its end
+  # printed if both attempts fail, so the real error is on screen.
+  local file="$1" svc="$2" log
+  log="$(mktemp -t "rpcms-build-$svc.XXXXXX")"
+  for attempt in 1 2; do
+    if docker compose -f "$file" build "$svc" >"$log" 2>&1; then
+      rm -f "$log"; return 0
+    fi
+    [ "$attempt" = 1 ] && echo "    $svc failed to build - retrying once (often a network blip)"
+  done
+  echo "!! $svc did not build. The end of its log ($log):" >&2
+  tail -n 40 "$log" >&2
+  return 1
+}
+
 pbms_up() {
   echo "==> the real OpenG2P PBMS (Odoo :18069, staff API :18070)"
   for svc in pbms-odoo pbms-staff-api pbms-celery-worker; do
-    docker compose -f "$PBMS_COMPOSE" build "$svc" >/dev/null
+    build_image "$PBMS_COMPOSE" "$svc"
   done
   if docker ps -a --format '{{.Names}}' | grep -q '^refugee-pbms-odoo$' \
      && ! docker ps --format '{{.Names}}' | grep -q '^refugee-pbms-odoo$' \
@@ -202,7 +226,17 @@ esignet_up() {
     echo "    the platform is not running: start it first with ./run.sh" >&2; exit 1; }
   echo "    building the mocks image (BIMS and the scanner live in it)"
   docker compose -f "$ESIGNET_COMPOSE" build mock-bims >/dev/null
+  # eSignet's start script unzips its HSM client into the container's own
+  # filesystem. Started a second time (a reboot, a crash, `docker start`), it
+  # finds the files there, unzip stops to ask "replace?", gets no answer, and
+  # the container restarts in a loop (11 Dec 2026). So unless eSignet is
+  # already up, it gets a fresh container. Its data is in the volumes.
+  local esignet_up_now=""
+  [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 4 \
+        http://localhost:18110/.well-known/openid-configuration)" = "200" ] && esignet_up_now=1
   docker compose -f "$ESIGNET_COMPOSE" up -d >/dev/null
+  [ -n "$esignet_up_now" ] || \
+    docker compose -f "$ESIGNET_COMPOSE" up -d --force-recreate --no-deps esignet >/dev/null
   # The platform recreates its network on every start: re-attach the login
   # page (PBMS reaches eSignet through it).
   docker compose -f "$ESIGNET_COMPOSE" up -d --force-recreate --no-deps esignet-ui >/dev/null
@@ -241,9 +275,11 @@ PY
   MOCK scanner        http://127.0.0.1:4501/      choose who is "at the scanner"
   MOCK BIMS           http://localhost:18112/__mock__/log   (why each match passed / failed)
 
-  In PBMS, open an ACTIVE cycle with entitlements: press Authenticate on a
-  household, type its ProGres ID on the eSignet page, Scan and verify, allow
-  sharing the ID, then Record handover. Check it headless: ./run.sh esignet-check
+  In PBMS, open an ACTIVE cycle with entitlements and press Distribution: on a
+  person's row press Verify, type the COLLECTOR's ProGres ID on the eSignet page
+  (the recipient's own, or the adult collecting for a child), Scan and Verify,
+  allow sharing the ID, then Mark distributed (prints the receipt).
+  Check eSignet headless: ./run.sh esignet-check
 URLS
 }
 
@@ -297,7 +333,7 @@ bulk_import() {
 }
 
 assignment() {
-  # Assigning registered households to a partner, then to a programme. Same
+  # Assigning registered households to a programme (partners follow). Same
   # image and network as the import CLI; it reads PBMS as well as the registry,
   # so it needs the PBMS DSN the extension's own default points at.
   docker run --rm --network "$(docker inspect refugee-registry-staff-api \
@@ -451,7 +487,7 @@ start() {
   # image fails. One at a time is slower and always works.
   for svc in staff-api partner-api celery mock-progres; do
     echo "    building $svc"
-    docker compose -f "$HERE/docker-compose.yaml" build "$svc"
+    build_image "$HERE/docker-compose.yaml" "$svc"
   done
   pbms_up
   pbms_addon

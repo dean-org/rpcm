@@ -21,25 +21,38 @@ the platform's own intake service.
 
 There is a second set of screens under `src/app/[locale]/rpcms-assign/` and
 `src/features/rpcms-assign/`, with their own pass-through at
-`src/app/api/rpcms-assign/`. They are not an import: they assign households
-that are already in the register to a partner and then to a programme. Both
-collide with nothing upstream.
+`src/app/api/rpcms-assign/`. They are not an import: one screen assigns households
+that are already in the register to a programme (since 8 Dec 2026 nobody
+assigns a partner - the partners serving a household follow from its zone).
+Both collide with nothing upstream.
 
 ## What is new, and what is patched
 
 Everything under `src/app/[locale]/rpcms-import/`, `src/app/api/rpcms-import/`
 and `src/features/rpcms-import/` is **new** and collides with nothing upstream.
 
-**Three upstream files are replaced**, and they are the only things to re-check
+**Four upstream files are replaced**, and they are the only things to re-check
 when the platform UI is updated. All are copied from registry-platform at
 `1c042e2`, and every RPCMS line in them is marked `RPCMS:`.
 
     src/components/ui/AddNewDropdown.tsx
     src/features/register/hooks/useRegisterIntakeMenuItems.ts
     src/components/layout/Header.tsx          (since 25 Nov 2026)
+    src/app/api/register/get-export-queue-records/route.ts   (since 9 Dec 2026)
+
+`get-export-queue-records/route.ts` fixes the register's **Export → Download**.
+The platform signs each export's download link for MinIO's in-network address
+(`http://minio:9000/...`), which a browser cannot reach, so every download
+failed although the export itself had completed. The replaced route hands the
+browser `/api/rpcms-export-file/<export_id>` instead, and that **new** route
+(`src/app/api/rpcms-export-file/[exportId]/route.ts`) looks the real link up in
+the backend's list of *this user's* exports and streams the file from inside
+the network. The link is never taken from the browser, so the route cannot be
+used to fetch anything else. The rewrite cannot happen in the link itself: the
+signature covers the host.
 
 `Header.tsx` only renders the app's navigation - *Households, Partners, Import,
-Assign ▾, Approvals ▾* - which lives in the **new** file
+Assign, Approvals ▾* - which lives in the **new** file
 `src/components/layout/RpcmsNav.tsx`, so the replaced file differs from upstream
 by an import, one changed class on the logo link and one `<RpcmsNav />`. The
 links sit inside the existing 70px header row: a second row would have meant
