@@ -39,7 +39,7 @@ def inspect(name):
     result = subprocess.run(("docker", "inspect", name), capture_output=True, text=True)
     if result.returncode == 0:
         return json.loads(result.stdout)[0]
-    if "No such" not in result.stderr:
+    if "no such" not in result.stderr.lower():  # Docker 29 prints it lowercase
         result.check_returncode()
     return None
 
