@@ -5,6 +5,7 @@
 -- register_purpose:
 --   REGISTER  a top-level register with its own intake form
 --   TABLE     a child table hanging off a master register
+--   CORE_TABLE  a child table implemented by the Registry platform
 --
 -- NOTE ON functional_id_generation_required
 --   FALSE everywhere. The platform would otherwise queue an allocation against
@@ -76,7 +77,11 @@ INSERT INTO "public"."g2p_register_definitions" (
 -- until OPM and UNHCR settle consent (see models/household_member.py).
 ('0a7c9e21-3b4d-4f60-8e15-2d6b8f9a1c47','HouseholdMember','Household Members',
  'Members of a refugee household, listed by the registering partner. Never copied from ProGres v4.',
- 'b1f0a2c4-5d36-4e71-9a08-2c7e5d1f3a90',30,'FALSE','TABLE',NULL,NULL,NULL,'FALSE','FALSE',0,'FALSE','FALSE','FALSE',730,30)
+ 'b1f0a2c4-5d36-4e71-9a08-2c7e5d1f3a90',30,'FALSE','TABLE',NULL,NULL,NULL,'FALSE','FALSE',0,'FALSE','FALSE','FALSE',730,30),
+
+('c0000000-0000-4000-8000-000000000001','Score','Computation Scores',
+ 'Latest Registry computation scores for a refugee household.',
+ 'b1f0a2c4-5d36-4e71-9a08-2c7e5d1f3a90',70,'FALSE','CORE_TABLE',NULL,NULL,NULL,'FALSE','FALSE',0,'FALSE','FALSE','FALSE',730,30)
 
 ON CONFLICT ("register_id") DO UPDATE SET
   "register_mnemonic" = EXCLUDED."register_mnemonic",

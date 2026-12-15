@@ -37,8 +37,8 @@ def _form_sections():
     out = []
     for tup in gen.SECTIONS:
         register, _sid, _sec_register, mnemonic, _desc, schema, *flags = tup
-        if register != gen.HH or gen.VIEW_ONLY in flags:
-            continue                    # view-only sections are not on the form
+        if register != gen.HH or gen.VIEW_ONLY in flags or gen.RECORD_ONLY in flags:
+            continue
         out.append({"section_mnemonic": mnemonic,
                     "is_list": bool(flags and flags[0] is True),
                     "section_ui_schema": schema})

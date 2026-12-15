@@ -36,10 +36,12 @@ DEFS = (SRC / PKG / "meta_data" / "register-metadata" /
 
 
 def mnemonics() -> list[str]:
-    """Every register_mnemonic declared in the seed SQL."""
+    """The register mnemonics implemented by the RPCMS domain extension."""
     sql = DEFS.read_text()
     # rows look like: ('<uuid>','Mnemonic','Subject','Description',...
-    found = re.findall(r"^\('[0-9a-f-]{36}','([A-Za-z]+)'", sql, re.M)
+    rows = re.split(r"^\('[0-9a-f-]{36}','([A-Za-z]+)'", sql, flags=re.M)
+    found = [mnemonic for mnemonic, row in zip(rows[1::2], rows[2::2])
+             if ",'CORE_TABLE'," not in row]
     assert found, "no register mnemonics found in g2p_register_definitions.sql"
     return found
 
@@ -50,6 +52,7 @@ def test_the_seed_declares_the_registers_we_expect():
         "AssistanceReferral", "SelfRelianceSurvey", "IdRenewalRequest",
         "HouseholdMember",
     }
+    assert "'FALSE','CORE_TABLE'" in DEFS.read_text()
 
 
 @pytest.mark.parametrize("mnemonic", mnemonics())
