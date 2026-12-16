@@ -37,6 +37,9 @@ def test_section_editable_is_left_out():
     false: the server refuses every change request ("section is not editable").
     Absent: read-only fields stay read-only AND records can be edited."""
     for t in gen.SECTIONS:
+        if t[2] == gen.SCORE:
+            assert t[5]["section-editable"] is False
+            continue
         assert "section-editable" not in t[5], t[5]["section-id"]
 
 
@@ -82,7 +85,8 @@ def test_generated_sql_matches_the_generator():
     """The committed SQL is regenerated, not hand-edited."""
     sql = (ROOT / "src/openg2p_registry_refugee_extension/meta_data/register-metadata/"
            "g2p_register_sections.sql").read_text()
-    assert '"section-editable"' not in sql
+    assert sql.count('"section-editable": false') == 1
+    assert '"widget": "scores-display"' in sql
     assert '"widget": "geo-hierarchy"' in sql
 
 
@@ -136,7 +140,7 @@ def test_every_section_lays_out_in_columns_that_line_up():
     widget puts its own at a quarter and three quarters - which is why
     Programme used to sit far right of Region. Every section is now either two
     equal columns, or one column holding a widget that needs the full width."""
-    full_width = {"geo-hierarchy", "table"}
+    full_width = {"geo-hierarchy", "table", "scores-display"}
     for t in gen.SECTIONS:
         panels = t[5]["panels"][0]["panels"]
         widgets = list(_widgets(t[5]))

@@ -12,5 +12,7 @@ INSERT INTO "public"."g2p_register_ui_tab_sections" ("tab_section_id","register_
 ('refugee_household_programme_section_tabsec','b1f0a2c4-5d36-4e71-9a08-2c7e5d1f3a90','refugee_household_main_tab','refugee_household_programme_section',2),
 ('refugee_household_location_section_tabsec','b1f0a2c4-5d36-4e71-9a08-2c7e5d1f3a90','refugee_household_main_tab','refugee_household_location_section',3),
 ('refugee_household_members_section_tabsec','b1f0a2c4-5d36-4e71-9a08-2c7e5d1f3a90','refugee_household_main_tab','refugee_household_members_section',4),
-('refugee_household_composition_section_tabsec','b1f0a2c4-5d36-4e71-9a08-2c7e5d1f3a90','refugee_household_main_tab','refugee_household_composition_section',5)
+('refugee_household_composition_section_tabsec','b1f0a2c4-5d36-4e71-9a08-2c7e5d1f3a90','refugee_household_main_tab','refugee_household_composition_section',5),
+('refugee_household_pmt_section_tabsec','b1f0a2c4-5d36-4e71-9a08-2c7e5d1f3a90','refugee_household_main_tab','refugee_household_pmt_section',6),
+('refugee_household_scores_section_tabsec','b1f0a2c4-5d36-4e71-9a08-2c7e5d1f3a90','refugee_household_main_tab','refugee_household_scores_section',7)
 ON CONFLICT ("tab_section_id") DO UPDATE SET "section_order"=EXCLUDED."section_order";

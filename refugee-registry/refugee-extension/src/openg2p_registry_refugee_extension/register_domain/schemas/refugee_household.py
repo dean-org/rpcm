@@ -30,6 +30,12 @@ class G2PSchemaRefugeeHousehold:
     number_of_male_members: Optional[int] = None
     number_of_elderly_members: Optional[int] = None
 
+    pmt_surveyed_on: Optional[date] = None
+    main_food_source: Optional[str] = None
+    has_income_source: Optional[bool] = None
+    children_in_school: Optional[int] = None
+    savings_group_member: Optional[bool] = None
+
     # Derived from the Master Data geo hierarchy; not authoritative.
     region: Optional[str] = None
     programmes: Optional[str] = None

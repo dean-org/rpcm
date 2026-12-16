@@ -1,0 +1,11 @@
+{
+  "hh_pmt": [
+    {
+      "pmt_surveyed_on": {{ expanded.surveyed_on | default(none) | tojson }},
+      "main_food_source": {{ expanded.main_food_source | default(none) | tojson }},
+      "has_income_source": {{ {"yes": true, "no": false}.get(expanded.has_income_source) | tojson }},
+      "children_in_school": {{ expanded.children_in_school | default(none) | tojson }},
+      "savings_group_member": {{ {"yes": true, "no": false}.get(expanded.savings_group_member) | tojson }}
+    }
+  ]
+}

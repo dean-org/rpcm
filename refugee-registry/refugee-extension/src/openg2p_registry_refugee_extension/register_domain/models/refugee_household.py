@@ -18,7 +18,7 @@ from openg2p_registry_core.models import (
     G2PRegisterHistory,
 )
 from openg2p_registry_core.models.g2p_intake_form import G2PIntakeForm
-from sqlalchemy import Date, Integer, String
+from sqlalchemy import Boolean, Date, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 
@@ -64,6 +64,13 @@ class G2PRefugeeHousehold:
     # the others (8 Dec 2026). What an elderly-support or pension programme
     # asks: "has a member aged 60+" is number_of_elderly_members >= 1.
     number_of_elderly_members: Mapped[int] = mapped_column(Integer, nullable=True)
+
+    # Latest approved survey inputs used by the Registry score worker.
+    pmt_surveyed_on: Mapped[Date] = mapped_column(Date, nullable=True)
+    main_food_source: Mapped[str] = mapped_column(String, nullable=True)
+    has_income_source: Mapped[bool] = mapped_column(Boolean, nullable=True)
+    children_in_school: Mapped[int] = mapped_column(Integer, nullable=True)
+    savings_group_member: Mapped[bool] = mapped_column(Boolean, nullable=True)
 
     # --- where they are ------------------------------------------------------
     # AUTHORITY: `geo_lowest_level_value_id`, inherited from G2PGeo, which
