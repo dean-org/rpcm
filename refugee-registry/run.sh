@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Refugee Registry — run it locally.
 #
-#   ./run.sh                  start everything (platform, registry, real PBMS, mocks)
+#   ./run.sh                  start everything (platform, registry, PBMS, ODK, mocks)
 #   ./run.sh stop             stop everything (data kept)
 #   ./run.sh status           what is running, and the URLs
 #   ./run.sh pbms             start only the real PBMS stack
+#   ./run.sh odk              start or repair ODK and its connector for the running Registry
 #   ./run.sh seed             re-apply the register metadata (forms, sections)
 #   ./run.sh seed-master-data re-apply locations + code lists (idempotent)
 #   ./run.sh demo-seed        load the demo dataset (idempotent, non-destructive)
@@ -426,6 +427,37 @@ seed_admin_user() {
   return 0
 }
 
+seed_awe_callback() {
+  # The platform's reference db-seed job normally creates this row. The local
+  # RPCMS stack skips that job and seeds its own approval policies here.
+  {
+    cat <<'SQL'
+CREATE TEMP TABLE rpcms_callback_config (id text, caller_service text, signing_secret text);
+COPY rpcms_callback_config FROM STDIN WITH (FORMAT csv);
+SQL
+    docker exec refugee-registry-staff-api python3 -c '
+import csv
+import os
+import sys
+
+prefix = "REGISTRY_STAFF_PORTAL_API_AWE_"
+fields = ("CALLBACK_SECRET_ID", "DEFAULT_CALLBACK_URL", "CALLBACK_HMAC_SECRET")
+values = [os.environ.get(prefix + field, "") for field in fields]
+if not all(values):
+    sys.exit("Registry AWE callback configuration is incomplete")
+csv.writer(sys.stdout, quoting=csv.QUOTE_ALL, lineterminator="\n").writerow(values)
+' || return 1
+    cat <<'SQL'
+\.
+INSERT INTO public.callback_secret
+    (id, caller_service, secret_hash, status, rotated_at, created_at, updated_at)
+SELECT id, caller_service, signing_secret, 'active', now(), now(), now()
+FROM rpcms_callback_config
+ON CONFLICT (id) DO NOTHING;
+SQL
+  } | docker exec -i "$PG" psql -U postgres -d awe -q -1 -v ON_ERROR_STOP=1 -f -
+}
+
 seed() {
   echo "==> seeding register metadata"
   # ORDER MATTERS. definitions declare the registers; sections carry the field
@@ -458,6 +490,7 @@ seed() {
       psql_ -d awe -q -v ON_ERROR_STOP=1 -f /tmp/a.sql
     done
     docker exec "$PG" rm -f /tmp/a.sql
+    seed_awe_callback
     psql_ -d awe -tAc "select '    policies: '||string_agg(policy_key, ', ')
                        from approval_policy where created_by='seed'"
   fi
@@ -520,9 +553,14 @@ start() {
     echo "==> the platform's staff UI on port 3000 (./run.sh ui builds the RPCMS one)"
     docker compose -p "$PLATFORM_PROJECT" -f "$GATE" restart staff-ui >/dev/null 2>&1 || true
   fi
+  odk start
   status
   echo
   echo "  Load the demo dataset with:  ./run.sh demo-seed"
+}
+
+odk() {
+  python3 "$HERE/scripts/setup_odk.py" "$1" --postgres "$PG" --redis "$PLATFORM_PROJECT-redis-1"
 }
 
 run_tests() {
@@ -550,7 +588,7 @@ run_tests() {
 
 status() {
   echo
-  docker ps --format '{{.Names}}\t{{.Status}}' | grep -E 'refugee-|func-gate' | sort | sed 's/^/  /' || true
+  docker ps --format '{{.Names}}\t{{.Status}}' | grep -E 'refugee-|func-gate|rpcms-odk|rpcms-native-connector' | sort | sed 's/^/  /' || true
   # WHICH UI is on :3000 is the difference between having the RPCMS import
   # screens and not having them. Say it plainly: when the platform's own UI
   # holds the port, "Import from file" offers nothing and it looks like the
@@ -571,6 +609,8 @@ status() {
   Partner API    http://localhost:18083/docs
   PBMS (Odoo)    http://localhost:18069/web  admin / admin   programmes: PBMS › Programs
   PBMS staff API http://localhost:18070/docs
+  ODK Central    https://localhost:18443
+  ODK Connector http://localhost:8050/docs
   MOCK ProGres   http://localhost:18101/docs
   MOCK URSB      http://localhost:18102/docs
   MOCK NGO Bur.  http://localhost:18103/docs
@@ -591,12 +631,14 @@ MSG
 
 case "${1:-start}" in
   start)  start ;;
-  stop)   docker compose -f "$ESIGNET_COMPOSE" stop 2>/dev/null || true
+  stop)   odk stop
+          docker compose -f "$ESIGNET_COMPOSE" stop 2>/dev/null || true
           docker compose -f "$HERE/docker-compose.yaml" --profile ui stop
           docker compose -f "$PBMS_COMPOSE" stop
           docker compose -p "$PLATFORM_PROJECT" -f "$GATE" stop 2>/dev/null || true
           echo "stopped (data kept)" ;;
   pbms)   pbms_up; pbms_addon ;;
+  odk)    odk start ;;
   seed)   seed; seed_admin_user
           # The staff API caches register metadata (tabs, sections) in-process:
           # without a restart a changed form keeps serving the old one.
@@ -617,5 +659,5 @@ case "${1:-start}" in
   esignet) esignet_up ;;
   esignet-stop) docker compose -f "$ESIGNET_COMPOSE" stop; echo "eSignet stopped (data kept)" ;;
   esignet-check) shift; esignet_check "$@" ;;
-  *) echo "usage: $0 [start|stop|status|pbms|seed|seed-master-data|demo-seed|reset-demo [--yes]|test|ui|import ...|assign ...|esignet|esignet-stop|esignet-check [ID [who-is-at-the-scanner]]]" >&2; exit 1 ;;
+  *) echo "usage: $0 [start|stop|status|pbms|odk|seed|seed-master-data|demo-seed|reset-demo [--yes]|test|ui|import ...|assign ...|esignet|esignet-stop|esignet-check [ID [who-is-at-the-scanner]]]" >&2; exit 1 ;;
 esac

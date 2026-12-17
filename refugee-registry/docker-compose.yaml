@@ -139,7 +139,14 @@ services:
     networks: [platform]
     environment:
       <<: *registry-env
-      CELERY_APP: openg2p_registry_celery_worker.main.celery_app
+      CELERY_APP: openg2p_registry_refugee_extension.ingestion_pipeline.worker.celery_app
+      REGISTRY_CELERY_WORKERS_AWE_ENABLED: "true"
+      REGISTRY_CELERY_WORKERS_AWE_BASE_URL: http://awe:8000
+      REGISTRY_CELERY_WORKERS_AWE_DEFAULT_CALLBACK_URL: http://staff-api:8000/awe/webhooks/decision
+      REGISTRY_CELERY_WORKERS_AWE_CALLBACK_SECRET_ID: func-gate-awe-secret
+      RPCMS_AWE_TOKEN_URL: http://keycloak:8080/realms/staff/protocol/openid-connect/token
+      RPCMS_AWE_CLIENT_ID: registry-staff-portal
+      RPCMS_AWE_CLIENT_SECRET: ${RPCMS_AWE_CLIENT_SECRET:-func-gate-client-secret}
       CELERY_OPTS: worker -Q registry_worker_queue --loglevel=info --concurrency=2
       REGISTRY_CELERY_WORKERS_CELERY_BROKER_URL: redis://redis:6379/0
       REGISTRY_CELERY_WORKERS_CELERY_BACKEND_URL: redis://redis:6379/0
@@ -176,7 +183,7 @@ services:
     networks: [platform]
     environment:
       <<: *registry-env
-      CELERY_APP: openg2p_registry_celery_beat.main.celery_app
+      CELERY_APP: openg2p_registry_refugee_extension.ingestion_pipeline.beat.celery_app
       CELERY_OPTS: worker --beat --loglevel=info --schedule=/tmp/celery-beat-schedule.db
       REGISTRY_CELERY_BEAT_CELERY_BROKER_URL: redis://redis:6379/0
       REGISTRY_CELERY_BEAT_CELERY_BACKEND_URL: redis://redis:6379/0

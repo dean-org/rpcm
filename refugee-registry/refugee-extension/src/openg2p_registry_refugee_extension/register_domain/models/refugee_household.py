@@ -18,7 +18,7 @@ from openg2p_registry_core.models import (
     G2PRegisterHistory,
 )
 from openg2p_registry_core.models.g2p_intake_form import G2PIntakeForm
-from sqlalchemy import Date, Integer, String
+from sqlalchemy import Boolean, Date, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 
@@ -60,6 +60,13 @@ class G2PRefugeeHousehold:
     # Members aged 18 or over (10 Dec 2026). A programme whose aid is for adults
     # gives an amount per adult: PBMS multiplies by this count.
     number_of_adult_members: Mapped[int] = mapped_column(Integer, nullable=True)
+
+    # Latest approved survey inputs used by the Registry score worker.
+    pmt_surveyed_on: Mapped[Date] = mapped_column(Date, nullable=True)
+    main_food_source: Mapped[str] = mapped_column(String, nullable=True)
+    has_income_source: Mapped[bool] = mapped_column(Boolean, nullable=True)
+    children_in_school: Mapped[int] = mapped_column(Integer, nullable=True)
+    savings_group_member: Mapped[bool] = mapped_column(Boolean, nullable=True)
 
     # --- where they are ------------------------------------------------------
     # AUTHORITY: `geo_lowest_level_value_id`, inherited from G2PGeo, which

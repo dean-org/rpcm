@@ -59,6 +59,14 @@ Assistance ledger  <--  shared by ALL partners
 | `scripts/` | `bump-rp-version.sh` (moves the platform pin everywhere at once), `generate_register_metadata.py` |
 | `test/` | Guard that the platform pin is identical in every Dockerfile and the chart |
 
+## Local ODK and PMT demo
+
+After the repository's one-time `./setup.sh`, run `./run.sh` from this
+directory to start Registry, PBMS, ODK Central and the official OpenG2P Registry
+Connector. The command prints the PMT survey URL and the local ODK login file.
+See the [ODK and PMT demo guide](poc/pmt/README.md) for the steps to submit,
+approve and score a test survey.
+
 ## The flow, end to end
 
 ```

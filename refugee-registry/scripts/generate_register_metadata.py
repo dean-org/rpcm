@@ -29,6 +29,7 @@ OUT = pathlib.Path(__file__).resolve().parents[1] / (
 NGO = "c2a1b3d5-6e47-4f82-8b19-3d8f6e2a4b01"
 HH = "b1f0a2c4-5d36-4e71-9a08-2c7e5d1f3a90"
 MEMBER = "0a7c9e21-3b4d-4f60-8e15-2d6b8f9a1c47"
+SCORE = "c0000000-0000-4000-8000-000000000001"
 
 
 def w(widget, wid, label, register, *, required=False, options=None,
@@ -266,6 +267,7 @@ MOU = [("DRAFT", "Draft"), ("AWAITING_SIGNATURES", "Awaiting signatures"),
 # (widget-data-helptext is in the platform's schema but NO widget draws it -
 # checked in ui-widgets - so the form has nowhere to say "counted for you".)
 VIEW_ONLY = "view_only"
+RECORD_ONLY = "record_only"
 
 SECTIONS = [
     # ------------------------------- NGO Partner (steps 2 to 4) -------------
@@ -393,6 +395,36 @@ SECTIONS = [
               w("number", "number_of_adult_members", "Adults (18+)", HH,
                 readonly=True)]),
      False, VIEW_ONLY),
+    (HH, "refugee_household_pmt_section", HH, "hh_pmt",
+     "Latest approved household survey answers used for PMT.",
+     section("refugee_household_pmt_section", "PMT Survey Inputs",
+             [w("date", "pmt_surveyed_on", "Survey date", HH, required=True),
+              w("select", "main_food_source", "Main food source", HH, required=True,
+                options=[("ASSISTANCE_ONLY", "Assistance only"),
+                         ("OWN_PRODUCTION_PLUS_ASSISTANCE", "Own production plus assistance"),
+                         ("MARKET_INCOME", "Market purchases from income")]),
+              w("select", "has_income_source", "Has an income source", HH,
+                options=YES_NO, required=True)],
+             [w("number", "children_in_school", "Children in school", HH, required=True,
+                validation={"min": 0, "max": 20, "integer": True}),
+              w("select", "savings_group_member", "Savings-group member", HH,
+                options=YES_NO, required=True)]),
+     False, RECORD_ONLY),
+    (HH, "refugee_household_scores_section", SCORE, "hh_scores",
+     "Latest Registry computation scores for the household.",
+     {
+         **section("refugee_household_scores_section", "Computation Scores", [{
+             "widget": "scores-display",
+             "widget-type": "group",
+             "widget-id": "record-scores",
+             "widget-label": "Computation Scores",
+             "widget-readonly": True,
+             "widget-data-path": f"{SCORE}.records",
+         }]),
+         "section-editable": False,
+         "section-hide-edit-button": True,
+     },
+     True, VIEW_ONLY),
 ]
 
 # PAUSED - kept in full, emitted nowhere.
@@ -710,7 +742,7 @@ def main():
     for reg, sid, sreg, mnem, desc, schema, *flags in SECTIONS:
         is_list = bool(flags and flags[0])
         rows.append("(" + ",".join([
-            q(reg), q(sid), q(sreg), q(False), q(mnem), q(desc), q(False), "0",
+            q(reg), q(sid), q(sreg), q(sreg == SCORE), q(mnem), q(desc), q(False), "0",
             q(is_list), "10", q(json.dumps(schema)), q(False), q(False), q(False), q(False)]) + ")")
     retired = ",".join(q(x) for x in RETIRED_SECTIONS)
     (OUT / "g2p_register_sections.sql").write_text(
@@ -730,6 +762,7 @@ def main():
           '"section_description"=EXCLUDED."section_description",'
           '"section_mnemonic"=EXCLUDED."section_mnemonic",'
           '"section_register_id"=EXCLUDED."section_register_id",'
+          '"is_core_section"=EXCLUDED."is_core_section",'
           '"is_list"=EXCLUDED."is_list";\n')
 
     # --- search / filter schemas ---
@@ -782,12 +815,13 @@ def main():
           '"tab_order") VALUES\n' + ",\n".join(ftabs)
         + '\nON CONFLICT ("tab_id") DO UPDATE SET "tab_label"=EXCLUDED."tab_label";\n')
 
-    # VIEW_ONLY sections are deleted from the form, not merely left out: the
-    # seed is an upsert, so a row written by an earlier version would linger.
-    view_only = [sid for _, sid, *rest in SECTIONS if VIEW_ONLY in rest]
+    # Delete record-only sections from forms because the seed upserts rows.
+    record_only = {
+        sid for _, sid, *rest in SECTIONS if VIEW_ONLY in rest or RECORD_ONLY in rest
+    }
     fsec, forder = [], {}
     for reg, sid, *rest in SECTIONS:
-        if VIEW_ONLY in rest:
+        if sid in record_only:
             continue
         fid = next(f for r, f, _, _ in FORMS if r == reg)
         tab = fid + "_tab"
@@ -796,7 +830,7 @@ def main():
     (OUT / "g2p_intake_form_ui_tab_sections.sql").write_text(
         header("RPCMS intake form UI tab sections", "Which sections appear on the intake form.")
         + (f'DELETE FROM "public"."g2p_intake_form_ui_tab_sections" WHERE "section_id" IN '
-           f'({",".join(q(s) for s in view_only)});\n\n' if view_only else "")
+           f'({",".join(q(s) for s in sorted(record_only))});\n\n' if record_only else "")
         + 'INSERT INTO "public"."g2p_intake_form_ui_tab_sections" ("tab_section_id","tab_id",'
           '"section_id","section_order") VALUES\n' + ",\n".join(fsec)
         + '\nON CONFLICT ("tab_section_id") DO UPDATE SET "section_order"=EXCLUDED."section_order";\n')
