@@ -1,22 +1,27 @@
 # MOSIP eSignet 1.8.0 for biometric authentication at distribution.
 #
 #   ./run.sh esignet         start it and register PBMS as an eSignet client
+#   ./run.sh scanner         the MOCK scanner, in a terminal of its own: at every
+#                            capture it asks there who is at the scanner
 #   ./run.sh esignet-stop    stop it (data kept)
 #
 #   eSignet login page   http://localhost:18110        (the browser is sent here)
-#   MOCK scanner         http://127.0.0.1:4501/        choose who is "at the scanner"
 #   MOCK BIMS            http://localhost:18112/docs   match log: /__mock__/log
 #
 # THE CHAIN
 #   PBMS (Odoo) --OIDC--> eSignet --esignet-mock-plugin--> MOCK BIMS
-#                            ^
-#   officer's browser: eSignet's page <--SBI 0.9.5--> MOCK scanner (127.0.0.1:4501)
+#                            ^                                ^ certificate,
+#   officer's browser: eSignet's page <--SBI 0.9.5--> MOCK scanner  per capture
+#                                       (MOSIP MockMDS, 127.0.0.1:4501)
 #
-# eSignet and its login page are the REAL MOSIP images, unmodified. Only the
-# identity system behind them (BIMS) and the scanner are mocks. eSignet's own
-# mock plugin is pointed at our BIMS by MOSIP_ESIGNET_MOCK_DOMAIN_URL: a real
-# deployment replaces that plugin and URL with UNHCR's, and nothing in PBMS
-# changes. All biometric data is FICTIONAL (mocks/data/bims_biometrics.json).
+# eSignet and its login page are the REAL MOSIP images, unmodified. The
+# scanner is MOSIP's own MockMDS with three small patches (mocks/mock-mds/
+# README.md); it signs each capture with its device key and encrypts it for
+# BIMS, as a certified scanner does. Only BIMS, the identity system behind
+# eSignet, is ours. eSignet's own mock plugin is pointed at it by
+# MOSIP_ESIGNET_MOCK_DOMAIN_URL: a real deployment replaces that plugin and URL
+# with UNHCR's, and nothing in PBMS changes. All biometrics are SYNTHETIC, drawn
+# from the fictional ProGres IDs (mocks/refugee_mocks/biometric_samples.py).
 #
 # WHY A SEPARATE PROJECT: about 1 GB of memory that only the distribution step
 # needs, so `./run.sh` does not start it. PBMS works without it; only the
@@ -66,22 +71,34 @@ services:
     container_name: refugee-mock-bims
     restart: unless-stopped
     networks: [esignet]
-    environment: {MOCK_SERVICE: bims}
+    environment:
+      MOCK_SERVICE: bims
     ports: ["18112:8000"]
 
-  # The "scanner" the officer's browser talks to. It must be on 127.0.0.1:4501:
-  # eSignet's page looks for a device on the officer's own machine.
-  mock-sbi:
-    image: refugee-mocks:local
-    container_name: refugee-mock-sbi
-    restart: unless-stopped
+  # The "scanner" the officer's browser talks to: MOSIP MockMDS (Java), SBI
+  # 0.9.5, Auth devices for finger, face and iris. It must be on 127.0.0.1:4501:
+  # eSignet's page looks for a device on the officer's own machine. Before each
+  # capture it fetches BIMS's certificate (mocks/mock-mds/application.properties)
+  # and encrypts the capture with it. Built from source, with one synthetic
+  # profile per fictional ProGres individual (mocks/mock-mds/Dockerfile).
+  # NOT started by `up` (profile "scanner"): ./run.sh scanner runs it in the
+  # foreground of a terminal, where it asks who is at the scanner at every
+  # capture; ./run.sh esignet-check runs a private one that asks nothing.
+  mock-mds:
+    image: refugee-mock-mds:local
+    build: {context: ./mocks, dockerfile: mock-mds/Dockerfile}
+    profiles: [scanner]
+    container_name: refugee-mock-mds
     networks: [esignet]
-    environment: {MOCK_SERVICE: sbi, SBI_PORT: "4501"}
-    # h11, not the default httptools parser: httptools rejects the SBI verbs
-    # (MOSIPDISC, MOSIPDINFO, CAPTURE) as "Invalid HTTP request" before the app
-    # ever sees them.
-    command: ["uvicorn", "refugee_mocks.main:app", "--host", "0.0.0.0", "--port", "8000", "--http", "h11"]
-    ports: ["127.0.0.1:4501:8000"]
+    depends_on: [mock-bims]
+    ports: ["127.0.0.1:4501:4501"]
+    # A real device discovery: a bare TCP probe makes MockMDS log a stack trace.
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf -X MOSIPDISC -d '{\"type\":\"Biometric Device\"}' http://127.0.0.1:4501/device | grep -q deviceId"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
 
   esignet:
     image: mosipid/esignet-with-plugins:1.8.0

@@ -3540,3 +3540,145 @@ tests, 0 failed. Live addon upgraded with `./run.sh pbms`.
 
 **Not changed:** programme administrators can still `create` a line through the
 API (they have full rights on the model, as on the rest of PBMS).
+
+## 2026-12-16 — The mock scanner is now MOSIP MockMDS
+
+**Changed:** our own mock scanner (`mocks/refugee_mocks/sbi.py`) is replaced
+by MOSIP's MockMDS 1.2.0.1-B3 (SBI 0.9.5, MPL-2.0), vendored in
+`refugee-registry/mocks/mock-mds/` and built from source. It encrypts each
+capture for the BIMS certificate and signs it, like a real device, so the
+mock BIMS now verifies the signature, decrypts the capture and compares the
+biometric record.
+
+- Synthetic biometrics: `mocks/refugee_mocks/biometric_samples.py` makes a
+  finger, face and iris record (ISO/IEC 19794-4/-5/-6:2011, PNG inside) for
+  each ProGres ID, deterministically from the ID. The image build writes one
+  MockMDS profile per person and checks every record with MOSIP's
+  `biometrics-util` decoders. The BIMS makes the expected record for the typed
+  ID and compares bytes. Every picture is marked as a synthetic mock.
+- Who is at the scanner: `http://localhost:18112/__mock__/scanner` (the BIMS
+  switches the MockMDS profile). Port 4501 no longer has a page.
+- MockMDS needed three changes to work with eSignet's login page (oidc-ui
+  1.8.0): accept `bioSubType: null` for a face; accept `_` in the transaction
+  ID (eSignet's IDs are base64url); device certification `L1` (the page hides
+  L0 devices). Each one is marked `RPCMS PATCH` and listed in its README.
+- Left out of the vendored copy: prebuilt jars, the Windows DLLs, MOSIP's
+  sample packets and the stream images (one was a photograph of a real
+  person).
+- Removed: `sbi.py`, `mocks/data/bims_biometrics.json`,
+  `scripts/make_mock_biometrics.py`. After adding ProGres IDs, `./run.sh
+  esignet` rebuilds the scanner with them.
+- `./run.sh esignet-check` takes `MODALITY=Finger|Face|Iris`.
+
+**Verified:** `test_biometric_mocks.py` rewritten (31 tests); registry tests
+414 passed, 7 skipped. Through the real eSignet: `esignet-check` passed for
+finger, face and iris, and failed as expected for someone else at the scanner
+("no match"), an unknown person and an inactive ProGres record. In a browser,
+eSignet's login page found `MOSIP-SINGLE01`, and Scan and Verify reached the
+consent page (the PBMS callback was not running). The image is 462 MB.
+
+## 2026-12-17 — The scanner asks who is at it, in its own terminal
+
+**Changed:** choosing who is "at the scanner" from a list of every ProGres ID
+on a BIMS web page (`/__mock__/scanner`) is gone. The scanner now runs in a
+terminal of its own, `./run.sh scanner`, and at every **Scan and Verify** it
+asks there for the ProGres ID of the person at the scanner, like putting a
+finger on a device. Enter alone is someone nobody enrolled; no answer within
+~26 s (eSignet waits 30 s) is a capture timeout and the officer scans again.
+
+- MockMDS **patch 3** (`mocks/mock-mds/src/.../rpcms/ScannerConsole.java`,
+  called from `TestMockSBI.main` and the Auth capture): asks only when it has a
+  terminal; MockMDS's log then goes to `/tmp/mock-mds.log` in the container.
+  Without a terminal, or with `RPCMS_SCANNER_ASK=0`, it behaves as before (the
+  profile set with `POST /admin/profile`).
+- Compose: `mock-mds` is in the profile `scanner`, so `./run.sh esignet` builds
+  it but does not start it (and removes a background one left from before).
+- `./run.sh esignet-check` starts a private scanner that asks nothing
+  (`rpcmstest-scanner-check`, no host port), sets who is at it through
+  MockMDS's admin API, and removes it; it works while `./run.sh scanner` runs.
+- BIMS: the scanner page, `/__mock__/presenting` and `MOCK_MDS_URL` removed.
+
+**Verified:** registry tests passed (two scanner-page tests replaced by two
+for the new behaviour). `./run.sh scanner` driven in a pseudo-terminal against
+the real eSignet: finger with the right person OK; face with someone else and
+iris with Enter refused (`auth_failed`); a typo is asked again and the right ID
+then succeeds; no answer gives error 801 after 26 s; typing with no scan
+pending only prints a hint; Ctrl+C removes the container. `esignet-check`
+passed while the scanner terminal was running. In a browser on eSignet's real
+login page: the wrong person typed in the terminal gave *Biometric
+authentication failed*; the right one went through to the PBMS callback (BIMS
+log: `UGA-00431145 YES match`).
+
+## 2026-12-17 — reset-demo restarts household numbering
+
+**Found (user):** after `./run.sh reset-demo --yes` and a CSV upload, the first
+household was `HH-2026-000045`, not `HH-2026-000001`. The reset emptied every
+household table but not the Postgres sequence the IDs come from
+(`rpcms_household_number_seq`); PBMS's AMP counter was already reset.
+
+**Fixed:** `scripts/reset_demo.py` resets the sequence after the registry wipe,
+so the next household is `HH-<year>-000001`. If a household somehow survived,
+numbering continues after the highest number still in use, so IDs stay unique.
+The dry run shows the line ("next would be …; starts again at …000001").
+Test: `test_reset_restarts_the_household_numbering_the_intake_hook_uses`.
+
+**Verified:** registry tests 415 passed, 7 skipped. On a throwaway Postgres: the
+counter at 44 with no households left gives 1; with `HH-2026-000007` left it
+gives 8; with no sequence yet it does nothing. Dry run on the live stack shows
+"next would be HH-<year>-000051; starts again at HH-<year>-000001" (nothing
+changed).
+
+## 2026-12-17 — Audit: change requests now do what intake does
+
+Whole-flow audit after the reset-numbering bug. Everything below is in the
+registry extension; PBMS and the eSignet addon needed no change.
+
+**Fixed**
+
+1. **Member changes never recounted the household (money).** A change request
+   adding, removing or re-aging a member left `household_size` and
+   `number_of_children/adults/elderly/female/male` as they were. PBMS multiplies
+   per-person entitlements by those counts, while distribution splits the amount
+   over the members actually listed, so three children's amount could be split
+   between two. `G2PRegisterDomainServiceHouseholdMember.post_approve` now
+   recounts (and takes the head's ProGres ID and answer onto the household).
+   A change that would remove every member is refused.
+2. **Members added or re-identified by change request were never checked.**
+   No ProGres authentication, no check against other households. `pre_approve`
+   now refuses an ID registered elsewhere or on an open submission, asks ProGres
+   (refusing NO or unreachable, as intake does) and stamps the answer on the row.
+   Client values for the answer and `household_progres_id` are dropped.
+3. **A household or partner that moved kept its old region...zone.** The cache
+   columns were only derived at intake. Partners' stale `operating_zones` kept
+   holding the zone they left (one partner per zone) and PBMS read it to decide
+   who serves whom. Both registers now re-derive on approval, and a change
+   request can no longer type those columns, the household reference or the
+   head's ProGres ID.
+4. **Approved submissions held their IDs for ever.** The "already on a
+   submission" check counted every APPROVED submission, and intake rows stay
+   after ingestion, so a person removed from one household could never be
+   registered again (intake and CSV import). Now only PENDING, or APPROVED but
+   not yet ingested (`SUBMISSION_STILL_OPEN`).
+5. **URSB / NGO Bureau unreachable meant REJECTED for good.** The partner was
+   saved NON_COMPLIANT and approval then rejected it. Now nothing is saved and the
+   clerk is told to try again, as for ProGres.
+6. **`PRT-<last 6 URSB digits>` could clash** for two URSB numbers ending alike
+   (SYS-ERR at approval). The reference grows by a digit until it is free;
+   existing references are unchanged.
+
+Tests: `refugee-extension/tests/test_change_request_hooks.py` (15). Registry
+suite 430 passed, 7 skipped. The new SQL was run read-only against the live
+registry schema.
+
+**Not changed (ODK, reported only):** see the audit notes given in chat.
+
+**Also (run.sh):** `./run.sh start` stopped printing the port list after the
+merge from main. `odk start` runs just before `status`, and under `set -e` a
+failing ODK step ended the script there. ODK is now non-fatal: the ports always
+print, followed by a note to retry with `./run.sh odk`.
+
+**Also (ODK setup, with the user's go-ahead):** the first `./run.sh odk` after a
+stop failed with `POST /v1/sessions returned HTTP 502`. `setup_odk.py` waited
+for Central's home page, which nginx serves at once, not for the API behind it,
+which is still checking its database. It now waits for `/v1/users/current`
+(401 = API up). Checked against the running Central.

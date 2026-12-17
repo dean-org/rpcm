@@ -65,22 +65,28 @@ nothing.
  PBMS (Odoo :18069)                             eSignet 1.8.0 (REAL, unmodified)
  ┌──────────────────────────────┐  authorize   ┌────────────────────────────────┐
  │ g2p_refugee_programme        │ ───────────▶ │ oidc-ui :18110  (login page)   │
- │   entitlement = mixin user   │              │   └─SBI─▶ MOCK scanner         │
- │ g2p_beneficiary_authentication│ ◀── code ── │           127.0.0.1:4501       │
- │   provider · log · callback  │  token/userinfo (server to server)            │
- │   verify PS256, bind ID      │ ───────────▶ │ esignet :8088                  │
- └──────────────────────────────┘              │   esignet-mock-plugin 1.4.0    │
+ │   entitlement = mixin user   │              │   └─SBI─▶ MOCK scanner (MOSIP  │
+ │ g2p_beneficiary_authentication│ ◀── code ── │   MockMDS) 127.0.0.1:4501 ─┐   │
+ │   provider · log · callback  │  token/userinfo (server to server)       │   │
+ │   verify PS256, bind ID      │ ───────────▶ │ esignet :8088             cert│
+ └──────────────────────────────┘              │   esignet-mock-plugin 1.4.0 │  │
                                                │     └─REST─▶ MOCK BIMS (:18112)│
                                                └────────────────────────────────┘
 ```
+
+The scanner fetches BIMS's certificate before every capture and encrypts the
+capture with it, as a certified scanner does; it also signs it with its device
+key. eSignet and the browser carry only ciphertext. BIMS checks the device
+signature, decrypts, and matches.
 
 | Piece | Where | Real or mock |
 |---|---|---|
 | eSignet service + login page | `mosipid/esignet-with-plugins:1.8.0`, `mosipid/oidc-ui:1.8.0`, in `refugee-registry/docker-compose.esignet.yaml` | **REAL** |
 | eSignet's authenticator plugin | `esignet-mock-plugin.jar` (inside that image) | real MOSIP code, pointed at our BIMS |
 | Identity system (biometric match) | `refugee-registry/mocks/refugee_mocks/bims.py` (`MOCK_SERVICE=bims`) | **MOCK** UNHCR BIMS |
-| Biometric device service (SBI 0.9.5) | `refugee-registry/mocks/refugee_mocks/sbi.py` (`MOCK_SERVICE=sbi`) | **MOCK** scanner |
-| Biometric enrolments | `refugee-registry/mocks/data/bims_biometrics.json`, written by `scripts/make_mock_biometrics.py` | **FICTIONAL** |
+| Biometric device service (SBI 0.9.5) | MOSIP **MockMDS** 1.2.0.1-B3, built from source with three small patches: `refugee-registry/mocks/mock-mds/` (see its `README.md`) | **MOCK** scanner (MOSIP's own) |
+| Biometrics (finger, face, iris) | drawn from each fictional ProGres ID by `refugee-registry/mocks/refugee_mocks/biometric_samples.py`: ISO 19794-4/5/6 records around a synthetic picture. The scanner image and BIMS each draw them; nothing is stored | **SYNTHETIC** |
+| Who is at the scanner | the scanner's own terminal (`./run.sh scanner`): at every capture it asks for the ProGres ID of the person at the scanner and sends that person's synthetic record | demo control |
 | OIDC client, log, callback, mixin | `rpcms-pbms/odoo/g2p_beneficiary_authentication/` | ours, generic |
 | Who receives it, distribution lines, receipt | `rpcms-pbms/odoo/g2p_refugee_programme/` (`models/distribution.py`, `views/distribution_view.xml`, `report/distribution_receipt.xml`) | ours, RPCMS |
 
@@ -149,10 +155,15 @@ reference.
 ```bash
 cd refugee-registry
 ./run.sh                # the usual stack (eSignet is NOT part of it)
-./run.sh esignet        # eSignet + MOCK BIMS + MOCK scanner, ~1 GB RAM;
-                        # registers PBMS as an eSignet client
+./run.sh esignet        # eSignet + MOCK BIMS, ~1.3 GB RAM with the scanner;
+                        # registers PBMS as an eSignet client. The first run
+                        # builds the scanner from source (~2 min, Maven Central)
+./run.sh scanner        # the MOCK scanner, in a terminal of its own (foreground;
+                        # Ctrl+C stops it). It asks who is at the scanner.
 ./run.sh esignet-check  # one biometric login through the real eSignet, no browser
+                        # (uses a private scanner that asks nothing)
 ./run.sh esignet-check UGA-00423318 UGA-00431145   # wrong person: must fail
+MODALITY=Face ./run.sh esignet-check               # Finger (default), Face or Iris
 ./run.sh esignet-stop
 ```
 
@@ -164,26 +175,39 @@ re-registers the client (update, not duplicate).
 | Port | What |
 |---|---|
 | 18110 | eSignet login page and API (the issuer) |
-| 127.0.0.1:4501 | MOCK scanner. Open `/` to choose **who is at the scanner** |
+| 127.0.0.1:4501 | MOCK scanner (MockMDS), while `./run.sh scanner` runs. No page of its own; only the officer's own machine can reach it |
 | 18112 | MOCK BIMS. `/__mock__/log` says why each match passed or failed |
 
 ### Demo (3 minutes, after step 9)
 
-1. Open the scanner page **http://127.0.0.1:4501/** in a second tab.
+1. Start the scanner in a terminal of its own, next to the browser:
+   `./run.sh scanner`. It says it is waiting for eSignet's login page.
 2. PBMS → the programme → *Cycles & entitlements* → the active cycle →
    **Distribution**. Pick a row; note the ProGres ID of the person who
    collects (the recipient, or *Collected by* for a child).
-3. On the scanner page, put that ProGres ID "at the scanner".
-4. **Verify** → on eSignet type the same ProGres ID in *UIN/VID* → **Scan and
-   Verify** → **Allow**. You are back on the row: **Verified**.
+3. **Verify** → on eSignet the device list shows the scanner (`MOSIP-SINGLE01`
+   is the fingerprint; the face and iris devices are in the same list) → type
+   that ProGres ID in *UIN/VID* → **Scan and Verify**. The page says *Finger
+   capture initiated* and waits.
+4. The scanner's terminal asks:
+   `>> eSignet asks for a FINGERPRINT scan. Who is at the scanner? ProGres ID
+   (Enter = someone not enrolled), 26 s:`. Type the same ProGres ID and press
+   Enter: that is the person putting their finger on the scanner. eSignet
+   continues → **Allow** if asked. You are back on the row: **Verified**.
 5. **Mark distributed** → the receipt opens; the row is **Distributed**.
-6. To show a refusal, put a *different* person at the scanner and try again.
-   eSignet says *Biometric authentication failed*. Or type and scan someone
-   else's ID: eSignet accepts, and PBMS refuses ("Authenticated as …, but this
-   is …'s entitlement").
+6. To show a refusal, press Verify on another row and, in the scanner's
+   terminal, type a *different* person's ID (or press Enter for someone not
+   enrolled). eSignet says *Biometric authentication failed*. Or type and scan
+   someone else's ID in both places: eSignet accepts, and PBMS refuses
+   ("Authenticated as …, but this is …'s entitlement").
 
-Every ID in `progres_individuals.json` is enrolled, including the demo-seed
-households. `UGA-00402277` (inactive in ProGres) always fails.
+Every ID in `progres_individuals.json` is enrolled (finger, face and iris),
+including the demo-seed households. `UGA-00402277` (inactive in ProGres) always
+fails. Enter alone is MockMDS's *Default* profile, enrolled nowhere; an ID the
+scanner has no profile for is treated the same way (the terminal says so).
+**Answer within about 26 seconds**: eSignet's page waits 30 s for a scan. No
+answer is a capture timeout; the page shows an error and the officer presses
+Scan and Verify again.
 
 ## Traps
 
@@ -195,11 +219,32 @@ households. `UGA-00402277` (inactive in ProGres) always fails.
   recreates the container unless eSignet is already answering. By hand:
   `docker compose -f docker-compose.esignet.yaml up -d --force-recreate --no-deps esignet`.
   The data is in the volumes, so nothing is lost.
-* **The scanner needs `uvicorn --http h11`.** The default parser (httptools)
-  answers "Invalid HTTP request" to MOSIPDISC / MOSIPDINFO / CAPTURE before the
-  app sees them. The compose file sets it.
-* **CORS must name the SBI verbs.** Starlette expands `allow_methods=["*"]` to
-  the standard verbs only, and the browser then refuses CAPTURE.
+* **eSignet's page only lists devices certified `L1`**, purpose *Auth*, status
+  *Ready*. MOSIP ships MockMDS's devices as `L0`, which the page silently
+  drops ("Device Not Found"); ours are set to `L1` in
+  `mocks/mock-mds/Biometric Devices/*/Device*.json`.
+* **MockMDS as MOSIP ships it fails with eSignet** in two ways, both patched
+  (`grep -rn "RPCMS PATCH" mocks/mock-mds/src`): every face capture (eSignet
+  sends `bioSubType: null`, error 122), and about half of all captures
+  (eSignet's transaction IDs are base64url and may contain `_`, error 112).
+* **MockMDS downloads the encryption certificate per capture** from
+  `mosip.auth.server.url` / `mosip.ida.server.url`. MOSIP's default is a
+  public MOSIP test server; ours is the mock BIMS. The capture fails ("IDA
+  Biometric encryption Certificate not found") if BIMS is down.
+* **The biometrics must be drawn identically everywhere.** BIMS and the
+  scanner image draw them separately, so `biometric_samples.py` uses integers,
+  SHA-256 and uncompressed zlib only. Change it and rebuild both images
+  (`./run.sh esignet` does); a test pins the expected hashes.
+* **A bare TCP probe of MockMDS logs a stack trace**, so its healthcheck sends
+  a real device discovery.
+* **The scanner is not started by `./run.sh esignet`.** It is in the compose
+  profile `scanner` and runs only in the foreground (`./run.sh scanner`, which
+  refuses to start without a terminal). Without a terminal, or with
+  `RPCMS_SCANNER_ASK=0`, it asks nothing and uses the profile set with
+  MockMDS's `POST /admin/profile`; `./run.sh esignet-check` starts such a
+  private scanner (`rpcmstest-scanner-check`, no host port) and removes it.
+  In the terminal, MockMDS's own log is in `/tmp/mock-mds.log` inside the
+  container.
 * **eSignet's CSRF token is the masked one from the body** of
   `GET /v1/esignet/csrf/token`, not the cookie value (Spring Security 6).
 * **eSignet signs with PS256**, not RS256.
@@ -224,8 +269,11 @@ households. `UGA-00402277` (inactive in ProGres) always fails.
   call, since PBMS only reads the registry today. Decide before building it.
 * **Real BIMS.** Needs UNHCR's agreement and an API (see the eSignet
   feasibility notes in `docs/WORKLOG.md`, 3 Dec 2026): who runs eSignet, which
-  modalities, real SBI-certified devices, encryption of captures with BIMS's
-  certificate.
+  modalities, real SBI-certified devices and their device registry. (Capture
+  encryption under the identity system's certificate is already exercised
+  with MockMDS; device certificates are not checked against a registry.)
+* **Matching is exact.** MockMDS sends a profile's file as it is, so the mock
+  BIMS compares bytes. A real matcher scores two different captures.
 * **Proxy collection** (someone collecting for the household), **offline
   distribution points**, and what happens to uncollected entitlements when a
   cycle closes: not designed.

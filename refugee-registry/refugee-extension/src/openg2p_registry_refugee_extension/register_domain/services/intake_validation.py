@@ -58,6 +58,7 @@ from ..models.enums import (
     MoUStatusEnum,
     ValidationStatusEnum,
 )
+from .domain_services import SUBMISSION_STILL_OPEN
 from .geo_derivation import GeoDerivationService
 
 _logger = logging.getLogger("refugee-intake-validation")
@@ -137,7 +138,7 @@ async def _already_used(register_table: str, intake_table: str, column: str,
             "from g2p_intake_form_submissions s "
             f"join {intake_table} f on f.submission_id = s.submission_id "  # noqa: S608
             f"where f.{column} = :v and s.submission_id::text <> :sid "
-            "  and s.approval_status in ('PENDING', 'APPROVED') "
+            f"  and {SUBMISSION_STILL_OPEN} "
             "order by s.draft_status desc limit 1"),
             {"v": value, "sid": str(submission_id or "")})).first()
         if pending:
@@ -150,6 +151,40 @@ async def _already_used(register_table: str, intake_table: str, column: str,
             raise G2PRegistryException(
                 code=G2PRegistryErrorCodes.REQUEST_VALIDATION_ERROR.value[1],
                 message=f"{label} {value} is already on {detail}.")
+
+
+def _unreachable(service: str):
+    """A check that could not be made is not a check that failed. Until 17 Dec
+    2026 an unreachable URSB or NGO Bureau saved the partner NON_COMPLIANT, and
+    its approval then REJECTED it for good. Now nothing is saved, as for ProGres."""
+    raise G2PRegistryException(
+        code=G2PRegistryErrorCodes.REQUEST_VALIDATION_ERROR.value[1],
+        message=(f"{service} could not be reached, so the partner's registration cannot "
+                 "be checked. The partner has NOT been saved; try again when it is up."))
+
+
+async def _free_partner_reference(ursb_no: str, submission_id) -> str:
+    """PRT- and the last six digits of the URSB number, as always - unless
+    another partner already has that reference (two URSB numbers can end the
+    same way), then the shortest longer tail that is free, up to the whole
+    number. Before 17 Dec 2026 the clash surfaced as SYS-ERR at approval."""
+    from openg2p_fastapi_common.context import dbengine
+    from sqlalchemy import text
+
+    digits = "".join(ch for ch in ursb_no if ch.isalnum()) or ursb_no
+    candidates = [f"PRT-{digits[-n:]}" for n in range(6, len(digits) + 1)] or [f"PRT-{digits}"]
+    async with dbengine.get().connect() as conn:
+        for ref in candidates:
+            taken = (await conn.execute(text(
+                "select 1 from g2p_register_ngo_partners where functional_record_id = :r "
+                "union all select 1 from g2p_intake_form_ngo_partners f "
+                "join g2p_intake_form_submissions s on s.submission_id = f.submission_id "
+                "where f.functional_record_id = :r and s.submission_id::text <> :sid "
+                f"and {SUBMISSION_STILL_OPEN} limit 1"),
+                {"r": ref, "sid": str(submission_id or "")})).first()
+            if not taken:
+                return ref
+    return candidates[-1]  # the whole number: unique, as URSB numbers are
 
 
 def _strip(record: dict, fields) -> list[str]:
@@ -410,6 +445,7 @@ class G2PRefugeeIntakeFormDataService(G2PIntakeFormDataService):
                     record["ursb_checked_at"] = _naive(r.checked_at)
                 except Exception as exc:
                     _logger.warning("URSB unreachable for %s: %s", ursb_no, exc)
+                    _unreachable("URSB")
 
             if permit_no:
                 try:
@@ -423,13 +459,15 @@ class G2PRefugeeIntakeFormDataService(G2PIntakeFormDataService):
                         record["permit_expiry_date"] = r.permit_expiry
                 except Exception as exc:
                     _logger.warning("NGO Bureau unreachable for %s: %s", permit_no, exc)
+                    _unreachable("The NGO Bureau")
 
             # Partner reference, derived from the URSB number, which is unique
             # and already the organisation's legal identifier. Same reason as
             # above: no dependency on an id-generator we cannot configure.
             if ursb_no:
                 record.setdefault(
-                    "functional_record_id", f"PRT-{ursb_no[-6:]}"
+                    "functional_record_id",
+                    await _free_partner_reference(ursb_no, submission_id),
                 )
 
             record["compliance_status"] = self._compliance(

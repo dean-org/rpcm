@@ -8,10 +8,16 @@ through eSignet's own API (the calls oidc-ui 1.8.0 makes):
     -> token (private_key_jwt + PKCE) -> userinfo
 
 and checks the id_token and the user info against eSignet's published keys.
-It registers its OWN throwaway client, so it never touches PBMS's.
+It registers its OWN throwaway client, so it never touches PBMS's. The capture
+comes from the MOCK scanner (MOSIP MockMDS) with the very request eSignet's
+page sends, eSignet's transaction ID included; MockMDS encrypts it for BIMS.
+`./run.sh esignet-check` gives it a private scanner that asks nothing (no
+terminal); who is at it is set with MockMDS's admin API.
 
-    ./run.sh esignet-check                # the right person: must succeed
-    ./run.sh esignet-check UGA-00402277   # inactive in ProGres: must fail
+    ./run.sh esignet-check                     # the right person: must succeed
+    ./run.sh esignet-check UGA-00402277        # inactive in ProGres: must fail
+    ./run.sh esignet-check UGA-00423318 unknown   # someone else at the scanner
+    MODALITY=Face ./run.sh esignet-check       # Finger (default), Face or Iris
 
 Runs inside the mocks image on eSignet's network (stdlib + cryptography only).
 Exit 0 = the outcome was the expected one.
@@ -35,7 +41,9 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 UI = os.environ.get("ESIGNET_INTERNAL", "http://refugee-esignet-ui:3000")
 PUBLIC = os.environ.get("ESIGNET_PUBLIC", "http://localhost:18110")
-SBI = os.environ.get("SBI_URL", "http://refugee-mock-sbi:8000")
+SBI = os.environ.get("SBI_URL", "http://rpcmstest-scanner-check:4501")
+BIMS = os.environ.get("BIMS_URL", "http://refugee-mock-bims:8000")
+MODALITY = os.environ.get("MODALITY", "Finger")
 API = UI + "/v1/esignet"
 REDIRECT = "http://localhost:18069/g2p_beneficiary_auth/callback"
 
@@ -155,13 +163,37 @@ def main() -> int:
     hdr = {**csrf(), "oauth-details-key": txn, "oauth-details-hash": dhash}
     print(f"  eSignet transaction {txn[:12]}…, offers {details.get('authFactors')}")
 
-    # 3. the scanner
-    call("POST", SBI + "/presenting", {"person": presenting})
-    cap = call("CAPTURE", SBI + "/capture", {"env": "Developer", "purpose": "Auth",
-                                             "specVersion": "0.9.5", "transactionId": txn[:10],
-                                             "bio": [{"type": "Finger", "deviceId": "1",
-                                                      "count": "1", "requestedScore": "70"}]})
+    # 3. the scanner: who stands at it, which device, then the capture exactly
+    #    as oidc-ui 1.8.0 (sbiService.capture_Auth) asks for it
+    enrolled = {e["progres_id"] for e in call("GET", BIMS + "/__mock__/enrolments")["enrolled"]}
+    profile = presenting if presenting in enrolled else "Default"   # Default: nobody enrolled
+    r = call("POST", SBI + "/admin/profile", {"profileId": profile, "type": "Biometric Device"})
+    if str(r.get("errorCode")) != "0":
+        raise SystemExit(f"the scanner refused profile {profile}: {r}")
+    print(f"  at the scanner: {presenting if profile != 'Default' else 'someone not enrolled'}")
+    device = None
+    for item in call("MOSIPDINFO", SBI + "/info"):
+        info = json.loads(b64u_dec(item["deviceInfo"].split(".")[1]))
+        kind = json.loads(b64u_dec(info["digitalId"].split(".")[1]))["type"]
+        if kind == MODALITY and info.get("purpose") == "Auth":
+            device = info
+    if not device:
+        raise SystemExit(f"the scanner offers no {MODALITY} device for Auth")
+    cap = call("CAPTURE", SBI + "/capture", {
+        "env": "Staging", "purpose": "Auth", "specVersion": device["specVersion"][0],
+        "timeout": 30000, "captureTime": now_iso(), "domainUri": PUBLIC,
+        "transactionId": txn,
+        "bio": [{"type": MODALITY, "count": "1",
+                 "bioSubType": None if MODALITY == "Face" else ["UNKNOWN"],
+                 "requestedScore": "70", "deviceId": device["deviceId"],
+                 "deviceSubId": 0, "previousHash": ""}],
+        "customOpts": None})
     items = cap["biometrics"]
+    err = items[0].get("error") or {}
+    if str(err.get("errorCode")) != "0":
+        raise SystemExit(f"scanner: error {err.get('errorCode')} {err.get('errorInfo')}")
+    print(f"  {MODALITY} captured (device {device['deviceId']}), "
+          f"encrypted for {items[0]['thumbprint'][:12]}…")
     for it in items:
         it.pop("error", None)
     bio = base64.b64encode(json.dumps(items, separators=(",", ":")).encode()).decode()

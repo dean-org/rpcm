@@ -51,6 +51,7 @@ from sqlalchemy import func, select, text
 from ..connectors.factory import get_connector, is_mock
 from ..register_domain.models.enums import AuthOutcomeEnum
 from ..register_domain.services.domain_services import (
+    SUBMISSION_STILL_OPEN,
     _pbms_rows,
     _registry_rows,
 )
@@ -400,12 +401,12 @@ class RpcmsBulkImportService(BaseService):
                 "select f.progres_id as pid from g2p_intake_form_refugee_households f "
                 "join g2p_intake_form_submissions s on s.submission_id = f.submission_id "
                 "where f.progres_id = any(:ids) "
-                "  and s.approval_status in ('PENDING', 'APPROVED') "
+                f"  and {SUBMISSION_STILL_OPEN} "
                 "union select f.individual_progres_id "
                 "from g2p_intake_form_household_members f "
                 "join g2p_intake_form_submissions s on s.submission_id = f.submission_id "
                 "where f.individual_progres_id = any(:ids) "
-                "  and s.approval_status in ('PENDING', 'APPROVED')", {"ids": ids})}
+                f"  and {SUBMISSION_STILL_OPEN}", {"ids": ids})}
         except Exception as exc:  # noqa: BLE001
             _logger.warning("duplicate check skipped: %s", exc)
             registered = pending = set()

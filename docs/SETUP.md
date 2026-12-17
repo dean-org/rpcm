@@ -54,8 +54,8 @@ sudo usermod -aG docker $USER
 `18090`–`18093`, `18101`–`18104`
 
 Only for `./run.sh esignet` (biometric authentication at distribution):
-`18110`, `18112` and `4501` (on 127.0.0.1). eSignet needs about 1 GB more memory
-and 700 MB of images.
+`18110`, `18112` and `4501` (on 127.0.0.1). eSignet needs about 1.3 GB more memory
+and about 1.2 GB of images; the first build takes about 2 minutes.
 
 ---
 
@@ -174,7 +174,8 @@ Run these from `refugee-registry/`.
 | `./run.sh seed` | Apply changed forms and sections |
 | `./run.sh test` | Run the registry tests |
 | `./run.sh reset-demo` | Show what a demo reset would remove. Add `--yes` to do it |
-| `./run.sh esignet` | Start eSignet + MOCK BIMS + MOCK scanner and register PBMS with it (not started by `./run.sh`) |
+| `./run.sh esignet` | Start eSignet + MOCK BIMS, build the MOCK scanner (MOSIP MockMDS), and register PBMS with eSignet (not started by `./run.sh`) |
+| `./run.sh scanner` | The MOCK scanner, in a terminal of its own: at every Scan and Verify it asks there who is at the scanner. Ctrl+C stops it |
 | `./run.sh esignet-check` | One biometric login through eSignet, without a browser |
 | `./run.sh esignet-stop` | Stop eSignet. Data is kept |
 
@@ -190,7 +191,7 @@ The code is **copied into the images**, so an edit does nothing until you rebuil
 | `rpcms-pbms/odoo/` (PBMS addons) | `./run.sh pbms` |
 | `rpcms-pbms/extensions/` (registry adapter) | `./run.sh pbms` |
 | `refugee-registry/mocks/` | `./run.sh` (and `./run.sh esignet` for BIMS and the scanner) |
-| `mocks/data/progres_individuals.json` (IDs added) | `python3 scripts/make_mock_biometrics.py`, then the above |
+| `mocks/data/progres_individuals.json` (IDs added) | `./run.sh` and `./run.sh esignet`, then restart `./run.sh scanner` (the scanner's synthetic biometrics are made during the build) |
 | `refugee-registry/seed/master_data.sql` | `./run.sh seed-master-data`, then `./run.sh pbms` |
 
 ---

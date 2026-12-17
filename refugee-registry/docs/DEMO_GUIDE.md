@@ -161,7 +161,7 @@ grep -q '^127.0.0.1[[:space:]]\+keycloak$' /etc/hosts || echo '127.0.0.1 keycloa
 | 18104 | MOCK UGPass | not called: the MoU is out of the flow |
 | 8080 / 18080 | Keycloak | admin console `admin` / `admin` |
 | 18110 | eSignet login page + API | only after `./run.sh esignet` — biometric authentication at distribution |
-| 127.0.0.1:4501 | MOCK biometric scanner (SBI) | `/` — choose who is "at the scanner" |
+| 127.0.0.1:4501 | MOCK biometric scanner (MOSIP MockMDS) | only while `./run.sh scanner` runs, in a terminal of its own; no page: eSignet's login page talks to it |
 | 18112 | MOCK UNHCR BIMS | `/__mock__/log` — why each match passed or failed |
 
 No host port: AWE, Master Data API, MinIO, id-generator, Redis, the registry and PBMS celery workers.
@@ -577,17 +577,19 @@ name `2026-11`, start and end → Save → **Activate** → **Assign entitlement
 records entitlements. It does not pay: a refugee disbursement list cannot be approved."
 
 **10 · Distribution: verify, distribute, receipt (3 min) — PBMS + eSignet.**
-Needs `./run.sh esignet` (once, before the audience arrives). In the active cycle press
+Needs `./run.sh esignet` (once, before the audience arrives) and `./run.sh scanner` in a
+terminal of its own, next to the browser. In the active cycle press
 **Distribution**: one row per person who receives a share — the head, for a programme for
 the whole household (*Who receives it* on the programme); every eligible member for a
 group (children, adults…), each with their share. For a child, **Collected by** is an
-adult of the household. Open **http://127.0.0.1:4501/** in another tab and put the
-collector's ProGres ID "at the scanner". Press **Verify** on the row; on the eSignet page
-type the same ID → **Scan and Verify** → **Allow**. Back on the row: **Verified** (valid
+adult of the household. Press **Verify** on the row; on the eSignet page type the
+collector's ProGres ID → **Scan and Verify**. The scanner's terminal asks *Who is at the
+scanner?*: type the same ID and press Enter (within ~26 s) — that is the person putting
+their finger on it. **Allow** if asked. Back on the row: **Verified** (valid
 30 min), with the BIMS reference. Hand over and press **Mark distributed**: the row is
 **Distributed** and the A5 **receipt** opens (`RCPT-2026-…`, the child it was for and the
-adult who collected). Then put someone else at the scanner and try another row:
-*Biometric authentication failed*. Full detail: `docs/kt/13-biometric-distribution-esignet.md`.
+adult who collected). Then try another row and type someone else's ID in the scanner's
+terminal: *Biometric authentication failed*. Full detail: `docs/kt/13-biometric-distribution-esignet.md`.
 
 **Close:** PRG-2026-001 shows the finished state.
 
@@ -897,7 +899,7 @@ Over HTTP it is `/rpcms-assignment/*` in the staff API's `/docs`: `overview`,
 | UNHCR ProGres v4 | MOCK — authentication only (Yes/No, reference, time) |
 | **MOSIP eSignet 1.8.0** | **REAL** (`./run.sh esignet`) — the biometric login at distribution, with MOSIP's own mock plugin |
 | UNHCR BIMS | MOCK — biometric match behind eSignet; FICTIONAL templates; returns match + reference only |
-| Biometric scanner (SBI) | MOCK — the operator chooses who is "at the scanner"; nothing is captured |
+| Biometric scanner (SBI) | MOCK — MOSIP MockMDS; its terminal asks who is at the scanner and sends that person's SYNTHETIC record; nothing is captured |
 | URSB | MOCK — company registration check |
 | NGO Bureau | MOCK — permit check and expiry |
 | UGPass | not used — the MoU is out of the flow (paused, code kept) |
