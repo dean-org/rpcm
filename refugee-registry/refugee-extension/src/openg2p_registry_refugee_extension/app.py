@@ -49,7 +49,6 @@ from .register_domain.models import (
     G2PRegisterSelfRelianceSurvey,
 )
 from .register_domain.services import (
-    DuplicateAssistanceCheckService,
     G2PRefugeeIntakeFormDataService,
     SelfRelianceScoreService,
 )
@@ -174,7 +173,6 @@ class Initializer(BaseInitializer):
         )
 
         # Register the domain services with the component registry.
-        DuplicateAssistanceCheckService()
         SelfRelianceScoreService()
 
         # Bulk household import from a CSV. The service must exist before the
@@ -208,8 +206,9 @@ class Initializer(BaseInitializer):
             await G2PRegisterHistoryNGOPartner.create_migrate()
             await G2PIntakeFormNGOPartner.create_migrate()
 
-            # 2. The shared assistance ledger. Carries the national duplicate
-            #    UNIQUE constraint; references household and partner.
+            # 2. The shared assistance ledger - RETIRED 17 Dec 2026, kept
+            #    dormant: no screen or code path reads or writes it, but the
+            #    tables stay so no recorded row is dropped.
             await G2PRegisterAssistanceLedger.create_migrate()
             await G2PRegisterHistoryAssistanceLedger.create_migrate()
             await G2PIntakeFormAssistanceLedger.create_migrate()

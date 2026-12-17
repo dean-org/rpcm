@@ -41,7 +41,7 @@ in 05 (registry) and 07 (PBMS) show the code path behind each row.
 | **7b** Approve eligibility | PBMS | `g2p_beneficiary_list` (status only) |
 | **8–9** Cycle and entitlements | PBMS | `g2p_disbursement_cycle`, `g2p_beneficiary_list`, `pbms_bgtask.beneficiary_list_details`. Then `g2p_refugee_entitlement` (one per household), `g2p_refugee_household_member` (its members at that moment) and `g2p_refugee_distribution` (one line per person who receives the aid) |
 | **10** Verify (eSignet) | PBMS | `g2p_beneficiary_auth_transaction`, one row per attempt, passed or failed. A pass is written onto the `g2p_refugee_distribution` line |
-| **10** Mark distributed | PBMS | `g2p_refugee_distribution` (distributed, who collected, receipt number from `ir_sequence`); the transaction is marked used. **Nothing in the registry**: the assistance ledger has no writer yet |
+| **10** Mark distributed | PBMS | `g2p_refugee_distribution` (distributed, who collected, receipt number from `ir_sequence`); the transaction is marked used. **Nothing in the registry**: the assistance ledger is retired (17 Dec 2026); the programme's *delivered* figure is summed from these lines |
 
 ---
 
@@ -94,8 +94,8 @@ Register IDs are fixed uuids; they appear in several SQL files, so do not change
 |---|---|---|---|---|---|
 | `RefugeeHousehold` | `b1f0a2c4-5d36-4e71-9a08-2c7e5d1f3a90` | REGISTER | — | **yes** `refugee_household_intake_form` | `progres_id`, `household_size`, `number_of_children/_female_members/_male_members/_elderly_members` (aged 60+, since 8 Dec 2026)`/_adult_members` (18+, since 10 Dec 2026), `region/district/settlement/zone` (derived), `programmes` (read-only copy of the ACTIVE enrolments, §2.7), `registered_by_partner`, `last_auth_outcome/_reference/_at` |
 | `NGOPartner` | `c2a1b3d5-6e47-4f82-8b19-3d8f6e2a4b01` | REGISTER | — | **yes** `refugee_ngo_partner_intake` | `organisation_name`, `ursb_*`, `ngo_bureau_*`, `permit_expiry_date`, `compliance_status`, `validation_status`, `mou_*`, `operating_*`, `sectors`, contacts |
-| `AssistanceLedger` | `d3b2c4e6-7f58-4093-9c2a-4e907f3b5c12` | REGISTER | — | no | `household_progres_id`, `assistance_type`, `cycle_code`, `partner_functional_id`, `value_ugx`, `handover_at`, `client_event_uuid`, `capture_mode`, `sync_status` |
-| `AssistanceReferral` | `a6e5f719-a28b-4306-be5d-71239c6e8f45` | TABLE | ledger | no | the attempted key, `conflicting_ledger_record_id`, `detection` (PRECHECK/RACE), `value_ugx_avoided`, `state` |
+| `AssistanceLedger` (**retired 17 Dec 2026**: definition deleted, table kept dormant) | `d3b2c4e6-7f58-4093-9c2a-4e907f3b5c12` | REGISTER | — | no | `household_progres_id`, `assistance_type`, `cycle_code`, `partner_functional_id`, `value_ugx`, `handover_at`, `client_event_uuid`, `capture_mode`, `sync_status` |
+| `AssistanceReferral` (**retired 17 Dec 2026**, as above) | `a6e5f719-a28b-4306-be5d-71239c6e8f45` | TABLE | ledger | no | the attempted key, `conflicting_ledger_record_id`, `detection` (PRECHECK/RACE), `value_ugx_avoided`, `state` |
 | `SelfRelianceSurvey` | `e4c3d5f7-8069-41a4-ad3b-5f018a4c6d23` | TABLE | household | no | `survey_round`, answers, `self_reliance_index`, `index_formula_version` |
 | `IdRenewalRequest` | `f5d4e608-917a-42b5-be4c-60129b5d7e34` | TABLE | household | no | `status`, `flagged_at`, `appointment_*`, `closed_*` |
 | `HouseholdMember` | `0a7c9e21-3b4d-4f60-8e15-2d6b8f9a1c47` | TABLE | household | via the household form | `member_name`, `sex`, `age`, `relationship_to_head`, `household_progres_id` |
@@ -112,7 +112,9 @@ services but no screen that creates rows.
 
 ### 2.3 The constraints that carry business rules
 
-On `g2p_register_assistance_ledger` only (`models/assistance_ledger.py`):
+On `g2p_register_assistance_ledger` only (`models/assistance_ledger.py`). The ledger
+is retired (17 Dec 2026) and nothing writes it; the constraints stay with the
+dormant table:
 
 | Constraint | Rule |
 |---|---|

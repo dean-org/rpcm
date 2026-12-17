@@ -3,7 +3,6 @@ from .beneficiary_list_summary_farmer import BeneficiaryListSummaryFarmer
 from .beneficiary_list_summary_household import BeneficiaryListSummaryHousehold
 from .enum import G2PRegistryType
 from .register_household import G2PRegisterHousehold
-from .register_assistance_ledger import G2PRegisterAssistanceLedger
 from .register_refugee_household import G2PRegisterRefugeeHousehold
 from .registry_disability import G2PDisabilityRegistry
 from .registry_farmer import G2PFarmerRegistry

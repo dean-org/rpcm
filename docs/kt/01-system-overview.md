@@ -141,6 +141,8 @@ one local change (Keycloak published on :8080). Do not delete or re-clone it.
 * **A separate RPCMS application.** One existed (`:18200` console) and was retired
   because the client wanted every step in the product that owns it.
 * **A mock PBMS.** Replaced by the real PBMS.
-* **Writing the assistance ledger.** The ledger, its constraints, the duplicate
-  pre-check and the referral model exist and are unit-tested, but no screen or
-  flow writes a ledger row yet (05 §What is not wired).
+* **The shared assistance ledger.** Retired 17 Dec 2026 (DECISIONS C1): one
+  partner serves a zone, so a cross-partner ledger had nothing left to catch.
+  The tables and ORM models are kept, dormant; the registers are off the
+  screens and the duplicate pre-check is gone. PBMS guards double-dipping
+  itself: no overlapping cycles in one programme, one share per person per cycle.

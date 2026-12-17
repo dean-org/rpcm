@@ -91,9 +91,8 @@ class G2PAgencyProgramBenefitCodes(models.Model):
         household names its partner any more: it is served by the partners
         linked to its programme who work in its zone, worked out on every read.
         So unlinking simply changes who serves whom, and the message says what
-        changed - who still serves that zone, or that nobody does now. What a
-        partner already recorded as delivered stays in the ledger under its
-        name.
+        changed - who still serves that zone, or that nobody does now. What was
+        already marked as delivered stays on the programme's distribution lines.
         """
         notes = []
         try:

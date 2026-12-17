@@ -44,6 +44,9 @@
                decoration-muted="distribution_status in ('waiting', 'superseded')"
                decoration-warning="distribution_status in ('partly', 'no_recipient')"
                decoration-success="distribution_status == 'distributed'"/>
+        <!-- Members who moved here after another household started
+             distributing: they keep their one share there, none here. -->
+        <field name="rpcms_elsewhere_note" optional="show" class="text-warning"/>
         <button name="action_rpcms_open_distribution" type="object" string="Shares"
                 icon="fa-users" class="btn-link"/>
         <field name="assigned_at" optional="hide"/>

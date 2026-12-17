@@ -27,7 +27,7 @@ replaced.
 
 | | |
 |---|---|
-| **Registry** (platform 1.2.2-rc.700) | partners, households, members, the assistance ledger |
+| **Registry** (platform 1.2.2-rc.700) | partners, households, members |
 | **PBMS** (4.0.0-rc.22) | programmes, eligibility, cycles, entitlements |
 
 PBMS's **Base Registry** offers one register, *Refugee Household*. Upstream's
@@ -43,9 +43,11 @@ with no data behind them only invited someone to pick one.
 2. **ProGres v4 is authentication only** — Yes/No, a reference and a time. No
    name, photo, date of birth or case history is ever copied from it. Refugees
    have not consented to their ProGres data being shared.
-3. **One shared assistance ledger across partners**, with the duplicate rule
-   (same household + assistance type + cycle) enforced by a PostgreSQL
-   constraint, not application code.
+3. ~~One shared assistance ledger across partners~~ — **retired 17 Dec 2026**
+   (DECISIONS C1). One partner serves a zone and households are registered to
+   zone level, so a cross-partner ledger had nothing left to catch. PBMS guards
+   double-dipping itself: no two cycles of one programme cover the same days,
+   and one person gets one share per cycle. The ledger tables stay, dormant.
 4. **Field work is offline-capable; ProGres authentication needs a connection.**
 5. **Gen 2 is a new build.** Reuse ideas from Gen 1 / MOWSA, never its code.
 6. **`refs/` is read-only.** Clones of upstream for reference. Never edit them.
@@ -300,10 +302,9 @@ rule is now `[('enrolled_in', '=', <code>)]`, a SQLAlchemy comparator on the
 adapter model that becomes an `EXISTS` on the enrolments table, so the stock
 domain compiler is unchanged. Module migration `17.0.1.0.3` rewrites old
 `programme_code` scope rules (only the `-SCOPE`/`-ENT` ones; a hand-made rule is
-left alone). A programme's *delivered* figure counts a ledger row only when the
-household is enrolled in it, the row's assistance type is its benefit type and
-it was handed over within its dates - with the same-benefit rule, no delivery
-is counted twice.
+left alone). A programme's *delivered* figure is the sum of its own distribution
+lines marked *Distributed* (since 17 Dec 2026; it used to read the retired
+ledger).
 
 **Members aged 60+** (`number_of_elderly_members`) is worked out with the other
 counts and offered as a PBMS rule field, so a pension programme can say
@@ -364,7 +365,7 @@ also an API (`/rpcms-household-import/*`, in the staff API's own `/docs`) and
 **The AMP section** (24 November 2026) is where a programme's money now comes
 from. PBMS › **AMP** is a list of donor commitments — reference, donor,
 commitment, status — and a record opened from it shows what the programme
-drawing on it has assigned and what partners have recorded as delivered. The
+drawing on it has assigned and what the distribution desk has marked as delivered. The
 form asks two things: a donor name (typed — OPM has no donor list and a new
 donor can appear at any time) and an amount. `AMP-UG-<year>-NNNNN` is generated
 on save.
@@ -423,13 +424,11 @@ US-format dates on date inputs.
   added at the client's request. It reverses decision **D18**. It is captured by
   the partner and never copied from ProGres, but holding it is a consent
   question for OPM and UNHCR. **Fictional data only until that is settled.**
-* Assigning an entitlement does **not** write the assistance ledger, and neither
-  does **Mark distributed** (3 / 10 Dec 2026): it marks the PBMS distribution
-  line *Distributed* only, so the AMP *delivered* figure and the cross-partner
-  duplicate rule do not see it. Writing the ledger needs a registry endpoint
-  PBMS can call (PBMS only reads the registry today) - an open decision. The
-  ledger, its duplicate constraint and the referral flow exist and are tested,
-  but nothing in the 9-step flow writes to them yet.
+* **The assistance ledger is retired (17 Dec 2026).** *Delivered* is summed
+  from PBMS's own distribution lines marked *Distributed*. **Mark distributed**
+  refuses a second handover to one person in one cycle, and a person who moved
+  household after the first household started distributing gets no second share
+  (the entitlement list says so under *Receives elsewhere*).
 * The partner dropdown on the household form is not filtered by programme (the
   platform's code-list widget cannot cascade from another list); the server
   refuses a partner that is not linked.
@@ -447,10 +446,8 @@ US-format dates on date inputs.
   back to it is the open question the signed-off mock raises and nobody has
   answered. The screens are the same either way. The AMP and NIMES connectors in
   the registry exist but are still called from nowhere.
-* **"Delivered" is 0 on a freshly seeded system.** The AMP record reads it from
-  the registry's shared assistance ledger, and nothing in the demo writes ledger
-  rows yet (see the entitlement note above). The figure is real, its source is
-  simply empty; the record says so in words rather than showing a bare zero.
+* **"Delivered" is 0 until the distribution desk marks a share distributed**
+  (step 10). The record says so in words rather than showing a bare zero.
 * Compliance vocabulary was never reconciled with the client's wording
   (`NOT_CHECKED / PENDING / COMPLIANT / NON_COMPLIANT / EXPIRED` vs their
   Draft / Pending verification / Compliant / Suspended).

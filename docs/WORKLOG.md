@@ -3682,3 +3682,63 @@ stop failed with `POST /v1/sessions returned HTTP 502`. `setup_odk.py` waited
 for Central's home page, which nginx serves at once, not for the API behind it,
 which is still checking its database. It now waits for `/v1/users/current`
 (401 = API up). Checked against the running Central.
+
+## 2026-12-17 — The assistance ledger is retired; PBMS guards double-dipping
+
+**Why.** One partner serves a zone and households are registered to zone
+level, so two partners never serve one household. The shared cross-partner
+ledger had nothing left to catch, and nothing in the flow wrote to it. Decision
+C1 is superseded (docs/DECISIONS.md).
+
+**Registry.**
+* `AssistanceLedger` and `AssistanceReferral` leave the screens:
+  `g2p_register_definitions.sql` no longer inserts them and ends with a
+  `DELETE` of the two rows, so `./run.sh seed` removes them on an existing
+  install. Their tables, ORM models, constraints and domain services are kept,
+  dormant (no data dropped). Checked read-only on the live registry: both
+  tables are empty and no other table refers to the two register ids; the new
+  SQL was applied to a throwaway copy of the live table (six registers left,
+  re-run is a no-op).
+* `services/duplicate_check.py` (`DuplicateAssistanceCheckService`,
+  `AssistanceReferralService`) is removed, with its tests. Register labels
+  regenerated (`scripts/generate_register_metadata.py`).
+
+**PBMS.**
+* *Recorded as delivered* is the sum of the programme's own distribution lines
+  marked *Distributed* (every cycle, closed ones too), not the ledger.
+  `rpcms_db.programme_delivered` is gone; the AMP wording follows.
+* The worker's `CrossPartnerDuplicateRule` and its ledger mapping are removed;
+  eligibility is the plain `RegistryDB` one. `REGISTRY_ADAPTERS_DUPLICATE_*`
+  are gone from `docker-compose.pbms.yaml`.
+* **No overlapping cycles in one programme.** Creating a cycle, or moving its
+  dates, over another cycle of the same programme is refused ("X overlaps Y
+  (start to end): two cycles of one programme cannot cover the same days.").
+  Closed cycles count; a cycle without an end covers its start day. Existing
+  cycles are not re-checked until their dates are edited.
+* **One share per person per cycle.** A member who already holds a line in
+  another household this cycle — handed over, or in a household that has
+  started distributing — gets no line when the entitlement is built; the
+  others keep the same per-person share, and the entitlement list shows
+  *Receives elsewhere*. **Mark distributed** refuses a second handover to one
+  ProGres ID in one cycle, naming the other household and receipt.
+
+Tests: PBMS Odoo 67 (was 55: +2 delivered, +6 cycle overlap, +4 one share),
+PBMS pytest 31 + `test_no_ledger_reader.py`; registry 403 passed, 7 skipped
+(the referral tests and the two registers' contract cases went with them).
+
+**To put it on the running stack** (not done — it writes live data): rebuild
+and restart PBMS (`./run.sh pbms`, which upgrades `g2p_refugee_programme` for
+the new entitlement column and rebuilds the worker), then `./run.sh seed`.
+
+**Applied to the running stack (same day, with the user's go-ahead).**
+`./run.sh pbms` upgraded all five addons (`rpcms_elsewhere_note` column
+present; the worker imports without the duplicate rule and has no
+`REGISTRY_ADAPTERS_DUPLICATE_*`). `./run.sh seed` left six registers
+(RefugeeHousehold, NGOPartner, SelfRelianceSurvey, IdRenewalRequest,
+HouseholdMember, Score); the staff UI menu no longer shows the ledger or
+referrals, and both dormant tables are still there (0 rows). In PBMS,
+PRG-026-001 shows *Recorded as delivered* UGX 200,000 (its one distributed
+share, RCPT-2026-000002), and so does its AMP record AMP-UG-2026-00731. A cycle
+10 Jan–10 Feb over C-1 (17 Dec–17 Jan) was refused: "C-OVERLAP-TEST overlaps
+C-1 (2026-12-17 to 2027-01-17): two cycles of one programme cannot cover the
+same days." Nothing was created.

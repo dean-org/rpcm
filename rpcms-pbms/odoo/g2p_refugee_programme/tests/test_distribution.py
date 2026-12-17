@@ -366,13 +366,104 @@ class TestDistribution(TransactionCase):
 
     def test_reassignment_never_touches_a_household_that_received_aid(self):
         lst = self._list()
-        ents = self.collect(lst, {"HH-A": 300000, "HH-B": 300000})
+        # Two different families: one person is never served in two households.
+        families = {"IR-HH-A": FAMILY, "IR-HH-B": self._household_b(with_pierre=False)}
+        ents = self.collect(lst, {"HH-A": 300000, "HH-B": 300000}, families)
         a = ents["HH-A"]
         self.distribute(a.distribution_ids.with_user(self.officer))
         # The new run lists only B, at a new amount: A is not in it at all.
-        ents = self.collect(lst, {"HH-B": 250000})
+        ents = self.collect(lst, {"HH-B": 250000}, families)
         self.assertEqual(a.state, "assigned", "a distributed entitlement is never superseded")
         self.assertEqual(a.amount, 300000)
         self.assertEqual(a.distribution_status, "distributed")
         self.assertEqual(ents["HH-B"].amount, 250000)
         self.assertEqual(ents["HH-B"].distribution_ids.amount, 250000)
+
+    # ------------------------------------------- what the programme delivered
+    # Since 17 Dec 2026 "Recorded as delivered" is what the distribution desk
+    # marked distributed, not the registry's (retired) assistance ledger.
+    def _other_programme_with_one_distributed_line(self, amount):
+        cr = self.env.cr
+        cr.execute("""insert into g2p_program_definition (program_mnemonic, target_registry,
+                      program_status, enrollment_frequency, disbursement_frequency,
+                      beneficiary_list, rpcms_recipient, create_date, write_date)
+                      values ('PRG-T-OTHER', 'refugee_household', 'ACTIVE', 'Monthly',
+                              'Monthly', 'latest_always', 'household', now(), now())
+                      returning id""")
+        other = self.env["g2p.program.definition"].browse(cr.fetchone()[0])
+        cr.execute("""insert into g2p_disbursement_cycle (program_id, disbursement_schedule_date,
+                      rpcms_state, rpcms_name, create_date, write_date)
+                      values (%s, current_date, 'active', 'T-OTHER-2026-12', now(), now())
+                      returning id""", (other.id,))
+        cycle = self.env["g2p.disbursement.cycle"].browse(cr.fetchone()[0])
+        ent = self.env["g2p.refugee.entitlement"].create({
+            "cycle_id": cycle.id, "household_ref": "HH-2026-000099",
+            "internal_record_id": "IR-HH-2026-000099", "amount": amount})
+        ent._rpcms_build_distribution(FAMILY)
+        self.distribute(self.lines(ent))
+        return other
+
+    def test_delivered_is_what_was_marked_distributed(self):
+        ent = self.entitlement("children", amount=100000)
+        first, second = self.lines(ent)
+        self.distribute(first)
+        self.program.invalidate_recordset()
+        self.assertEqual(self.program.rpcms_amount_delivered, 50000,
+                         "only the share handed over counts, not the one still waiting")
+
+    def test_delivered_counts_closed_cycles_and_only_this_programme(self):
+        ent = self.entitlement()
+        self.distribute(self.lines(ent))
+        self.cycle.sudo().rpcms_state = "closed"
+        other = self._other_programme_with_one_distributed_line(amount=50000)
+        (self.program | other).invalidate_recordset()
+        self.assertEqual(self.program.rpcms_amount_delivered, 300000)
+        self.assertEqual(other.rpcms_amount_delivered, 50000)
+
+    # ---------------------------------------- one share per person per cycle
+    # A person who moved household mid-cycle must not be served twice.
+    PIERRE = "UGA-00000004"
+
+    def _household_b(self, with_pierre=True):
+        b = [member("UGA-00000101", "Esther Mugisha", 38, "HEAD"),
+             member("UGA-00000102", "Noel Mugisha", 5, sex="MALE")]
+        return b + [m for m in FAMILY if m["individual_progres_id"] == self.PIERRE] \
+            if with_pierre else b
+
+    def _lines_of(self, pid):
+        return self.env["g2p.refugee.distribution"].search(
+            [("cycle_id", "=", self.cycle.id), ("recipient_progres_id", "=", pid)])
+
+    def test_a_person_already_served_this_cycle_gets_no_second_share(self):
+        a = self.entitlement("children", amount=100000, ref="HH-A")
+        self.distribute(self.lines(a).filtered(lambda l: l.recipient_progres_id == self.PIERRE))
+        b = self.entitlement("children", amount=100000, ref="HH-B", members=self._household_b())
+        self.assertEqual(self.lines(b).mapped("recipient_progres_id"), ["UGA-00000102"])
+        self.assertEqual(self.lines(b).amount, 50000, "the per-person share never grows")
+        self.assertIn(self.PIERRE, b.rpcms_elsewhere_note)
+        self.assertIn("HH-A", b.rpcms_elsewhere_note)
+
+    def test_a_move_before_any_handover_is_not_blocked(self):
+        a = self.entitlement("children", amount=100000, ref="HH-A")
+        family_without = [m for m in FAMILY if m["individual_progres_id"] != self.PIERRE]
+        a._rpcms_build_distribution(family_without)
+        b = self.entitlement("children", amount=100000, ref="HH-B", members=self._household_b())
+        self.assertEqual(self._lines_of(self.PIERRE).entitlement_id, b)
+        self.assertFalse(b.rpcms_elsewhere_note)
+
+    def test_order_of_rebuilding_does_not_matter(self):
+        a = self.entitlement("children", amount=100000, ref="HH-A")
+        b = self.entitlement("children", amount=100000, ref="HH-B", members=self._household_b())
+        a._rpcms_build_distribution([m for m in FAMILY if m["individual_progres_id"] != self.PIERRE])
+        self.assertEqual(self._lines_of(self.PIERRE).entitlement_id, b)
+        self.assertFalse(b.rpcms_elsewhere_note)
+
+    def test_mark_distributed_refuses_a_second_handover_to_one_person(self):
+        a = self.entitlement("children", amount=100000, ref="HH-A")
+        b = self.entitlement("children", amount=100000, ref="HH-B", members=self._household_b())
+        in_a, in_b = (self.lines(e).filtered(lambda l: l.recipient_progres_id == self.PIERRE)
+                      for e in (a, b))
+        self.distribute(in_a)
+        with self.assertRaisesRegex(UserError, "HH-A"):
+            self.distribute(in_b)
+        self.assertFalse(in_b.distributed)

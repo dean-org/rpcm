@@ -15,8 +15,6 @@ REGISTRY_EXTENSION_MODULE=openg2p_registry_refugee_extension
 |---|---|---|
 | `NGOPartner` | REGISTER | Organisation, URSB registration, NGO Bureau permit + expiry, operating areas, compliance and MoU status |
 | `RefugeeHousehold` | REGISTER | The household assistance is recorded against. The ProGres ID is an **identifier only** |
-| `AssistanceLedger` | REGISTER | The one shared ledger across every partner |
-| `AssistanceReferral` | TABLE | A blocked duplicate attempt, referred for review |
 | `SelfRelianceSurvey` | TABLE | Survey rounds; the index is an illustrative placeholder |
 | `IdRenewalRequest` | TABLE | ID expiry flags and appointments |
 
@@ -26,10 +24,9 @@ REGISTRY_EXTENSION_MODULE=openg2p_registry_refugee_extension
 2. **ProGres v4 is authentication only.** `ProgresAuthResult` carries an
    outcome, a reference and a timestamp, and has no field for a name,
    photograph, date of birth, sex, nationality or case history.
-3. **One shared ledger**, with the duplicate rule in the database:
-   `UNIQUE (household_progres_id, assistance_type, cycle_code)`, plus a
-   separate `UNIQUE (client_event_uuid)` so a retried offline sync is
-   recognised as a retry rather than flagged as double-dipping.
+3. ~~One shared ledger~~ — retired 17 Dec 2026 (docs/DECISIONS.md C1). The
+   ledger and referral models, their constraints and tables are kept, dormant;
+   their register definitions are deleted, so they are off the screens.
 
 ## Connectors
 

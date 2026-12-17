@@ -23,9 +23,14 @@
 --
 -- NOTE ON dedup_is_enabled
 --   This is PERSON-RECORD deduplication (is this the same household record
---   twice?). It is NOT the cross-partner assistance duplicate check, which is
---   a UNIQUE constraint on g2p_register_assistance_ledger plus
---   DuplicateAssistanceCheckService. Do not confuse the two.
+--   twice?). It is NOT about assistance handed out twice: that is PBMS's job
+--   (one share per person per cycle, no overlapping cycles in a programme).
+--
+-- RETIRED 17 Dec 2026: AssistanceLedger and AssistanceReferral. One partner
+--   serves a zone and households are registered to zone level, so a shared
+--   cross-partner ledger had nothing left to catch. Their definitions are
+--   deleted at the end of this file; the tables and ORM models are KEPT,
+--   dormant, so no data is dropped.
 
 INSERT INTO "public"."g2p_register_definitions" (
   "register_id","register_mnemonic","register_subject","register_description",
@@ -45,20 +50,6 @@ INSERT INTO "public"."g2p_register_definitions" (
 ('c2a1b3d5-6e47-4f82-8b19-3d8f6e2a4b01','NGOPartner','Partners',
  'Partner organisations: statutory registration, operating permit, operating areas, compliance and MoU status.',
  NULL,2,'FALSE','REGISTER',NULL,NULL,'','FALSE','FALSE',0,'FALSE','FALSE','FALSE',730,30),
-
--- The shared assistance ledger --------------------------------------------
--- A top-level REGISTER, not a child table: it is shared across ALL partners
--- and ALL settlements, which is the whole point. The national duplicate rule
--- is a UNIQUE constraint on (household_progres_id, assistance_type, cycle_code).
-('d3b2c4e6-7f58-4093-9c2a-4e907f3b5c12','AssistanceLedger','Assistance Ledger',
- 'The single shared record of assistance delivered by any partner. RPCMS records assistance; it makes no payments.',
- NULL,3,'FALSE','REGISTER',NULL,NULL,'','FALSE','FALSE',0,'FALSE','FALSE','FALSE',730,30),
-
--- Blocked duplicate attempts. A child TABLE of the ledger: a referral exists
--- because an attempt collided with a ledger row. Never silently discarded.
-('a6e5f719-a28b-4306-be5d-71239c6e8f45','AssistanceReferral','Assistance Referrals',
- 'A blocked duplicate assistance attempt, referred for review. Detection records whether the pre-check or the database constraint caught it.',
- 'd3b2c4e6-7f58-4093-9c2a-4e907f3b5c12',5,'FALSE','TABLE',NULL,NULL,NULL,'FALSE','FALSE',0,'FALSE','FALSE','FALSE',730,30),
 
 -- Child tables of RefugeeHousehold ----------------------------------------
 ('e4c3d5f7-8069-41a4-ad3b-5f018a4c6d23','SelfRelianceSurvey','Self-Reliance Surveys',
@@ -100,3 +91,7 @@ ON CONFLICT ("register_id") DO UPDATE SET
   "requires_registrant_authentication" = EXCLUDED."requires_registrant_authentication",
   "registrant_authentication_validity_days" = EXCLUDED."registrant_authentication_validity_days",
   "registrant_re_auth_warning_days_before" = EXCLUDED."registrant_re_auth_warning_days_before";
+
+-- Retired 17 Dec 2026; tables kept (see the note at the top). Deleting the
+-- definitions takes the two registers off the screens on an existing install.
+DELETE FROM g2p_register_definitions WHERE register_mnemonic IN ('AssistanceReferral', 'AssistanceLedger');

@@ -15,12 +15,12 @@ NGO partner  --verified-->  URSB + NGO Bureau      (external, mocked)
      |
      v
 Refugee household --authenticated--> ProGres v4    (external, mocked)
-     |                                Yes/No ONLY
-     v
-Assistance ledger  <--  shared by ALL partners
-     |
-     +--> duplicate?  same household + type + cycle  -> BLOCK + referral
+                                      Yes/No ONLY
 ```
+
+The shared assistance ledger was retired on 17 Dec 2026 (docs/DECISIONS.md C1):
+one partner serves a zone, and PBMS refuses a second share to one person in one
+cycle. Its tables are kept, dormant.
 
 ## The three rules this registry enforces
 
@@ -29,8 +29,7 @@ Assistance ledger  <--  shared by ALL partners
 2. **ProGres v4 is authentication only** — a Yes/No, a reference and a time.
    No name, photograph, date of birth or case history is ever stored, because
    refugees have not consented to their ProGres data being shared.
-3. **One shared ledger across every partner**, with the duplicate rule enforced
-   by a PostgreSQL constraint, not by application code.
+3. ~~One shared ledger across every partner~~ — retired 17 Dec 2026 (see above).
 
 ## Registers
 
@@ -38,8 +37,6 @@ Assistance ledger  <--  shared by ALL partners
 |---|---|---|
 | `NGOPartner` | REGISTER | Organisation, URSB registration, NGO Bureau permit + expiry, operating areas, compliance status, MoU status |
 | `RefugeeHousehold` | REGISTER | The household assistance is recorded against. The ProGres ID is an **identifier only** |
-| `AssistanceLedger` | REGISTER | The shared ledger. `UNIQUE (household_progres_id, assistance_type, cycle_code)` |
-| `AssistanceReferral` | TABLE | A blocked duplicate, referred for review — never silently discarded |
 | `HouseholdMember` | TABLE | Members listed by the registering partner (client request; **fictional data only** until consent is settled) |
 | `SelfRelianceSurvey` | TABLE | Survey rounds (index is an illustrative placeholder) |
 | `IdRenewalRequest` | TABLE | ID expiry flags and appointments; renewal happens in ProGres v4 |

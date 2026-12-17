@@ -129,6 +129,19 @@ six design rules match what has been built. The NGO partner register belongs in
 | **C2** | **Master Data Service** owns "settlement and zone hierarchy, service points, **sector and assistance codes**" | `settlement`/`zone` are plain strings on `RefugeeHousehold`; `AssistanceTypeEnum` is a Python enum in the extension | Point them at Master Data. `master-data-api:1.1.3` already runs in the gate stack. This also gives **Q6** (the national assistance-type vocabulary) a home: it is Master Data, not an enum in our code |
 | **C3** | PBMS owns **entitlements**; step 4: "PBMS supplies the approved entitlement for that household" | I avoided entitlement entirely, treating it as too close to payment | **Entitlement is in scope.** The doc separates entitlement (the approved amount) from disbursement (the payment). Verified in PBMS 4.0: `entitlement_worker` and `entitlement_summary_worker` are separate Celery tasks from `disbursement_*`, so the entitlement path runs without Bridge. **D23 (Bridge off) stands and is now confirmed correct** |
 
+**C1 superseded (17 Dec 2026).** The shared assistance ledger is retired. One
+partner serves a zone and households are registered to zone level, so two
+partners never serve one household and a cross-partner ledger had nothing left
+to catch; nothing in the flow wrote to it either. Double-dipping is now guarded
+inside PBMS: no two cycles of one programme may cover the same days, and one
+person gets one share per cycle (a member who moved household after the first
+household started distributing gets none in the second; **Mark distributed**
+refuses a second handover). The programme's *delivered* figure is summed from
+PBMS's distribution lines. The ledger and referral tables and models are kept,
+dormant; their register definitions are deleted, and the PBMS
+`CrossPartnerDuplicateRule` and the registry's `DuplicateAssistanceCheckService`
+are removed.
+
 ## Smaller gaps it reveals
 
 | | Gap | Where |

@@ -68,8 +68,8 @@
           </group>
 
           <!-- Nothing in this group is entered by a person. Assigned comes from
-               PBMS's own entitlements; delivered comes from the registry's
-               shared assistance ledger. -->
+               PBMS's own entitlements; delivered comes from the distribution
+               lines the desk marked as handed over. -->
           <group string="Where this money has gone" invisible="not id">
             <!-- The commitment itself is NOT repeated here. The web client keeps
                  one entry per field name in a form, so a second readonly="1"
@@ -86,9 +86,8 @@
             </div>
             <div colspan="2" class="text-muted">
               <strong>Assigned</strong> is what the programme has assigned to households as
-              entitlements. <strong>Delivered</strong> is what partners have recorded in the
-              registry's shared assistance ledger as handed over — RPCMS records assistance and
-              makes no payments.
+              entitlements. <strong>Delivered</strong> is what the distribution desk has marked as
+              handed over — RPCMS records assistance and makes no payments.
             </div>
           </group>
 

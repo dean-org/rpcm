@@ -48,11 +48,29 @@ def mnemonics() -> list[str]:
 
 def test_the_seed_declares_the_registers_we_expect():
     assert set(mnemonics()) == {
-        "RefugeeHousehold", "NGOPartner", "AssistanceLedger",
-        "AssistanceReferral", "SelfRelianceSurvey", "IdRenewalRequest",
+        "RefugeeHousehold", "NGOPartner", "SelfRelianceSurvey", "IdRenewalRequest",
         "HouseholdMember",
     }
     assert "'FALSE','CORE_TABLE'" in DEFS.read_text()
+
+
+RETIRED = ("AssistanceLedger", "AssistanceReferral")
+
+
+def test_the_ledger_is_retired_from_the_screens():
+    """Retired 17 Dec 2026: one partner serves a zone, and PBMS checks one
+    share per person per cycle itself. The ORM models and tables stay (dormant,
+    see test_registers.py); the registers leave the screens and the duplicate
+    pre-check service is gone."""
+    import importlib.util
+
+    sql = DEFS.read_text()
+    for mnemonic in RETIRED:
+        assert not re.search(rf"^\('[0-9a-f-]{{36}}','{mnemonic}'", sql, flags=re.M), mnemonic
+    assert ("DELETE FROM g2p_register_definitions WHERE register_mnemonic IN "
+            "('AssistanceReferral', 'AssistanceLedger');") in sql
+    assert importlib.util.find_spec(
+        f"{PKG}.register_domain.services.duplicate_check") is None
 
 
 @pytest.mark.parametrize("mnemonic", mnemonics())

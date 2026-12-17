@@ -29,10 +29,10 @@ ONE RECORD, SEVERAL PROGRAMMES, EACH WITH ITS OWN SHARE (8 Dec 2026)
 ASSIGNED IS NOT DELIVERED, AND NEITHER IS PAID
   * assigned  — the entitlements the programme has assigned to households,
                 read from PBMS's own entitlement rows.
-  * delivered — what partners have RECORDED in the registry's shared assistance
-                ledger as handed over.
-  RPCMS records assistance and makes no payments. "Delivered" means a partner
-  said so in the ledger; no money moves through this system.
+  * delivered — what the distribution desk has MARKED as handed over on the
+                programme's distribution lines.
+  RPCMS records assistance and makes no payments. "Delivered" means the desk
+  recorded a handover; no money moves through this system.
 """
 
 from odoo import api, fields, models
@@ -161,8 +161,7 @@ class G2PAmpRecord(models.Model):
                      f"— {pct:.0f}% of the commitment.")
         else:
             third = ("Nothing has been recorded as delivered yet: that figure follows what "
-                     "partners record in the registry's shared assistance ledger, not what "
-                     "PBMS assigns.")
+                     "the distribution desk marks as handed over, not what PBMS assigns.")
         return f"{first} {second} {third}"
 
     # ------------------------------------------------------------ guardrails
