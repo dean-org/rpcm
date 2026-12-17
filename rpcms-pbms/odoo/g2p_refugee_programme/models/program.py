@@ -9,6 +9,10 @@ from .currency import money
 from .rpcms_db import (
     BENEFIT_TYPES,
     PBMS_BENEFIT_TYPE,
+    RECIPIENT_CHOICES,
+    RECIPIENTS,
+    RULE_SUGGESTS,
+    recipient_multiplier,
     connect,
     count_programme_households,
     domain_for,
@@ -107,10 +111,25 @@ class G2PProgramDefinition(models.Model):
              "handed over to this programme's households. RPCMS records assistance and "
              "makes no payments.")
     rpcms_benefit_amount = fields.Float(
-        "Amount per household", digits=(16, 0),
-        help="What one eligible household is entitled to in a cycle. This is the "
+        "Amount", digits=(16, 0),
+        help="What one eligible household - or, for a programme for a group of "
+             "people, one eligible PERSON - is entitled to in a cycle. This is the "
              "quantity PBMS puts on the programme's entitlement rule. Set it in "
              "the Cycles & entitlements tab.")
+    # WHO RECEIVES IT (10 Dec 2026). The whole household (one amount, the head
+    # collects) or a group of people in it (an amount per eligible person, each
+    # person a distribution line of their own). See RECIPIENTS in rpcms_db.
+    rpcms_recipient = fields.Selection(
+        # Not required in the database: an empty value means the whole
+        # household, which is what every programme did before 10 Dec 2026.
+        RECIPIENT_CHOICES, string="Who receives it", default="household",
+        help="Whole household: one amount per household, collected by the head "
+             "(e.g. cash for food, shelter support). A group: the amount is per "
+             "eligible person, PBMS multiplies it by how many the household has, and "
+             "each person is authenticated and receives their share separately. A "
+             "child's share is collected by an adult of the household, who is the "
+             "one authenticated.")
+    rpcms_amount_basis = fields.Char("Amount is", compute="_compute_rpcms_amount_basis")
     rpcms_target_location_ids = fields.Many2many(
         "g2p.refugee.location", relation="g2p_refugee_program_location_rel",
         column1="program_id", column2="location_id", string="Target locations",
@@ -149,9 +168,10 @@ class G2PProgramDefinition(models.Model):
     # per field name, so a readonly="1" node makes EVERY copy readonly - which
     # silently froze the editable one in the Cycles & entitlements tab.
     rpcms_benefit_amount_shown = fields.Float(
-        "Amount per household", digits=(16, 0), compute="_compute_rpcms_budget",
-        help="What one eligible household is entitled to. Set it with the "
-             "entitlement rule, in the Cycles & entitlements tab.")
+        "Amount", digits=(16, 0), compute="_compute_rpcms_budget",
+        help="What one eligible household - or one eligible person, for a programme "
+             "for a group - is entitled to. Set it with the entitlement rule, in the "
+             "Cycles & entitlements tab.")
     rpcms_total_amount_shown = fields.Float(
         "Amount allocated to this programme", digits=(16, 0),
         compute="_compute_rpcms_budget",
@@ -181,6 +201,47 @@ class G2PProgramDefinition(models.Model):
         for rec in self:
             rec.rpcms_result_count = len(rec.rpcms_result_ids)
             rec.rpcms_eligible_count = len(rec.rpcms_result_ids.filtered("eligible"))
+
+    @api.depends("rpcms_recipient")
+    def _compute_rpcms_amount_basis(self):
+        for rec in self:
+            rec.rpcms_amount_basis = rec._rpcms_per_label()
+
+    def _rpcms_per_label(self, plural=False):
+        """'per household' or 'per eligible child', for the officer."""
+        self.ensure_one()
+        if (self.rpcms_recipient or "household") == "household":
+            return "households" if plural else "per household (the head collects)"
+        unit = {"children": ("child", "children"), "adults": ("adult", "adults"),
+                "female": ("female member", "female members"),
+                "male": ("male member", "male members"),
+                "elderly": ("member aged 60+", "members aged 60+"),
+                "everyone": ("member", "members")}[self.rpcms_recipient]
+        return unit[1] if plural else f"per eligible {unit[0]} (each receives their own share)"
+
+    @api.onchange("rpcms_rule_ids")
+    def _onchange_rpcms_suggest_recipient(self):
+        """A rule on a group's count suggests the programme is for that group
+        (children >= 1 -> Children). Only a suggestion, and only while the
+        programme is still for the whole household: the officer decides."""
+        for rec in self:
+            if (rec.rpcms_recipient or "household") != "household":
+                continue
+            groups = {RULE_SUGGESTS.get(r.field) for r in rec.rpcms_rule_ids if r.enabled}
+            groups.discard(None)
+            if len(groups) == 1:
+                rec.rpcms_recipient = groups.pop()
+
+    @api.constrains("rpcms_recipient")
+    def _check_rpcms_recipient_locked(self):
+        """What was handed out was handed out to someone: once anything has
+        been distributed, who receives the aid can no longer change."""
+        Line = self.env["g2p.refugee.distribution"].sudo()
+        for rec in self:
+            if Line.search_count([("program_id", "=", rec.id), ("distributed", "=", True)]):
+                raise ValidationError(
+                    f"{rec.program_mnemonic} has already distributed aid, so who receives it "
+                    f"can no longer change. Create a new programme instead.")
 
     @api.depends("program_mnemonic", "is_refugee_programme")
     def _compute_rpcms_entitlement_rule(self):
@@ -227,7 +288,11 @@ class G2PProgramDefinition(models.Model):
         per = self.rpcms_benefit_amount
         if per > 0:
             n = int(remaining // per)
-            return (f"{so_far} — enough for {n} more household{'' if n == 1 else 's'} "
+            unit = self._rpcms_per_label(plural=True)
+            if n == 1:
+                unit = {"households": "household", "children": "child"}.get(
+                    unit, unit.rstrip("s"))
+            return (f"{so_far} — enough for {n} more {unit} "
                     f"at {money(self.env, per)} each.")
         return so_far + "."
 
@@ -445,7 +510,7 @@ class G2PProgramDefinition(models.Model):
         return recs
 
     _RPCMS_PROVISION_FIELDS = {"rpcms_benefit_type", "rpcms_benefit_amount", "program_mnemonic",
-                               "description", "target_registry"}
+                               "description", "target_registry", "rpcms_recipient"}
 
     def write(self, vals):
         res = super().write(vals)
@@ -502,9 +567,15 @@ class G2PProgramDefinition(models.Model):
                             "max_quantity": self.rpcms_benefit_amount})
 
             Ent = self.env["g2p.entitlement.rule.definition"].sudo()
+            # For a group, PBMS multiplies the amount by the household's count
+            # of that group (its own entitlement-rule multiplier).
+            multiplier = recipient_multiplier(self.rpcms_recipient)
+            per = ("per household" if not multiplier else
+                   f"per eligible person ({RECIPIENTS[self.rpcms_recipient][0]})")
             ent_vals = {"program_id": self.id, "benefit_code_id": benefit.id,
                         "mnemonic": f"{code}-ENT",
-                        "description": f"{self.rpcms_benefit_type} per household",
+                        "description": f"{self.rpcms_benefit_type} {per}",
+                        "multiplier": multiplier or False,
                         "target_registry": REFUGEE, "quantity": self.rpcms_benefit_amount,
                         "decimal_places": 0,
                         "pbms_domain": domain_for("enrolled_in", "=", code)}

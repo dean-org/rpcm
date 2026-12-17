@@ -81,6 +81,35 @@ PARTNER_CR_SERVER_OWNED = (
     "permit_expiry_date", "validation_status", "validated_by", "validated_at",
     "validation_note", "mou_status", "mou_signed_at", "mou_signed_by",
     "mou_document_id", "mou_document_sha256",
+    # The operating area is a cache of the address (geo_lowest_level_value_id),
+    # re-derived on approval below. PBMS and the one-partner-per-zone rule read
+    # operating_zones, so a typed value would put a partner somewhere it is not.
+    "operating_region", "operating_districts", "operating_settlements", "operating_zones",
+    "adapter_mode",
+)
+# Same rule for a household (intake_validation.HOUSEHOLD_SERVER_OWNED): its
+# reference is generated, its ProGres ID and answer are its head's, and the
+# region...zone columns are a cache of the address.
+HOUSEHOLD_CR_SERVER_OWNED = (
+    "functional_record_id", "progres_id",
+    "last_auth_outcome", "last_auth_reference", "last_auth_at",
+    "region", "district", "settlement", "zone",
+)
+# And a member: the ProGres answer is the server's, the household's ID its head's.
+MEMBER_CR_SERVER_OWNED = (
+    "last_auth_outcome", "last_auth_reference", "last_auth_at", "household_progres_id",
+)
+PARTNER_GEO_COLUMNS = {"region": "operating_region", "district": "operating_districts",
+                       "settlement": "operating_settlements", "zone": "operating_zones"}
+
+# A submission still holds the identifiers on it while it waits for approval,
+# and after approval until the register has them. Once ingested its intake rows
+# stay behind but no longer hold anything: the register does. (Until 17 Dec 2026
+# every APPROVED submission held its IDs for ever, so a person removed from one
+# household by a change request could never be registered again.)
+SUBMISSION_STILL_OPEN = (
+    "(s.approval_status = 'PENDING' or (s.approval_status = 'APPROVED' and "
+    "coalesce(s.register_ingest_process_status, '') not in ('PROCESSED', 'COMPLETED')))"
 )
 
 
@@ -117,18 +146,6 @@ async def _pbms_rows(sql: str, *args) -> list[dict]:
         return [dict(r) for r in await conn.fetch(sql, *args)]
     finally:
         await conn.close()
-
-
-def _programme_of(record: dict) -> str:
-    """The programme a household record is registered under, or ''.
-
-    A household with none is waiting to be assigned, which is the normal path
-    for every bulk import and every form: the programme is decided afterwards,
-    on the Assign households screen. Since 8 Dec 2026 a programme is all that
-    screen sets - the partners serving the household follow from its zone - so
-    a programme with no partner is a whole decision, not half of one.
-    """
-    return (record.get("programme_code") or "").strip()
 
 
 # THE MoU IS OUT OF THE FLOW (25 Nov 2026, client decision). RPCMS cannot hold
@@ -218,6 +235,50 @@ class _RpcmsDomainService(G2PRegisterDomainService):
     async def validate_domain_attributes(self, records: list[dict]):
         return None
 
+    async def _payload(self, change_request, session):
+        from openg2p_registry_core.models import G2PRegisterChangeRequestPayload
+
+        return (await session.execute(select(G2PRegisterChangeRequestPayload).where(
+            G2PRegisterChangeRequestPayload.change_request_id == change_request.change_request_id
+        ))).scalar()
+
+    async def _drop_server_owned(self, change_request, session, fields) -> list[dict]:
+        """Drop client values for server-owned fields from an approved change
+        before it is applied. Returns the payload items that will be applied."""
+        payload = await self._payload(change_request, session)
+        if not payload or not payload.change_payload:
+            return []
+        applied, changed = [], False
+        for item in payload.change_payload:
+            if not isinstance(item, dict) or item.get("edit_action") in ("DELETE", "NO_CHANGE"):
+                continue
+            applied.append(item)
+            for key in fields:
+                if key in item:
+                    item.pop(key)
+                    changed = True
+        if changed:
+            _logger.info("change %s: dropped server-owned fields",
+                         change_request.change_request_id)
+        flag_modified(payload, "change_payload")
+        session.add(payload)
+        return applied
+
+
+def rederive_location(row, mapping: dict[str, str] | None = None) -> None:
+    """Refresh a row's cached location columns from its address after a change
+    request. Intake fills them (intake_validation._derive_location); without
+    this a household or partner that MOVED kept its old region...zone."""
+    from .geo_derivation import GeoDerivationService
+
+    hierarchy = getattr(row, "geo_code_hierarchy_json", None)
+    if not hierarchy:
+        return
+    for level, value in GeoDerivationService.flatten(hierarchy).items():
+        column = mapping.get(level) if mapping is not None else level
+        if column and hasattr(row, column):
+            setattr(row, column, value)
+
 
 # =============================================================== NGO partner
 class G2PRegisterDomainServiceNGOPartner(_RpcmsDomainService):
@@ -291,37 +352,21 @@ class G2PRegisterDomainServiceNGOPartner(_RpcmsDomainService):
         session.add(row)
         _logger.info("partner %s ingested -> %s", row.functional_record_id, row.validation_status)
 
-    async def _payload(self, change_request, session):
-        from openg2p_registry_core.models import G2PRegisterChangeRequestPayload
-
-        return (await session.execute(select(G2PRegisterChangeRequestPayload).where(
-            G2PRegisterChangeRequestPayload.change_request_id == change_request.change_request_id
-        ))).scalar()
-
     async def pre_approve(self, change_request, session):
         """Drop server-owned fields from the change before it is applied."""
-        payload = await self._payload(change_request, session)
-        if not payload or not payload.change_payload:
-            return
-        changed = False
-        for item in payload.change_payload:
-            if isinstance(item, dict):
-                for key in PARTNER_CR_SERVER_OWNED:
-                    if key in item:
-                        item.pop(key)
-                        changed = True
-        if changed:
-            flag_modified(payload, "change_payload")
-            session.add(payload)
-            _logger.info("change %s: dropped server-owned partner fields",
-                         change_request.change_request_id)
+        await self._drop_server_owned(change_request, session, PARTNER_CR_SERVER_OWNED)
 
     async def post_approve(self, change_request, session):
         """Step 4 (demo signing): stamp the MoU SIGNED when the change asked for it."""
         from ..models import G2PRegisterNGOPartner
 
         row = await session.get(G2PRegisterNGOPartner, change_request.internal_record_id)
-        if row is None or not row.mou_sign_requested:
+        if row is None:
+            return
+        # A partner that moved works in its new zone, for PBMS too.
+        rederive_location(row, PARTNER_GEO_COLUMNS)
+        session.add(row)
+        if not row.mou_sign_requested:
             return
         row.mou_sign_requested = False
         if row.validation_status == "VALIDATED" and row.mou_status != "SIGNED":
@@ -343,22 +388,15 @@ class G2PRegisterDomainServiceRefugeeHousehold(_RpcmsDomainService):
     search_keys = ("functional_record_id", "progres_id", "programmes", "zone")
 
     async def validate_domain_attributes(self, records: list[dict]):
-        # Only what this section carries. The programme and the location live
-        # in SEPARATE sections, so the cross-field check needs both halves:
-        # intake_validation merges them and calls check_programme itself, and
-        # validate_intake_submission below checks again before approval.
-        #
-        # NO PROGRAMME IS ALLOWED. A household may be registered without one:
-        # a bulk import never sets it, and it is assigned afterwards over the
-        # register (see ../../assignment/service.py). No partner is ever chosen
-        # here: since 8 Dec 2026 who serves a household follows from its zone,
-        # which is why the address must be full.
+        # A household is registered WITHOUT a programme: it is enrolled
+        # afterwards, on the Assign households screen (../../assignment/
+        # service.py), which runs check_programme. No partner is chosen here
+        # either: who serves a household follows from its zone, which is why
+        # the address must be full.
         for record in records or []:
             if not isinstance(record, dict):
                 continue
             await require_full_address(record, "The household")
-            if _programme_of(record):
-                await self.check_programme(record)
             await self.check_enrolments_still_fit(record)
 
     async def check_enrolments_still_fit(self, record: dict) -> None:
@@ -381,29 +419,6 @@ class G2PRegisterDomainServiceRefugeeHousehold(_RpcmsDomainService):
             await self.check_programme({"programme_code": row["programme_code"],
                                         "geo_lowest_level_value_id": location},
                                        running_only=True)
-
-    async def validate_intake_submission(self, submission, session):
-        """Last gate before approval: the whole household, from every section.
-
-        A reviewer can approve a submission whose sections were each valid on
-        their own - programme saved first, then a location outside its target
-        area. This sees all of it at once.
-        """
-        from ..models import G2PIntakeFormRefugeeHousehold
-
-        rows = (await session.scalars(select(G2PIntakeFormRefugeeHousehold).where(
-            G2PIntakeFormRefugeeHousehold.submission_id == submission.submission_id))).all()
-        for row in rows:
-            record = {
-                "programme_code": row.programme_code,
-                "geo_lowest_level_value_id": row.geo_lowest_level_value_id,
-            }
-            # No programme is a legitimate state to be approved in. The
-            # household is real; its programme is decided next, on the
-            # Assign households screen.
-            if not _programme_of(record):
-                continue
-            await self.check_programme(record)
 
     async def check_programme(self, record: dict, running_only: bool = False) -> None:
         """Under an active programme, inside the programme's target area.
@@ -461,6 +476,20 @@ class G2PRegisterDomainServiceRefugeeHousehold(_RpcmsDomainService):
 
     async def post_ingest(self, register_id: str, register_row, session):
         await recompute_composition(register_row.internal_record_id, session)
+
+    async def pre_approve(self, change_request, session):
+        """A change request may not type the reference, the head's ProGres ID
+        or answer, or the cached region...zone (intake strips the same)."""
+        await self._drop_server_owned(change_request, session, HOUSEHOLD_CR_SERVER_OWNED)
+
+    async def post_approve(self, change_request, session):
+        """A household that moved is recorded in its new region...zone."""
+        from ..models import G2PRegisterRefugeeHousehold
+
+        row = await session.get(G2PRegisterRefugeeHousehold, change_request.internal_record_id)
+        if row is not None:
+            rederive_location(row)
+            session.add(row)
 
 
 # =========================================================== household member
@@ -530,6 +559,116 @@ class G2PRegisterDomainServiceHouseholdMember(_RpcmsDomainService):
         if register_row.link_internal_record_id:
             await recompute_composition(register_row.link_internal_record_id, session)
 
+    # ---------------------------------------------- the members list changes
+    # Intake authenticates every member with ProGres and refuses a person
+    # already registered (intake_validation._verify_members); post_ingest
+    # counts the household. Until 17 Dec 2026 a CHANGE REQUEST to the members
+    # list did neither: a member added or re-identified was never asked of
+    # ProGres or checked against other households, and the household kept the
+    # size and counts PBMS multiplies entitlements by - so a programme paid per
+    # child could split three children's amount between two.
+
+    async def pre_approve(self, change_request, session):
+        """Each new or re-identified member authenticates with ProGres and is
+        not registered anywhere else, or the change is not applied."""
+        from ..models import G2PRegisterHouseholdMember
+        from .intake_validation import G2PRefugeeIntakeFormDataService, _naive
+
+        payload = await self._payload(change_request, session)
+        items = [i for i in (payload.change_payload or []) if isinstance(i, dict)] \
+            if payload else []
+        leaving = {i.get("internal_record_id") for i in items
+                   if i.get("edit_action") == "DELETE" and i.get("internal_record_id")}
+        household = change_request.internal_record_id
+        answers: dict[str, tuple] = {}
+        for item in await self._drop_server_owned(change_request, session,
+                                                  MEMBER_CR_SERVER_OWNED):
+            individual = (item.get("individual_progres_id") or "").strip().upper()
+            if not individual:
+                continue  # validate_domain_attributes names the person
+            item["individual_progres_id"] = individual
+            rid = item.get("internal_record_id")
+            current = await session.get(G2PRegisterHouseholdMember, rid) if rid else None
+            if current is not None and (current.individual_progres_id or "").upper() == individual:
+                continue  # the same person, already authenticated
+            name = (item.get("member_name") or (current.member_name if current else "")
+                    or "this member").strip()
+            await self._refuse_if_registered(individual, name, household,
+                                             leaving | ({rid} if rid else set()), session)
+            result = await G2PRefugeeIntakeFormDataService._authenticate(
+                individual, f"{name}'s ProGres ID")
+            # Stamped on the row in post_approve: the payload is JSON, and the
+            # platform does not turn a string back into a timestamp on UPDATE.
+            answers[individual] = (result.outcome, result.reference,
+                                   _naive(result.authenticated_at))
+            _logger.info("change %s: ProGres authenticated member %s ref=%s",
+                         change_request.change_request_id, individual, result.reference)
+        change_request._rpcms_progres_answers = answers
+
+    @staticmethod
+    async def _refuse_if_registered(individual: str, name: str, household: str | None,
+                                    leaving: set, session) -> None:
+        """The person is not a member of another household, the head of a
+        household registered before members had IDs, or on a submission that
+        is still open. A row this same change removes does not count."""
+        leaving_rows = [str(r) for r in leaving] or [""]
+        member = (await session.execute(text(
+            "select coalesce(household_progres_id, '(unknown)') from "
+            "g2p_register_household_members where individual_progres_id = :v "
+            "and record_status = 'ACTIVE' "
+            "and internal_record_id::text <> all(cast(:leaving as text[])) limit 1"),
+            {"v": individual, "leaving": leaving_rows})).first()
+        head = (await session.execute(text(
+            "select functional_record_id from g2p_register_refugee_households "
+            "where progres_id = :v and record_status = 'ACTIVE' "
+            "and internal_record_id::text <> :hh limit 1"),
+            {"v": individual, "hh": str(household or "")})).first()
+        if member or head:
+            where = f"a member of household {member[0]}" if member else head[0]
+            _fail(f"{name}'s ProGres ID {individual} is already registered as {where}. "
+                  "Each person may be registered once: remove them from that household "
+                  "first. Nothing was changed.")
+        pending = (await session.execute(text(
+            "select s.application_reference from g2p_intake_form_submissions s "
+            "join g2p_intake_form_household_members f on f.submission_id = s.submission_id "
+            f"where f.individual_progres_id = :v and {SUBMISSION_STILL_OPEN} "
+            "union all select s.application_reference from g2p_intake_form_submissions s "
+            "join g2p_intake_form_refugee_households f on f.submission_id = s.submission_id "
+            f"where f.progres_id = :v and {SUBMISSION_STILL_OPEN} limit 1"),
+            {"v": individual})).first()
+        if pending:
+            _fail(f"{name}'s ProGres ID {individual} is on submission {pending[0]}, which "
+                  "is not in the register yet. Finish or reject that one first. Nothing "
+                  "was changed.")
+
+    async def post_approve(self, change_request, session):
+        """Stamp the ProGres answers, then count the household again from the
+        members it now has."""
+        from ..models import G2PRegisterHouseholdMember
+
+        payload = await self._payload(change_request, session)
+        items = [i for i in (payload.change_payload or []) if isinstance(i, dict)] \
+            if payload else []
+        household = change_request.internal_record_id or next(
+            (i["link_internal_record_id"] for i in items if i.get("link_internal_record_id")),
+            None)
+        if not household:
+            return
+        await session.flush()  # the added, changed and removed rows
+        members = (await session.scalars(select(G2PRegisterHouseholdMember).where(
+            G2PRegisterHouseholdMember.link_internal_record_id == household,
+            G2PRegisterHouseholdMember.record_status == "ACTIVE"))).all()
+        if not members and any(i.get("edit_action") == "DELETE" for i in items):
+            _fail("This change removes every member, the head too. A household keeps its "
+                  "head; withdraw the household instead. Nothing was changed.")
+        answers = getattr(change_request, "_rpcms_progres_answers", None) or {}
+        for m in members:
+            answer = answers.get((m.individual_progres_id or "").upper())
+            if answer:
+                m.last_auth_outcome, m.last_auth_reference, m.last_auth_at = answer
+                session.add(m)
+        await recompute_composition(household, session)
+
 
 async def recompute_composition(household_internal_id: str, session) -> None:
     """Household size and composition come from the members listed.
@@ -556,6 +695,7 @@ async def recompute_composition(household_internal_id: str, session) -> None:
     household.number_of_male_members = sum(1 for m in members if m.sex == "MALE")
     household.number_of_elderly_members = sum(
         1 for m in members if (m.age or 0) >= ELDERLY_AGE)
+    household.number_of_adult_members = sum(1 for m in members if (m.age or 0) >= 18)
     # The household's ProGres ID is its head's own (since 8 Dec 2026). A
     # household registered before members had IDs keeps the one it was given.
     head = next((m for m in members

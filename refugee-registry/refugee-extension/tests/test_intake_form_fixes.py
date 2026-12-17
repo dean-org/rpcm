@@ -183,8 +183,8 @@ def test_household_form_has_programme_partner_and_members():
 
 
 def test_composition_is_calculated_not_typed():
-    assert "number_of_elderly_members" in {x["widget-id"] for x in _widgets(
-        _section("refugee_household_composition_section"))}
+    assert {"number_of_elderly_members", "number_of_adult_members"} <= {
+        x["widget-id"] for x in _widgets(_section("refugee_household_composition_section"))}
     for wid, w in {x["widget-id"]: x for x in
                    _widgets(_section("refugee_household_composition_section"))}.items():
         assert w.get("widget-readonly") is True, wid

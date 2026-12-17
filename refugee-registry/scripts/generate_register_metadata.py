@@ -338,12 +338,9 @@ SECTIONS = [
                 helptext="Issued by RPCMS when the household is registered."),
               w("text", "progres_id", "Head's ID", HH, readonly=True,
                 helptext="The head of household's ProGres ID, from the members list."),
-              # PAUSED 25 Nov 2026 (client): the ID expiry date is not part of
-              # the flow for now - not on the form, the record, the list or the
-              # CSV. It returns with the ID renewal flow, which needs it. The
-              # column, the model field and the import's handling all stay; only
-              # the widget is left out. Restore by uncommenting this line.
-              # w("date", "id_expiry_date", "Refugee ID expires", HH),
+              # The ID expiry date was PAUSED on 25 Nov 2026 (client) and its
+              # column dropped on 11 Dec 2026. It returns with the ID renewal
+              # flow: add the column back to the household model first.
               ],
              [w("select", "last_auth_outcome", "ProGres authentication", HH,
                 options=[("YES", "Authenticated"), ("NO", "Not authenticated"),
@@ -394,6 +391,8 @@ SECTIONS = [
              [w("number", "number_of_female_members", "Female members", HH, readonly=True),
               w("number", "number_of_male_members", "Male members", HH, readonly=True),
               w("number", "number_of_elderly_members", "Members aged 60+", HH,
+                readonly=True),
+              w("number", "number_of_adult_members", "Adults (18+)", HH,
                 readonly=True)]),
      False, VIEW_ONLY),
     (HH, "refugee_household_pmt_section", HH, "hh_pmt",
@@ -608,14 +607,13 @@ TRANSLATIONS = {
     # Each member's own is "individual_progres_id", labelled "ID" on the table.
     "progres_id": "Head's ID",
     "individual_progres_id": "ID",
-    "id_expiry_date": "Refugee ID expires",
     "household_size": "Household size",
     "number_of_children": "Children (under 18)",
     "number_of_female_members": "Female members",
     "number_of_male_members": "Male members",
     "number_of_elderly_members": "Members aged 60+",
+    "number_of_adult_members": "Adults (18+)",
     "programmes": "Programmes",
-    "programme_code": "Programme",
     "registered_by_partner": "Registered by",
     "last_auth_outcome": "ProGres authentication",
     "last_auth_reference": "ProGres reference",
@@ -624,7 +622,6 @@ TRANSLATIONS = {
     "district": "District",
     "settlement": "Settlement",
     "zone": "Zone",
-    "village": "Village",
 
     # --- household member -----------------------------------------------------
     "member_name": "Name",

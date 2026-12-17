@@ -77,6 +77,7 @@
             <field name="rpcms_start_date" required="is_refugee_programme"/>
             <field name="rpcms_end_date" required="is_refugee_programme"/>
             <field name="rpcms_benefit_type" required="is_refugee_programme"/>
+            <field name="rpcms_recipient" required="is_refugee_programme"/>
           </group>
           <group>
             <field name="rpcms_target_location_ids" widget="many2many_tags" options="{'no_create': True}" required="is_refugee_programme"/>
@@ -170,10 +171,11 @@
                  context="{'tree_view_ref': 'g2p_refugee_programme.view_rpcms_result_tree'}"/>
         </page>
         <page string="Cycles &amp; entitlements" name="rpcms_cycles" invisible="not is_refugee_programme">
-          <group string="Entitlement rule — what each household gets">
+          <group string="Entitlement rule — what each household (or person) gets">
             <group>
               <field name="rpcms_benefit_type" readonly="1"/>
               <field name="rpcms_benefit_amount" placeholder="e.g. 150000"/>
+              <field name="rpcms_amount_basis"/>
               <field name="rpcms_entitlement_rule_id"/>
             </group>
             <group>
@@ -184,7 +186,10 @@
               <field name="rpcms_amount_remaining"/>
             </group>
           </group>
-          <p class="text-muted">Every eligible household in a cycle is entitled to this one amount —
+          <p class="text-muted">For a programme for the <strong>whole household</strong>, every eligible
+            household in a cycle is entitled to this one amount, collected by its head. For a programme
+            for a <strong>group</strong> (children, adults…) it is the amount per eligible person: PBMS
+            multiplies it by how many the household has, and each person receives their own share.
             PBMS writes it to the entitlement rule above. Change it and press
             <strong>Assign entitlements</strong> again: the amounts are replaced, not duplicated.
             The <strong>amount allocated to this programme</strong> is the budget the total is measured against; change
@@ -231,6 +236,7 @@
         <field name="rpcms_donor_name" optional="hide"/>
         <field name="rpcms_total_amount" optional="hide" sum="Total"/>
         <field name="rpcms_benefit_amount" optional="hide"/>
+        <field name="rpcms_recipient" optional="hide"/>
         <field name="rpcms_amount_assigned" optional="hide"/>
         <field name="rpcms_amount_remaining" optional="hide"/>
       </xpath>

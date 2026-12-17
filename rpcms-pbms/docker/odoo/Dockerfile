@@ -11,5 +11,6 @@ USER root
 COPY odoo/pbms_theme_extension ${EXTRA_ADDONS_DIR}/pbms-extensions/pbms_theme_extension
 COPY odoo/g2p_registry_type_addon ${EXTRA_ADDONS_DIR}/pbms-extensions/g2p_registry_type_addon
 COPY odoo/g2p_registry_addon ${EXTRA_ADDONS_DIR}/pbms-extensions/g2p_registry_addon
+COPY odoo/g2p_beneficiary_authentication ${EXTRA_ADDONS_DIR}/pbms-extensions/g2p_beneficiary_authentication
 COPY odoo/g2p_refugee_programme ${EXTRA_ADDONS_DIR}/pbms-extensions/g2p_refugee_programme
 USER odoo

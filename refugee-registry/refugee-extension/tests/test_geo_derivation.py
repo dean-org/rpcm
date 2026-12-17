@@ -22,13 +22,13 @@ MARY_PONI_HIERARCHY = {
         {"level_mnemonic": "zone", "level_value_id": "UG-WN-YUM-BDB-Z3", "level_value_mnemonic": "Zone 3"},
     ]
 }
-NONE = {"region": None, "district": None, "settlement": None, "zone": None, "village": None}
+NONE = {"region": None, "district": None, "settlement": None, "zone": None}
 
 
 def test_flattens_to_codes_not_names():
     assert GeoDerivationService.flatten(MARY_PONI_HIERARCHY) == {
         "region": "UG-WN", "district": "UG-WN-YUM", "settlement": "UG-WN-YUM-BDB",
-        "zone": "UG-WN-YUM-BDB-Z3", "village": None,
+        "zone": "UG-WN-YUM-BDB-Z3",
     }
 
 
@@ -61,7 +61,7 @@ def test_unknown_levels_are_ignored_not_fatal():
 def test_apply_sets_the_columns_on_a_record():
     class Row:
         geo_code_hierarchy_json = MARY_PONI_HIERARCHY
-        region = district = settlement = zone = village = None
+        region = district = settlement = zone = None
 
     row = Row()
     GeoDerivationService().apply(row)

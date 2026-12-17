@@ -21,6 +21,28 @@ docker exec -it func-gate-rp-postgres-1 psql -U postgres -d refugee_registry
 docker exec -it refugee-pbms-postgres   psql -U postgres -d pbms
 ```
 
+### 1.1 Which tables each step writes
+
+The demo steps (`refugee-registry/docs/DEMO_GUIDE.md`) in order. The traces
+in 05 (registry) and 07 (PBMS) show the code path behind each row.
+
+| Step | System | Tables that get rows |
+|---|---|---|
+| **0** Donor commitment (AMP) | PBMS | `g2p_amp_record` |
+| **1** Create a programme | PBMS | `g2p_program_definition`, `g2p_refugee_eligibility_rule`, `g2p_refugee_program_location_rel`. Generated from them (`_rpcms_provision`): `g2p_eligibility_rule_definition`, `g2p_benefit_codes`, `g2p_program_benefit_codes`, `g2p_entitlement_rule_definition`, `g2p_workflow_stage_definition`. `master_data`: `g2p_attribute_values` (the `RPCMS_PROGRAMME` list) |
+| **2** Register a partner | Registry | `g2p_intake_form_submissions`, `g2p_intake_form_ngo_partners`. On submit, `awe`: `approval_request`, `approval_task` |
+| **3** OPM approves it | AWE → Registry | `awe`: `approval_decision`, `approval_event`. Then the ingest writes `g2p_register_ngo_partners` and `g2p_register_history_ngo_partners` |
+| **4** Sign the MoU (paused) | Registry | `g2p_register_change_requests` / `_payloads` and the approval rows; on approval the partner row is updated and a history row added |
+| **5** Link a partner to a programme | PBMS | `g2p_agency` (the partner, projected from the registry), `g2p_agency_program_benefit_codes` (the link). `master_data`: `g2p_attribute_values` (the `RPCMS_PARTNER` list) |
+| **6** Register a household (form) | Registry | `g2p_intake_form_submissions`, `g2p_intake_form_refugee_households`, `g2p_intake_form_household_members`, approval rows. After approval: `g2p_register_refugee_households`, `g2p_register_household_members` and their `_history_` tables |
+| **6** (CSV import) | Registry | `g2p_rpcms_import_batches`, `g2p_rpcms_import_households`, `g2p_rpcms_import_members`, `g2p_rpcms_import_mappings`; then the same path as the form, one submission per household |
+| **6b** Enrol in a programme | Registry | `g2p_rpcms_programme_enrolments`, `g2p_rpcms_assignments` (the trail); `programmes` on the household row is rewritten |
+| **7** Run eligibility | PBMS | `g2p_enrollment_cycle`, `g2p_beneficiary_list`. Worker, in `pbms_bgtask`: `beneficiary_list_details`, `beneficiary_list_summary_household`. Then `g2p_refugee_eligibility_result`, one row per household |
+| **7b** Approve eligibility | PBMS | `g2p_beneficiary_list` (status only) |
+| **8–9** Cycle and entitlements | PBMS | `g2p_disbursement_cycle`, `g2p_beneficiary_list`, `pbms_bgtask.beneficiary_list_details`. Then `g2p_refugee_entitlement` (one per household), `g2p_refugee_household_member` (its members at that moment) and `g2p_refugee_distribution` (one line per person who receives the aid) |
+| **10** Verify (eSignet) | PBMS | `g2p_beneficiary_auth_transaction`, one row per attempt, passed or failed. A pass is written onto the `g2p_refugee_distribution` line |
+| **10** Mark distributed | PBMS | `g2p_refugee_distribution` (distributed, who collected, receipt number from `ir_sequence`); the transaction is marked used. **Nothing in the registry**: the assistance ledger has no writer yet |
+
 ---
 
 ## 2. `refugee_registry` — the registry
@@ -70,7 +92,7 @@ Register IDs are fixed uuids; they appear in several SQL files, so do not change
 
 | Mnemonic | register_id | Kind | Parent | Intake form? | Key business columns |
 |---|---|---|---|---|---|
-| `RefugeeHousehold` | `b1f0a2c4-5d36-4e71-9a08-2c7e5d1f3a90` | REGISTER | — | **yes** `refugee_household_intake_form` | `progres_id`, `id_expiry_date` (column kept; **off every screen and the import since 25 Nov 2026**), `household_size`, `number_of_children/_female_members/_male_members/_elderly_members` (aged 60+, since 8 Dec 2026), `region/district/settlement/zone/village` (derived), `programmes` (read-only copy of the ACTIVE enrolments, §2.7), `programme_code` (superseded, §2.7), `registered_by_partner`, `last_auth_outcome/_reference/_at` |
+| `RefugeeHousehold` | `b1f0a2c4-5d36-4e71-9a08-2c7e5d1f3a90` | REGISTER | — | **yes** `refugee_household_intake_form` | `progres_id`, `household_size`, `number_of_children/_female_members/_male_members/_elderly_members` (aged 60+, since 8 Dec 2026)`/_adult_members` (18+, since 10 Dec 2026), `region/district/settlement/zone` (derived), `programmes` (read-only copy of the ACTIVE enrolments, §2.7), `registered_by_partner`, `last_auth_outcome/_reference/_at` |
 | `NGOPartner` | `c2a1b3d5-6e47-4f82-8b19-3d8f6e2a4b01` | REGISTER | — | **yes** `refugee_ngo_partner_intake` | `organisation_name`, `ursb_*`, `ngo_bureau_*`, `permit_expiry_date`, `compliance_status`, `validation_status`, `mou_*`, `operating_*`, `sectors`, contacts |
 | `AssistanceLedger` | `d3b2c4e6-7f58-4093-9c2a-4e907f3b5c12` | REGISTER | — | no | `household_progres_id`, `assistance_type`, `cycle_code`, `partner_functional_id`, `value_ugx`, `handover_at`, `client_event_uuid`, `capture_mode`, `sync_status` |
 | `AssistanceReferral` | `a6e5f719-a28b-4306-be5d-71239c6e8f45` | TABLE | ledger | no | the attempted key, `conflicting_ledger_record_id`, `detection` (PRECHECK/RACE), `value_ugx_avoided`, `state` |
@@ -131,11 +153,27 @@ the form layout), `g2p_register_schemas` (search columns), `g2p_register_ui_tabs
 
 Discarding a batch never touches the registry. See 05 Trace F.
 
-The batch and household rows also carried `programme_code` and
-`registered_by_partner` until 24 Nov 2026. They are gone from the models. **An
-existing database still has the columns**, empty and unread: `create_migrate`
-adds columns and never drops them, and dropping one by hand would be the only
-destructive step in an otherwise additive migration.
+### 2.6a Retired columns (dropped 11 Dec 2026)
+
+`create_migrate` only ever adds columns, so retired ones used to linger empty.
+On 11 Dec 2026 they were dropped. The staff API's startup does it
+(`app.py`, `RETIRED_COLUMNS` / `_drop_retired_columns`, `DROP COLUMN IF EXISTS`),
+so an older database is brought into line on its next start:
+
+| Table | Dropped | Why |
+|---|---|---|
+| `g2p_register_refugee_households` and its `_history_` / `_intake_form_` twins | `programme_code` | Superseded by enrolments (§2.7). Startup first copies any value into an enrolment, then drops it |
+| same | `village` | Master Data has no village level (the seed deletes it), so it was never filled |
+| same | `id_expiry_date` | Paused 25 Nov 2026. It comes back with the ID renewal flow, which has its own `id_expiry_date` on `g2p_register_id_renewal_requests` |
+| `g2p_rpcms_import_batches` | `programme_code`, `registered_by_partner`, `mapped_by`, `mapped_at` | Left the model on 24 Nov 2026 |
+| `g2p_rpcms_import_households` | `programme_code`, `registered_by_partner`, `id_expiry_date` | Same |
+
+The empty columns that remain on a register (`latitude`, `longitude`,
+`altitude`, `plus_code`, `address_line_1/2`, `postal_code`, `country_code`,
+`link_foundational_id`, `record_image_document_id`, `record_status_reason`) come
+from the platform's `G2PRegister` / `G2PGeo` base classes in `refs/` and are
+mapped by PBMS's registry adapters. They stay: removing them means forking the
+platform.
 
 ### 2.7 Programme enrolments and the assignment trail (ours, not registers)
 
@@ -148,17 +186,11 @@ The enrolments table is the **answer** to "which programmes is this household
 in". A household may have several ACTIVE rows — never two whose programmes
 have the same benefit type and overlapping dates; that rule needs PBMS's terms,
 so it is enforced by the assignment service (05 Trace G), not by a constraint.
-Two columns on `g2p_register_refugee_households` sit beside it:
-
-* **`programmes`** — a read-only, comma-joined copy of the ACTIVE codes, kept by
-  the assignment service, for the record screen and the list's search. Never
-  the source of truth.
-* **`programme_code`** — **superseded**. Until 8 Dec 2026 it was the one
-  programme. The staff API's startup (`app.py`, `_backfill`) copies it into an
-  enrolment once, only where the pair has **no** enrolment of any status (so a
-  withdrawal is never undone), and fills `programmes` and
-  `number_of_elderly_members` where empty. Nothing reads or writes it after
-  that; it is kept because `create_migrate` never drops a column.
+One column on `g2p_register_refugee_households` sits beside it:
+**`programmes`**, a read-only, comma-joined copy of the ACTIVE codes, kept by
+the assignment service, for the record screen and the list's search. Never the
+source of truth. (The old one-programme column, `programme_code`, was copied
+into enrolments at startup and dropped on 11 Dec 2026 — §2.6a.)
 
 "Who serves it" is **not stored anywhere** (8 Dec 2026): it is worked out on
 every read from each programme's partner links in PBMS and the household's
@@ -212,7 +244,7 @@ PBMS models we create or touch (table = model name with `.` → `_`):
 
 | Table | Model | Role |
 |---|---|---|
-| `g2p_program_definition` | `g2p.program.definition` (+ our fields) | A programme. RPCMS adds `is_refugee_programme` (= `target_registry == 'refugee_household'`), `rpcms_start_date/_end_date`, `rpcms_benefit_type`, `rpcms_benefit_amount` (per household), `rpcms_total_amount` (budget), `rpcms_benefit_code_id`, `rpcms_entitlement_rule_id`, `rpcms_rules_changed` |
+| `g2p_program_definition` | `g2p.program.definition` (+ our fields) | A programme. RPCMS adds `is_refugee_programme` (= `target_registry == 'refugee_household'`), `rpcms_start_date/_end_date`, `rpcms_benefit_type`, `rpcms_benefit_amount` (per household, or per eligible person), `rpcms_recipient` (who receives it: the whole household or a group, 10 Dec 2026), `rpcms_total_amount` (budget), `rpcms_benefit_code_id`, `rpcms_entitlement_rule_id`, `rpcms_rules_changed` |
 | `g2p_refugee_program_location_rel` | m2m | **Target area** of a programme |
 | `g2p_refugee_location` | `g2p.refugee.location` (**ours**) | PBMS's **mirror** of the Master Data locations, synced hourly |
 | `g2p_refugee_eligibility_rule` | `g2p.refugee.eligibility.rule` (**ours**) | The rule builder: field / operator / value / enabled |
@@ -223,8 +255,12 @@ PBMS models we create or touch (table = model name with `.` → `_`):
 | `g2p_agency_program_benefit_codes` | upstream (+ our gate) | **Partner ↔ programme link** |
 | `g2p_enrollment_cycle`, `g2p_disbursement_cycle` | upstream (+ our cycle state) | Eligibility runs; disbursement cycles (we use them for entitlements only) |
 | `g2p_beneficiary_list` | upstream (+ `rpcms_rules_snapshot`, `rpcms_collected`) | **The unit of background work.** `eligibility_process_status`, `entitlement_process_status`, `workflow_approval_status`, `list_stage` |
-| `g2p_refugee_eligibility_result` | **ours** | Per household: eligible?, explanation per rule, mismatch flag |
-| `g2p_refugee_entitlement` | **ours** | Per household per cycle: amount, `assigned` / `superseded` |
+| `g2p_refugee_eligibility_result` | **ours** | Per household: eligible?, explanation per rule, mismatch flag, `recipient_count` (people the aid is for) |
+| `g2p_refugee_entitlement` | **ours** | Per household per cycle: amount, `assigned` / `superseded`; and, stored, `line_count`, `distributed_count`, `distributed_amount`, `distribution_started` (once true, a re-assignment never touches it) |
+| `g2p_refugee_household_member` | **ours** (10 Dec 2026) | The household's members when the entitlement was assigned: ProGres ID, name, sex, age, relationship. A copy, so a line and its receipt keep saying who it was for |
+| `g2p_refugee_distribution` | **ours** (10 Dec 2026) | **One person's share** of an entitlement: recipient, collector (an adult of the household for a child), amount, the verification (`beneficiary_auth_*`), `distributed/_at/_by`, `collected_by_*`, `receipt_number` (UNIQUE, `RCPT-<year>-NNNNNN`), `receipt_prints`. Only `collector_id` can be written directly; the rest only by the addon (11 Dec 2026) |
+| `g2p_beneficiary_auth_provider`, `g2p_beneficiary_auth_transaction` | `g2p_beneficiary_authentication` (ours) | The eSignet client, and one row per verification attempt: expected and proved ProGres ID, outcome, reference, `used`. PBMS › Master Data › Authentication log (13) |
+| `g2p_amp_record` | **ours** | A donor commitment (step 0) that a programme's budget draws on |
 | `ir_config_parameter` | upstream | Note: `g2p_pbms.staff_portal_api_url` is **not set** here (12 §Inconsistencies) |
 
 ## 6. `pbms_bgtask` — PBMS's worker output

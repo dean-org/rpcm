@@ -57,39 +57,24 @@ def _household(*codes, **kw):
 
 
 # ------------------------------------------------- registering with nobody
-def test_a_household_may_be_registered_with_no_programme():
-    """The whole import does this: a household is real before anybody has
-    decided its programme."""
-    assert not ds._programme_of({"programme_code": None})
-    assert not ds._programme_of({"programme_code": "  "})
-    assert not ds._programme_of({})
-
-
-def test_a_programme_with_no_partner_is_a_whole_decision():
-    """Until 8 Dec 2026 a programme without a partner was half a decision and
-    refused. The partner is no longer chosen, so the programme alone is it."""
-    assert ds._programme_of({"programme_code": "PRG-2026-001",
-                             "registered_by_partner": None}) == "PRG-2026-001"
-
-
-def test_the_approval_gate_skips_a_household_with_no_programme(monkeypatch):
+def test_a_household_is_validated_without_any_programme(monkeypatch):
+    """A household is registered with no programme (it is enrolled afterwards),
+    so saving one never runs the programme check - only the enrolments it
+    already has are re-checked when it moves."""
     svc = ds.G2PRegisterDomainServiceRefugeeHousehold
     called = []
 
-    async def spy(self, record):
+    async def spy(self, record, running_only=False):
         called.append(record)
 
+    async def no_address_problem(record, what):
+        return None
+
     monkeypatch.setattr(svc, "check_programme", spy)
-
-    class _Session:
-        async def scalars(self, _query):
-            return SimpleNamespace(all=lambda: [SimpleNamespace(
-                programme_code=None, registered_by_partner=None,
-                geo_lowest_level_value_id="UG-SW-NAK-Z1")])
-
-    _run(svc.validate_intake_submission(
-        svc.__new__(svc), SimpleNamespace(submission_id="s1"), _Session()))
-    assert called == [], "a household with no programme was sent to the programme check"
+    monkeypatch.setattr(ds, "require_full_address", no_address_problem)
+    _run(svc.validate_domain_attributes(svc.__new__(svc), [
+        {"geo_lowest_level_value_id": "UG-SW-NAK-Z1"}]))
+    assert called == []
 
 
 def test_the_programme_check_no_longer_asks_for_a_partner(monkeypatch):
@@ -341,7 +326,7 @@ def _enrol(monkeypatch, rows, held=(), programme=PROGRAMME):
 
 def _hh(rid, *codes, status="ACTIVE", registered_by=None, programmes=None):
     return _household(*codes, internal_record_id=rid, progres_id=f"UGA-{rid}",
-                      programme_code=None, programmes=programmes,
+                      programmes=programmes,
                       record_status=status, registered_by_partner=registered_by)
 
 
@@ -380,7 +365,6 @@ def test_a_household_in_another_programme_keeps_it(monkeypatch):
     assert enrolments["8"].programme_code == "PRG-FOOD-26"
     assert enrolments["8"].status == "ACTIVE"
     assert school.programmes == "PRG-FOOD-26, PRG-SCHOOL"   # the record's copy
-    assert school.programme_code is None                      # the old column: untouched
 
 
 def test_the_trail_records_who_served_at_the_time(monkeypatch):

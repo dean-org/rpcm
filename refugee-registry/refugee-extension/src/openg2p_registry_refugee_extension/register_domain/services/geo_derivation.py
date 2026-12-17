@@ -2,7 +2,7 @@
 
 The authority is `geo_lowest_level_value_id` (Master Data). The platform fills
 `geo_code_hierarchy_json` from it automatically. This service reads that JSON
-and copies the levels RPCMS reports on — district, settlement, zone, village —
+and copies the levels RPCMS reports on — region, district, settlement, zone —
 onto the record, so dashboards and the duplicate advisory text do not each have
 to walk the hierarchy.
 
@@ -15,7 +15,7 @@ from __future__ import annotations
 from openg2p_fastapi_common.service import BaseService
 
 # Master Data level mnemonics -> the RPCMS column that caches them.
-# Uganda's refugee geography: region -> district -> settlement -> zone -> village.
+# Uganda's refugee geography: region -> district -> settlement -> zone.
 #
 # The columns hold CODES (Master Data level_value_id, e.g. 'UG-WN-YUM-BDB'),
 # never display names, so a renamed settlement cannot split one place into
@@ -25,7 +25,6 @@ LEVEL_TO_COLUMN = {
     "district": "district",
     "settlement": "settlement",
     "zone": "zone",
-    "village": "village",
 }
 
 

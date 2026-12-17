@@ -119,6 +119,16 @@ Its assets are in `web.assets_backend`, so a change here needs the module
 upgraded *and* the compiled bundle regenerated — `run.sh pbms_addon` now
 upgrades it (12 §4 has the three steps and how to verify what is really served).
 
+### `g2p_beneficiary_authentication` (3 Dec 2026)
+
+A generic addon, with nothing refugee-specific in it: an OpenID Connect
+provider (MOSIP eSignet by default), an authentication log, the callback
+`/g2p_beneficiary_auth/callback` and the mixin `g2p.beneficiary.auth.mixin`.
+`g2p_refugee_programme` depends on it: each distribution line
+(`g2p.refugee.distribution`, one per person who receives a share) inherits the
+mixin, and the person collecting proves their own ProGres ID by biometrics
+before it is marked distributed. See [13](13-biometric-distribution-esignet.md).
+
 ## 4. The registry adapter — `extensions/registry-adapters/`
 
 Package `openg2p_bg_task_registry_adapters`, `pip install`ed into the PBMS

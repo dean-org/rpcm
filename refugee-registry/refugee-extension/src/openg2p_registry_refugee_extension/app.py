@@ -79,7 +79,8 @@ async def _add_missing_columns(models) -> None:
     The platform's `create_migrate` is `metadata.create_all`, which creates a
     missing TABLE but never adds a missing COLUMN to one that exists. Without
     this, a registry created before a field was added would fail on its first
-    insert. Additive only: nothing is ever dropped or altered.
+    insert. Additive only: nothing is altered. Retired columns are dropped
+    separately, by name (_drop_retired_columns).
     """
     from openg2p_fastapi_common.context import dbengine
     from sqlalchemy import inspect as sa_inspect
@@ -103,6 +104,34 @@ async def _add_missing_columns(models) -> None:
 
     async with dbengine.get().begin() as conn:
         await conn.run_sync(sync)
+
+
+# Columns RPCMS no longer has (dropped 11 Dec 2026), all of them empty:
+#   programme_code         superseded by g2p_rpcms_programme_enrolments (8 Dec)
+#   village                Master Data has no village level, so never filled
+#   id_expiry_date         paused 25 Nov 2026 and off every screen
+#   registered_by_partner, mapped_by, mapped_at (staging only)
+#                          removed from the import models on 24 Nov 2026
+# A household's register row, its history and its intake form share the
+# columns, so all three lose them. registered_by_partner stays on households.
+_HOUSEHOLD_TABLES = ("g2p_register_refugee_households",
+                     "g2p_register_history_refugee_households",
+                     "g2p_intake_form_refugee_households")
+RETIRED_COLUMNS = {
+    **{t: ("programme_code", "village", "id_expiry_date") for t in _HOUSEHOLD_TABLES},
+    "g2p_rpcms_import_batches": ("programme_code", "registered_by_partner",
+                                 "mapped_by", "mapped_at"),
+    "g2p_rpcms_import_households": ("programme_code", "registered_by_partner",
+                                    "id_expiry_date"),
+}
+
+
+async def _drop_retired_columns() -> None:
+    """Drop RETIRED_COLUMNS where they still exist. Runs after the
+    programme_code enrolment backfill, which is the only reader."""
+    for table, columns in RETIRED_COLUMNS.items():
+        drops = ", ".join(f'DROP COLUMN IF EXISTS "{c}"' for c in columns)
+        await _backfill(f'ALTER TABLE IF EXISTS "{table}" {drops}')
 
 
 async def _backfill(sql: str) -> None:
@@ -231,9 +260,9 @@ class Initializer(BaseInitializer):
                 G2PRegisterHouseholdMember,
                 G2PRegisterHistoryHouseholdMember,
                 G2PIntakeFormHouseholdMember,
-                # The batch gained the programme it is mapped to, which is not
-                # in the CSV. An existing staging table has to grow those
-                # columns or the first upload after an upgrade fails.
+                # Staging tables gain columns too (the raw file, its mapping):
+                # an existing table has to grow them or the first upload after
+                # an upgrade fails.
                 G2PRpcmsImportBatch,
                 G2PRpcmsImportHousehold,
                 G2PRpcmsImportMember,
@@ -244,10 +273,14 @@ class Initializer(BaseInitializer):
             # The counter behind household references, HH-<year>-<number>.
             await _backfill(f"CREATE SEQUENCE IF NOT EXISTS {HOUSEHOLD_SEQUENCE}")
             # One programme per household became many (8 Dec 2026): enrol
-            # every household in the programme its old column named. Guarded
-            # on ANY enrolment for the pair, so a withdrawal is not undone on
-            # the next start. The old column is left as it was.
+            # every household in the programme its old column named, while
+            # that column still exists - _drop_retired_columns removes it
+            # next. Guarded on ANY enrolment for the pair, so a withdrawal is
+            # not undone.
             await _backfill(
+                "DO $$ BEGIN IF EXISTS (SELECT 1 FROM information_schema.columns "
+                "  WHERE table_name = 'g2p_register_refugee_households' "
+                "    AND column_name = 'programme_code') THEN "
                 "INSERT INTO g2p_rpcms_programme_enrolments "
                 "  (enrolment_id, internal_record_id, progres_id, programme_code, "
                 "   status, enrolled_by, enrolled_at) "
@@ -257,8 +290,10 @@ class Initializer(BaseInitializer):
                 "WHERE h.programme_code IS NOT NULL AND h.programme_code <> '' "
                 "  AND NOT EXISTS (SELECT 1 FROM g2p_rpcms_programme_enrolments e "
                 "    WHERE e.internal_record_id = h.internal_record_id "
-                "      AND e.programme_code = h.programme_code)"
+                "      AND e.programme_code = h.programme_code); "
+                "END IF; END $$"
             )
+            await _drop_retired_columns()
             await _backfill(
                 "UPDATE g2p_register_refugee_households h SET programmes = ("
                 "  SELECT string_agg(e.programme_code, ', ' ORDER BY e.programme_code) "
@@ -278,6 +313,18 @@ class Initializer(BaseInitializer):
                 "    m.link_internal_record_id = h.internal_record_id "
                 "    AND m.record_status = 'ACTIVE' AND m.age >= 60) "
                 "WHERE h.number_of_elderly_members IS NULL AND EXISTS (SELECT 1 FROM "
+                "  g2p_register_household_members m WHERE "
+                "  m.link_internal_record_id = h.internal_record_id "
+                "  AND m.record_status = 'ACTIVE')"
+            )
+            # Members aged 18 or over, the same way (10 Dec 2026).
+            await _backfill(
+                "UPDATE g2p_register_refugee_households h SET "
+                "  number_of_adult_members = (SELECT count(*) FROM "
+                "    g2p_register_household_members m WHERE "
+                "    m.link_internal_record_id = h.internal_record_id "
+                "    AND m.record_status = 'ACTIVE' AND m.age >= 18) "
+                "WHERE h.number_of_adult_members IS NULL AND EXISTS (SELECT 1 FROM "
                 "  g2p_register_household_members m WHERE "
                 "  m.link_internal_record_id = h.internal_record_id "
                 "  AND m.record_status = 'ACTIVE')"

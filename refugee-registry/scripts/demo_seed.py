@@ -505,13 +505,12 @@ async def seed_household(Session, values, head_id, place, spec, code, partner):
         now = utcnow()
         hh = G2PRegisterRefugeeHousehold(
             functional_record_id=await _issue_household_id(s), progres_id=head_id,
-            # ID expiry is PAUSED with the ID renewal flow (25 Nov 2026).
-            # id_expiry_date=date(2028, 6, 30),
             household_size=len(members),
             number_of_children=sum(m["age"] < 18 for m in members),
             number_of_female_members=sum(m["sex"] == "FEMALE" for m in members),
             number_of_male_members=sum(m["sex"] == "MALE" for m in members),
             number_of_elderly_members=sum(m["age"] >= 60 for m in members),
+            number_of_adult_members=sum(m["age"] >= 18 for m in members),
             region=lv.get("region"), district=lv.get("district"),
             settlement=lv.get("settlement"), zone=lv.get("zone"),
             geo_lowest_level_value_id=place, geo_code_hierarchy_json=hierarchy(ch),

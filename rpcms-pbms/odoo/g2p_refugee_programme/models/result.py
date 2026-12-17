@@ -1,4 +1,4 @@
-from odoo import fields, models
+from odoo import api, fields, models
 
 
 class G2PRefugeeEligibilityResult(models.Model):
@@ -23,6 +23,10 @@ class G2PRefugeeEligibilityResult(models.Model):
     internal_record_id = fields.Char(required=True)
     household_size = fields.Integer()
     children = fields.Integer()
+    recipient_count = fields.Integer(
+        "People receiving", help="How many in the household receive the aid: 1 for a "
+                                 "programme for the whole household, else the household's "
+                                 "count of the programme's group (e.g. its children).")
     location = fields.Char()
     partner_ref = fields.Char("Registered by")
     serving_partners = fields.Char(
@@ -50,6 +54,10 @@ class G2PRefugeeEntitlement(models.Model):
 
     Recorded, never paid. One row per (cycle, household); a household a later
     run no longer lists is marked superseded, not deleted.
+
+    Distribution (models/distribution.py) splits it into one line per person
+    who receives it - the head, for a programme for the whole household - and
+    each line is verified biometrically and marked distributed on its own.
     """
 
     _name = "g2p.refugee.entitlement"
@@ -77,6 +85,13 @@ class G2PRefugeeEntitlement(models.Model):
     state = fields.Selection([("assigned", "Assigned"), ("superseded", "Superseded")],
                              default="assigned", required=True)
     assigned_at = fields.Datetime()
+    cycle_state = fields.Selection(related="cycle_id.rpcms_state", string="Cycle status")
 
     _sql_constraints = [("cycle_household_unique", "unique(cycle_id, household_ref)",
                          "One entitlement per household per cycle.")]
+
+    @api.depends("household_ref", "cycle_id.rpcms_name")
+    def _compute_display_name(self):
+        for rec in self:
+            cycle = rec.cycle_id.rpcms_name or rec.cycle_id.display_name or ""
+            rec.display_name = f"{rec.household_ref} · {cycle}" if cycle else rec.household_ref

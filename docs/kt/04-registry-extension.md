@@ -181,7 +181,7 @@ What each RPCMS service does:
 | Class | `validate_domain_attributes` | Other hooks |
 |---|---|---|
 | `G2PRegisterDomainServiceNGOPartner` | **Operating area down to the zone** (`require_full_address`, 8 Dec 2026); **and a zone of its own** (`require_own_zone`, 10 Dec 2026): refused if another ACTIVE, non-REJECTED partner already works in that zone (`zone_holders`) — the partner's own row, matched by `internal_record_id` or `functional_record_id`, is not a rival, so an edit that keeps the zone passes; names match `NAME_RE`, email valid, org name ≥ 3 chars; (MoU paused 25 Nov 2026 — the section is on no form, so this is unreachable but kept) if `mou_sign_requested`: the live partner must exist, be `VALIDATED` and not already `SIGNED` | **`post_ingest`**: `compliance_status == COMPLIANT` ⇒ `validation_status = VALIDATED`, else `REJECTED` with a note (**the checks decide, not the click**). **`pre_approve`**: drops `PARTNER_CR_SERVER_OWNED` fields from the change payload. **`post_approve`**: if `mou_sign_requested`, stamps `mou_status = SIGNED`, signer, time, `OPM/DoR/<ref>/<year>` reference, one-year validity |
-| `G2PRegisterDomainServiceRefugeeHousehold` | **Location down to the zone** (`require_full_address`, 8 Dec 2026); if the record carries a programme: `check_programme`; then **`check_enrolments_still_fit`** (8 Dec 2026): for every ACTIVE enrolment of the record's `internal_record_id`, `check_programme(..., running_only=True)` — so a change request that moves a household out of a running programme's target area is refused with *"Withdraw it from … on the Assign households screen first"*; ended, inactive or unknown programmes are skipped | **`check_programme`**: programme exists in PBMS with `target_registry = 'refugee_household'`, is `ACTIVE`, not past `rpcms_end_date`; location inside the programme's target area (recursive walk up `g2p_refugee_location`). **No partner check** since 8 Dec 2026 — the partners serving a household follow from its zone. **`validate_intake_submission`**: re-runs `check_programme` on the merged sections of every row that has a programme. **`post_ingest`**: `recompute_composition` |
+| `G2PRegisterDomainServiceRefugeeHousehold` | **Location down to the zone** (`require_full_address`, 8 Dec 2026); then **`check_enrolments_still_fit`** (8 Dec 2026): for every ACTIVE enrolment of the record's `internal_record_id`, `check_programme(..., running_only=True)` — so a change request that moves a household out of a running programme's target area is refused with *"Withdraw it from … on the Assign households screen first"*; ended, inactive or unknown programmes are skipped | **`check_programme`**: programme exists in PBMS with `target_registry = 'refugee_household'`, is `ACTIVE`, not past `rpcms_end_date`; location inside the programme's target area (recursive walk up `g2p_refugee_location`). **No partner check** since 8 Dec 2026 — the partners serving a household follow from its zone. `check_programme` is called by `check_enrolments_still_fit` and by the Assign households screen — a household is registered with no programme (the form's programme field and its merged check were removed on 11 Dec 2026). **`post_ingest`**: `recompute_composition` |
 | `G2PRegisterDomainServiceHouseholdMember` | Name, sex, age 0–120, relationship valid; **exactly one HEAD**; same name+age+sex twice is refused | **`post_ingest`**: `recompute_composition` of the parent |
 | Ledger, Referral, Survey, Renewal | none (base class) | record name / search text only |
 
@@ -218,12 +218,9 @@ save_intake_form_submission_with_session(submission_id, section_id, section_payl
 `_verify_households`, per record:
 1. Drop client values for `HOUSEHOLD_SERVER_OWNED` (`last_auth_*`, derived geo).
 2. `_derive_location` — flatten `geo_code_hierarchy_json` into
-   `region/district/settlement/zone/village` (`GeoDerivationService.flatten`).
+   `region/district/settlement/zone` (`GeoDerivationService.flatten`).
 3. `_check_composition` — counts fit inside the household size.
-4. `_check_programme_and_location` — programme and location live in
-   **different sections**; merges this payload with what is already saved for
-   the same `internal_record_id` and calls `check_programme` once both exist.
-5. **The household's reference** (since 8 Dec 2026): `functional_record_id =
+4. **The household's reference** (since 8 Dec 2026): `functional_record_id =
    HH-<year>-<number>` from the Postgres sequence `rpcms_household_number_seq`
    (`household_ids.py`), issued once per submission - a later section save
    reuses the number already on the submission's intake row. `progres_id` and

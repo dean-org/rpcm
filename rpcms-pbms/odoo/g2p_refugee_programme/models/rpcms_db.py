@@ -44,7 +44,72 @@ RULE_FIELDS = [
     ("number_of_female_members", "Female members"),
     ("number_of_male_members", "Male members"),
     ("number_of_elderly_members", "Members aged 60+"),
+    ("number_of_adult_members", "Adults (18+)"),
 ]
+
+# WHO RECEIVES A PROGRAMME'S AID (10 Dec 2026).
+#
+# A programme is either for the WHOLE HOUSEHOLD - cash for food, shelter
+# support: one amount per household, collected by the head - or for a GROUP of
+# people in it - children, adults, the elderly: one amount PER ELIGIBLE PERSON,
+# and each person is a distribution line of their own.
+#
+# For a group, PBMS works out the household's entitlement itself: the
+# entitlement rule's multiplier is the household's count of that group, so a
+# household with three children gets three times the amount. The count and the
+# members picked for distribution must say the same thing, hence one table.
+#
+#   key -> (label, household count PBMS multiplies by, who is in the group)
+RECIPIENTS = {
+    "household": ("Whole household (the head collects)", None, None),
+    "children": ("Children (under 18)", "number_of_children", lambda m: _age(m) < ADULT_AGE),
+    "adults": ("Adults (18+)", "number_of_adult_members", lambda m: _age(m) >= ADULT_AGE),
+    "female": ("Female members", "number_of_female_members", lambda m: m.get("sex") == "FEMALE"),
+    "male": ("Male members", "number_of_male_members", lambda m: m.get("sex") == "MALE"),
+    "elderly": ("Members aged 60+", "number_of_elderly_members",
+                lambda m: _age(m) >= ELDERLY_AGE),
+    "everyone": ("Every member", "household_size", lambda m: True),
+}
+RECIPIENT_CHOICES = [(k, v[0]) for k, v in RECIPIENTS.items()]
+# The same ages as the registry's recompute_composition.
+ADULT_AGE = 18
+ELDERLY_AGE = 60
+# A rule on one of these counts suggests the programme is for that group.
+RULE_SUGGESTS = {v[1]: k for k, v in RECIPIENTS.items() if v[1] and k != "everyone"}
+
+
+def _age(member):
+    return member.get("age") or 0
+
+
+def recipient_multiplier(group):
+    """The household field PBMS multiplies the amount by; None = per household."""
+    return RECIPIENTS.get(group or "household", RECIPIENTS["household"])[1]
+
+
+def recipients(group, members):
+    """Who in this household receives the aid: the members a distribution
+    line is made for. For the whole household that is the head alone."""
+    members = [m for m in members if m.get("individual_progres_id")]
+    test = RECIPIENTS.get(group or "household", RECIPIENTS["household"])[2]
+    if test is None:
+        head = [m for m in members if m.get("relationship_to_head") == "HEAD"]
+        return head[:1] or [m for m in members if _age(m) >= ADULT_AGE][:1]
+    return [m for m in members if test(m)]
+
+
+def may_collect_for(member):
+    """A minor's share is collected by an adult of the household, who is the
+    one authenticated: a small child cannot give a usable fingerprint."""
+    return _age(member) < ADULT_AGE
+
+
+def default_collector(members):
+    """The adult who collects for a minor unless the officer picks another:
+    the head if an adult, else the oldest adult."""
+    adults = [m for m in members if _age(m) >= ADULT_AGE and m.get("individual_progres_id")]
+    head = [m for m in adults if m.get("relationship_to_head") == "HEAD"]
+    return (head or sorted(adults, key=_age, reverse=True) or [None])[0]
 RULE_OPERATORS = [
     (">", "greater than"),
     (">=", "at least"),
@@ -182,10 +247,29 @@ def programme_households(code):
                 "select h.internal_record_id, h.functional_record_id, h.household_size, "
                 "h.number_of_children, h.number_of_female_members, "
                 "h.number_of_male_members, h.number_of_elderly_members, "
+                "h.number_of_adult_members, "
                 "coalesce(h.geo_lowest_level_value_id, h.zone) as location_code, "
                 "h.registered_by_partner from g2p_register_refugee_households h "
                 f"where {_ENROLLED} and h.record_status = 'ACTIVE' "
                 "order by h.functional_record_id", (code,))
+
+
+def household_members(internal_record_ids):
+    """{household internal id: [member, ...]} - the people a distribution line
+    can be for. Name, sex, age and relationship were given to RPCMS at
+    registration; none of it comes from ProGres."""
+    out = {rid: [] for rid in internal_record_ids}
+    if not internal_record_ids:
+        return out
+    for r in rows("RPCMS_REGISTRY_DSN",
+                  "select link_internal_record_id as hh, individual_progres_id, member_name, "
+                  "sex, age, relationship_to_head from g2p_register_household_members "
+                  "where record_status = 'ACTIVE' and link_internal_record_id = any(%s) "
+                  "order by link_internal_record_id, (relationship_to_head = 'HEAD') desc, "
+                  "age desc nulls last, individual_progres_id",
+                  (list(internal_record_ids),)):
+        out.setdefault(r.pop("hh"), []).append(r)
+    return out
 
 
 def count_programme_households_at(code, location_code):

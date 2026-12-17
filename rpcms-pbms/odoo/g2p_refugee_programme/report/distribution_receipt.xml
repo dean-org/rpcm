@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+  <!-- The distribution receipt (10 Dec 2026): one A5 page, printed at the desk
+       when a share is marked distributed and handed to the refugee. Every print
+       after the first says COPY. It records an act of handing over; RPCMS
+       makes no payment. -->
+  <record id="paperformat_rpcms_receipt" model="report.paperformat">
+    <field name="name">RPCMS receipt (A5)</field>
+    <field name="format">A5</field>
+    <field name="orientation">Portrait</field>
+    <field name="margin_top">10</field>
+    <field name="margin_bottom">10</field>
+    <field name="margin_left">10</field>
+    <field name="margin_right">10</field>
+    <field name="header_line" eval="False"/>
+    <field name="header_spacing">0</field>
+    <field name="dpi">90</field>
+  </record>
+
+  <record id="action_report_distribution_receipt" model="ir.actions.report">
+    <field name="name">Distribution receipt</field>
+    <field name="model">g2p.refugee.distribution</field>
+    <field name="report_type">qweb-pdf</field>
+    <field name="report_name">g2p_refugee_programme.report_distribution_receipt</field>
+    <field name="report_file">g2p_refugee_programme.report_distribution_receipt</field>
+    <field name="print_report_name">'Receipt %s' % (object.receipt_number or object.id)</field>
+    <field name="paperformat_id" ref="paperformat_rpcms_receipt"/>
+    <field name="binding_type">report</field>
+  </record>
+
+  <template id="report_distribution_receipt">
+    <t t-call="web.html_container">
+      <t t-foreach="docs" t-as="doc">
+        <t t-set="r" t-value="doc._rpcms_receipt_values()"/>
+        <div class="page" style="font-family: Arial, sans-serif; font-size: 12pt;">
+          <div style="border-bottom: 2px solid #333; padding-bottom: 6px; margin-bottom: 10px;">
+            <div style="font-size: 16pt; font-weight: bold;">Distribution receipt</div>
+            <div>Refugee Programme Coordination (RPCMS) - Office of the Prime Minister, Uganda</div>
+          </div>
+          <div t-if="r['copy']" style="font-size: 20pt; font-weight: bold; color: #b00; text-align: right;">COPY</div>
+          <table style="width: 100%; border-collapse: collapse;">
+            <tr><td style="width: 38%; padding: 3px 0; color: #555;">Receipt no.</td>
+                <td style="font-weight: bold;" t-esc="r['number']"/></tr>
+            <tr><td style="padding: 3px 0; color: #555;">Date</td><td t-esc="r['at']"/></tr>
+            <tr><td style="padding: 3px 0; color: #555;">Programme</td>
+                <td><t t-esc="r['programme']"/> (<t t-esc="r['programme_code']"/>)</td></tr>
+            <tr><td style="padding: 3px 0; color: #555;">Cycle</td><td t-esc="r['cycle']"/></tr>
+            <tr><td style="padding: 3px 0; color: #555;">Household</td><td t-esc="r['household']"/></tr>
+            <tr><td style="padding: 3px 0; color: #555;">Location</td><td t-esc="r['location']"/></tr>
+            <tr><td style="padding: 3px 0; color: #555;">Received for</td>
+                <td style="font-weight: bold;" t-esc="r['recipient']"/></tr>
+            <tr t-if="r['collected_by']"><td style="padding: 3px 0; color: #555;">Collected by</td>
+                <td t-esc="r['collected_by']"/></tr>
+            <tr><td style="padding: 3px 0; color: #555;">Assistance</td><td t-esc="r['benefit']"/></tr>
+            <tr><td style="padding: 3px 0; color: #555;">Value</td>
+                <td style="font-weight: bold;" t-esc="r['amount']"/></tr>
+            <tr><td style="padding: 3px 0; color: #555;">Partner</td><td t-esc="r['partner']"/></tr>
+            <tr><td style="padding: 3px 0; color: #555;">Verified by</td>
+                <td>Biometric verification, reference <t t-esc="r['verification']"/></td></tr>
+            <tr><td style="padding: 3px 0; color: #555;">Officer</td><td t-esc="r['officer']"/></tr>
+          </table>
+          <div style="margin-top: 28px; display: table; width: 100%;">
+            <div style="display: table-cell; width: 50%; padding-right: 10px;">
+              <div style="border-top: 1px solid #333; padding-top: 3px;">Received (signature or thumbprint)</div>
+            </div>
+            <div style="display: table-cell; width: 50%; padding-left: 10px;">
+              <div style="border-top: 1px solid #333; padding-top: 3px;">Distribution officer</div>
+            </div>
+          </div>
+          <div style="margin-top: 18px; font-size: 9pt; color: #666;">
+            Keep this receipt. It records assistance handed over; it is not a payment and
+            has no cash value.
+          </div>
+        </div>
+      </t>
+    </t>
+  </template>
+</odoo>

@@ -25,6 +25,10 @@ node_modules/
 *.key
 *.p12
 *.pfx
+# EXCEPT the mock scanner's device keys: MOSIP's PUBLISHED MockMDS test keys
+# (passwords in mocks/mock-mds/application.properties), not secrets. Without
+# them a fresh clone builds a scanner that cannot sign a capture.
+!refugee-registry/mocks/mock-mds/Biometric Devices/**/*.p12
 
 # --- database dumps and backups: may hold data, never commit --------------
 *.dump
@@ -40,4 +44,8 @@ node_modules/
 Thumbs.db
 *~
 *.swp
-.claude/settings.local.json
+
+# --- Claude Code files: local only, never committed -----------------------
+CLAUDE.md
+CLAUDE.local.md
+.claude/

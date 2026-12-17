@@ -169,6 +169,22 @@ def test_reset_covers_the_assignment_tables():
     assert not missing, f"reset_demo would leave these tables behind: {missing}"
 
 
+def test_reset_restarts_the_household_numbering_the_intake_hook_uses():
+    """After a reset the next household is HH-<year>-000001 again (17 Dec
+    2026: it carried on from the last number). reset_demo names the sequence
+    itself, so it must be the one household_ids issues numbers from, and it
+    must look at the tables that hold the IDs."""
+    from openg2p_registry_refugee_extension.register_domain.models import (
+        G2PIntakeFormRefugeeHousehold, G2PRegisterRefugeeHousehold)
+    from openg2p_registry_refugee_extension.register_domain.services import household_ids
+
+    reset = _reset_module()
+    assert reset.HOUSEHOLD_SEQUENCE == household_ids.SEQUENCE
+    assert set(reset.HOUSEHOLD_TABLES) == {G2PRegisterRefugeeHousehold.__tablename__,
+                                           G2PIntakeFormRefugeeHousehold.__tablename__}
+    assert household_ids.format_household_id(1, 2026) == "HH-2026-000001"
+
+
 def test_reset_keeps_the_metadata_and_the_policies():
     """A reset must leave a working system: the forms and the approval
     policies are what make the next demo possible."""

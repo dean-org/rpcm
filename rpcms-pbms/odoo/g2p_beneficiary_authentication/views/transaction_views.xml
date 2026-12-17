@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+  <record id="view_auth_transaction_tree" model="ir.ui.view">
+    <field name="name">g2p.beneficiary.auth.transaction.tree</field>
+    <field name="model">g2p.beneficiary.auth.transaction</field>
+    <field name="arch" type="xml">
+      <tree string="Authentications" create="0" edit="0"
+            decoration-success="state == 'success'" decoration-danger="state == 'failed'"
+            decoration-muted="state == 'pending'">
+        <field name="started_at"/>
+        <field name="expected_subject"/>
+        <field name="record_name"/>
+        <field name="state" widget="badge" decoration-success="state == 'success'"
+               decoration-danger="state == 'failed'"/>
+        <field name="reference"/>
+        <field name="acr" optional="hide"/>
+        <field name="failure_reason"/>
+        <field name="used" optional="show"/>
+        <field name="user_id"/>
+        <field name="provider_id" optional="hide"/>
+      </tree>
+    </field>
+  </record>
+
+  <record id="view_auth_transaction_form" model="ir.ui.view">
+    <field name="name">g2p.beneficiary.auth.transaction.form</field>
+    <field name="model">g2p.beneficiary.auth.transaction</field>
+    <field name="arch" type="xml">
+      <form string="Authentication" create="0" edit="0">
+        <header>
+          <button name="action_open_record" type="object" string="Open the record"/>
+          <field name="state" widget="statusbar"/>
+        </header>
+        <sheet>
+          <group>
+            <group>
+              <field name="expected_subject"/>
+              <field name="authenticated_subject"/>
+              <field name="record_name"/>
+              <field name="res_model"/>
+              <field name="res_id"/>
+            </group>
+            <group>
+              <field name="provider_id"/>
+              <field name="user_id"/>
+              <field name="started_at"/>
+              <field name="completed_at"/>
+              <field name="reference"/>
+              <field name="acr"/>
+              <field name="used"/>
+              <field name="failure_reason" invisible="state != 'failed'"/>
+            </group>
+          </group>
+        </sheet>
+      </form>
+    </field>
+  </record>
+
+  <record id="view_auth_transaction_search" model="ir.ui.view">
+    <field name="name">g2p.beneficiary.auth.transaction.search</field>
+    <field name="model">g2p.beneficiary.auth.transaction</field>
+    <field name="arch" type="xml">
+      <search>
+        <field name="expected_subject"/>
+        <field name="reference"/>
+        <field name="user_id"/>
+        <filter name="success" string="Authenticated" domain="[('state', '=', 'success')]"/>
+        <filter name="failed" string="Failed" domain="[('state', '=', 'failed')]"/>
+        <group expand="0" string="Group by">
+          <filter name="by_state" string="Outcome" context="{'group_by': 'state'}"/>
+          <filter name="by_user" string="Officer" context="{'group_by': 'user_id'}"/>
+        </group>
+      </search>
+    </field>
+  </record>
+
+  <record id="action_auth_transactions" model="ir.actions.act_window">
+    <field name="name">Authentication log</field>
+    <field name="res_model">g2p.beneficiary.auth.transaction</field>
+    <field name="view_mode">tree,form</field>
+  </record>
+
+  <menuitem id="menu_auth_transactions" name="Authentication log" parent="menu_beneficiary_auth_root"
+            action="action_auth_transactions" sequence="2"/>
+
+  <record id="cron_auth_gc_pending" model="ir.cron">
+    <field name="name">Beneficiary authentication: close abandoned attempts</field>
+    <field name="model_id" ref="model_g2p_beneficiary_auth_transaction"/>
+    <field name="state">code</field>
+    <field name="code">model._gc_pending()</field>
+    <field name="interval_number">30</field>
+    <field name="interval_type">minutes</field>
+    <field name="numbercall">-1</field>
+    <field name="active" eval="True"/>
+  </record>
+</odoo>

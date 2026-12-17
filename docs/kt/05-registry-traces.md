@@ -119,7 +119,7 @@ Validation before approval: the UI hook `useIntakeFormValidation` calls
 `/api/intake-form/validate-intake-form-submission` → staff API
 `/validate_intake_form_submission` → `G2PIntakeFormDataService.validate_submission_for_approval`,
 which runs every section's `validate_domain_attributes` again and then
-`validate_intake_submission` (households: the merged programme check).
+`validate_intake_submission` (the base class's; RPCMS adds nothing there since 11 Dec 2026).
 
 ### 5. Ingest — up to 20 s later, **in the celery containers**
 ```
@@ -169,7 +169,7 @@ Form `refugee_household_intake_form`, sections in order:
 ```
 save hh_location  →  G2PRefugeeIntakeFormDataService._verify_households
    ├─ strip HOUSEHOLD_SERVER_OWNED (incl. progres_id, functional_record_id)
-   ├─ _derive_location; _check_composition; _check_programme_and_location
+   ├─ _derive_location; _check_composition
    ├─ functional_record_id = the submission's own, or household_ids.next_household_id()
    │     → HH-<year>-<number> from sequence rpcms_household_number_seq
    └─ progres_id = the head's individual_progres_id, if the members were saved first
@@ -187,17 +187,12 @@ ingest (after approval) → post_ingest → recompute_composition
    └─ size/counts from the members; household progres_id + last_auth_* = the head's
    └─ validate_domain_attributes → require_full_address (full_address.py):
       the location must be a ZONE (region › district › settlement › zone), else refused
-   └─ _check_programme_and_location: merges with the saved half; once programme
-      AND location exist → G2PRegisterDomainServiceRefugeeHousehold.check_programme
-         _pbms_rows(REFUGEE_PBMS_DB_DSN):
-           g2p_program_definition   ACTIVE, target_registry = refugee_household, not ended
-         recursive CTE over g2p_refugee_location ∩ g2p_refugee_program_location_rel → inside target area
-         (no partner check since 8 Dec 2026 — who serves follows from the zone)
+   (no programme check here: a household is registered with none and enrolled
+    afterwards, Trace G, where check_programme runs)
 save hh_members  (section_register_id = HouseholdMember)
    └─ G2PRegisterDomainServiceHouseholdMember.validate_domain_attributes
         names, sex, age 0–120, relationship, exactly one HEAD, no person twice
 finalize ⇒ AWE (policy registry.intake_form.refugeehousehold) ⇒ approve
-   └─ validate_intake_submission re-runs check_programme on all sections at once
 ingest (celery) ⇒ g2p_register_refugee_households + g2p_register_household_members (+ history)
    └─ post_ingest (household and each member) ⇒ recompute_composition
         household_size, number_of_children (<18), female, male — counted from members

@@ -166,6 +166,5 @@ paths and half-wired features — each one can mislead a reader or bite later.
 | 9 | `ext/register_domain/services/duplicate_check.py` docstring | Says PBMS's `CrossPartnerDuplicateRule` decides exclusions; it is switched off (`REGISTRY_ADAPTERS_DUPLICATE_*` empty) and the ledger has no writer | The duplicate rule is designed, not active |
 | 10 | `partner_blockers` | Exists twice — `ext/.../domain_services.py` and `g2p_refugee_programme/models/rpcms_db.py` | Must be changed in both places together |
 | 11 | Four registers (ledger, referral, survey, renewal) | Tables, models and services, but no intake form | Cannot be created from the UI |
-| 12 | `g2p_register_refugee_households.programme_code` | Superseded on 8 Dec 2026 by `g2p_rpcms_programme_enrolments`; read once by the startup backfill, never written | Kept because `create_migrate` never drops a column. Do not read it |
 
 When you fix one, remove its row.

@@ -671,7 +671,7 @@ def _submit_one_with(**kw):
         service_module.RpcmsBulkImportService)
     intake = _RecordingIntake()
     # No programme and no partner: the import does not carry them any more.
-    values = {"progres_id": "UGA-00600006", "id_expiry_date": None,
+    values = {"progres_id": "UGA-00600006",
               "location_code": "UG-SW-KYE-KYK-Z1", "geo_hierarchy": None}
     members = [{"member_name": "Deng Akot", "sex": "MALE", "age": "41",
                 "relationship_to_head": "HEAD", "individual_progres_id": "UGA-00600006"}]

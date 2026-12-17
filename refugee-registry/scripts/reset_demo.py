@@ -14,7 +14,8 @@ REMOVED
              every CSV import batch, with its staged households, members and
              remembered column mappings; the assignment trail (who was put
              with which partner and programme); the score, completion and export
-             queues; the incoming/outgoing data-exchange rows
+             queues; the incoming/outgoing data-exchange rows. Household
+             numbering starts again: the next household is HH-<year>-000001
   AWE        the approval requests those submissions raised (not the policies)
   PBMS       every refugee programme and everything under it - eligibility
              rules, enrolment and disbursement cycles, beneficiary lists,
@@ -66,6 +67,12 @@ AWE_DSN = os.environ.get(
     "RESET_AWE_DSN", "postgresql://postgres:functest123@postgres:5432/awe")
 BGTASK_DSN = os.environ.get(
     "RESET_BGTASK_DSN", "postgresql://pbms_user:pbmspass@refugee-pbms-postgres:5432/pbms_bgtask")
+
+# The counter behind household IDs, HH-<year>-<number>
+# (register_domain/services/household_ids.py, SEQUENCE). Named here, not
+# imported: this script needs nothing but asyncpg.
+HOUSEHOLD_SEQUENCE = "rpcms_household_number_seq"
+HOUSEHOLD_TABLES = ("g2p_register_refugee_households", "g2p_intake_form_refugee_households")
 
 # The seven RPCMS registers, in each of their three table shapes.
 REGISTERS = ("ngo_partners", "refugee_households", "household_members",
@@ -309,6 +316,7 @@ async def plan():
     reg = await asyncpg.connect(REGISTRY_DSN, timeout=10)
     try:
         registry = await tables_with_rows(reg, registry_data_tables())
+        next_number = await next_household_number(reg)
     finally:
         await reg.close()
 
@@ -333,7 +341,7 @@ async def plan():
         "partner agencies": odoo("g2p.agency", "search_count", [["agency_mnemonic", "like", "PRT-"]]),
         "AMP records": odoo("g2p.amp.record", "search_count", []),
     }
-    return registry, awe_rows, pbms, ids
+    return registry, awe_rows, pbms, ids, next_number
 
 
 async def wipe_sql(dsn, tables, label, before=None):
@@ -348,6 +356,49 @@ async def wipe_sql(dsn, tables, label, before=None):
             status = await conn.execute(f'delete from "{name}"')
             total += int(status.rsplit(" ", 1)[-1] or 0)
         print(f"  {label}: {total} row(s) removed")
+    finally:
+        await conn.close()
+
+
+async def next_household_number(conn):
+    """The number the next household would get, or None (no sequence yet)."""
+    if not await conn.fetchval("select to_regclass($1)", f"public.{HOUSEHOLD_SEQUENCE}"):
+        return None
+    last, called = await conn.fetchrow(
+        f"select last_value, is_called from {HOUSEHOLD_SEQUENCE}")
+    return last + 1 if called else last
+
+
+async def highest_household_number(conn):
+    """The highest HH-<year>-<number> still on a household (0 if none)."""
+    high = 0
+    for name in HOUSEHOLD_TABLES:
+        if await conn.fetchval("select to_regclass($1)", f"public.{name}"):
+            n = await conn.fetchval(
+                f"select max(substring(functional_record_id from '^HH-[0-9]{{4}}-([0-9]+)$')::bigint) "
+                f'from "{name}"')
+            high = max(high, n or 0)
+    return high
+
+
+async def reset_household_numbers():
+    """Start household IDs again from HH-<year>-000001.
+
+    A reset removes every household, so the counter goes back to the start, as
+    PBMS's AMP counter does. Never below a number still in use: if a household
+    survived, numbering continues after the highest one (IDs stay unique).
+    """
+    conn = await asyncpg.connect(REGISTRY_DSN, timeout=10)
+    try:
+        if await next_household_number(conn) is None:
+            return
+        high = await highest_household_number(conn)
+        if high:
+            await conn.execute("select setval($1::text::regclass, $2::bigint, true)", HOUSEHOLD_SEQUENCE, high)
+        else:
+            await conn.execute("select setval($1::text::regclass, 1, false)", HOUSEHOLD_SEQUENCE)
+        print(f"  household numbering: the next household is "
+              f"HH-<year>-{high + 1:06d}")
     finally:
         await conn.close()
 
@@ -461,12 +512,15 @@ async def main():
         return
 
 
-    registry, awe_rows, pbms, programme_ids = await plan()
+    registry, awe_rows, pbms, programme_ids, next_number = await plan()
 
     print("\nRegistry (refugee_registry)")
     with_rows = [(t, n) for t, n in registry if n]
     print("  nothing to remove" if not with_rows else
           "\n".join(f"  {n:>6}  {t}" for t, n in sorted(with_rows, key=lambda x: -x[1])))
+    if next_number and next_number > 1:
+        print(f"  household numbering: next would be HH-<year>-{next_number:06d}; "
+              "starts again at HH-<year>-000001")
     print("\nApproval workflow (awe)")
     with_rows = [(t, n) for t, n in awe_rows if n]
     print("  nothing to remove" if not with_rows else
@@ -488,6 +542,7 @@ async def main():
     list_ids = wipe_pbms(programme_ids)
     await wipe_bgtask(list_ids)
     await wipe_sql(REGISTRY_DSN, registry_data_tables(), "registry")
+    await reset_household_numbers()
     await wipe_sql(AWE_DSN, AWE_TABLES, "approval workflow", before=AWE_BREAK_CYCLE)
     odoo("g2p.program.definition", "rpcms_publish_to_master_data")
     print("  Master Data: programme and partner lists rebuilt (now empty)")

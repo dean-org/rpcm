@@ -10,7 +10,7 @@ ProGres ID plus a settlement location — nothing copied from ProGres v4.
 """
 
 from openg2p_pbms_models.models import G2PRegistry
-from sqlalchemy import JSON, Date, Integer, String, and_, column, exists, table
+from sqlalchemy import JSON, Integer, String, and_, column, exists, table
 from sqlalchemy.ext.hybrid import Comparator, hybrid_property
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.sql import operators
@@ -78,7 +78,6 @@ class G2PRegisterRefugeeHousehold(G2PRegistry):
 
     # Identity — opaque identifier only
     progres_id: Mapped[str] = mapped_column(String, nullable=True)
-    id_expiry_date: Mapped[Date] = mapped_column(Date, nullable=True)
 
     # Composition
     household_size: Mapped[int] = mapped_column(Integer, nullable=True)
@@ -87,19 +86,19 @@ class G2PRegisterRefugeeHousehold(G2PRegistry):
     number_of_male_members: Mapped[int] = mapped_column(Integer, nullable=True)
     # Members aged 60 or over (8 Dec 2026), for elderly-support programmes.
     number_of_elderly_members: Mapped[int] = mapped_column(Integer, nullable=True)
+    # Members aged 18+ (10 Dec 2026): the multiplier of a programme for adults.
+    number_of_adult_members: Mapped[int] = mapped_column(Integer, nullable=True)
 
     # Settlement location
     settlement: Mapped[str] = mapped_column(String, nullable=True)
     zone: Mapped[str] = mapped_column(String, nullable=True)
-    village: Mapped[str] = mapped_column(String, nullable=True)
     district: Mapped[str] = mapped_column(String, nullable=True)
     region: Mapped[str] = mapped_column(String, nullable=True)
 
     # Registration context. Since 8 Dec 2026 a household may be in several
     # programmes; the registry's enrolment table is the authority. Rule 1 of
     # each programme is [('enrolled_in', '=', <mnemonic>)] and the user's rules
-    # INTERSECT it. `programme_code` is superseded and no longer read.
-    programme_code: Mapped[str] = mapped_column(String, nullable=True)
+    # INTERSECT it.
     programmes: Mapped[str] = mapped_column(String, nullable=True)
     registered_by_partner: Mapped[str] = mapped_column(String, nullable=True)
 

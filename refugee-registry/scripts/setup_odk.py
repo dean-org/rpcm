@@ -113,7 +113,10 @@ def central_start():
             if not ca.exists() or ca.read_text() != result.stdout:
                 ca.write_text(result.stdout)
             tls = ssl.create_default_context(cafile=str(ca))
-            wait_for(ODK_URL, tls=tls)
+            # Wait for the API, not the home page: nginx serves the page as soon
+            # as it starts, while the backend is still checking its database and
+            # answers 502 meanwhile. 401 (no login) means the API is up.
+            wait_for(ODK_URL + "/v1/users/current", tls=tls, missing=(401,))
             return tls
         time.sleep(2)
     raise RuntimeError("ODK Central did not generate its localhost certificate")

@@ -51,6 +51,7 @@ from sqlalchemy import func, select, text
 from ..connectors.factory import get_connector, is_mock
 from ..register_domain.models.enums import AuthOutcomeEnum
 from ..register_domain.services.domain_services import (
+    SUBMISSION_STILL_OPEN,
     _pbms_rows,
     _registry_rows,
 )
@@ -277,7 +278,6 @@ class RpcmsBulkImportService(BaseService):
                     head_progres_id=head.get(contract.INDIVIDUAL_ID) or None,
                     members_included=sum(1 for m in draft.members
                                          if not contract.skipped(m)),
-                    id_expiry_date=draft.values.get("id_expiry_date") or None,
                     location_code=draft.values.get(GEO_FIELD) or None,
                     geo_hierarchy=chains.get(draft.values.get(GEO_FIELD)),
                     member_count=len(draft.members),
@@ -401,12 +401,12 @@ class RpcmsBulkImportService(BaseService):
                 "select f.progres_id as pid from g2p_intake_form_refugee_households f "
                 "join g2p_intake_form_submissions s on s.submission_id = f.submission_id "
                 "where f.progres_id = any(:ids) "
-                "  and s.approval_status in ('PENDING', 'APPROVED') "
+                f"  and {SUBMISSION_STILL_OPEN} "
                 "union select f.individual_progres_id "
                 "from g2p_intake_form_household_members f "
                 "join g2p_intake_form_submissions s on s.submission_id = f.submission_id "
                 "where f.individual_progres_id = any(:ids) "
-                "  and s.approval_status in ('PENDING', 'APPROVED')", {"ids": ids})}
+                f"  and {SUBMISSION_STILL_OPEN}", {"ids": ids})}
         except Exception as exc:  # noqa: BLE001
             _logger.warning("duplicate check skipped: %s", exc)
             registered = pending = set()
@@ -478,7 +478,7 @@ class RpcmsBulkImportService(BaseService):
             _logger.warning("location hierarchy not resolved: %s", exc)
             return {}
         # Lowest level last, so the derived columns read in hierarchy order.
-        order = {"region": 0, "district": 1, "settlement": 2, "zone": 3, "village": 4}
+        order = {"region": 0, "district": 1, "settlement": 2, "zone": 3}
         chains: dict[str, list] = {}
         for row in rows:
             chains.setdefault(row["leaf"], []).append(row)
@@ -752,7 +752,6 @@ class RpcmsBulkImportService(BaseService):
                     .order_by(G2PRpcmsImportMember.line_number))).all()
                 ready.append((household.import_household_id, {
                     "progres_id": household.progres_id,
-                    "id_expiry_date": household.id_expiry_date,
                     "location_code": household.location_code,
                     "geo_hierarchy": household.geo_hierarchy,
                 # Only the people who will be registered: an ID, and ProGres
@@ -817,9 +816,8 @@ class RpcmsBulkImportService(BaseService):
         #
         # No hh_identity either (8 Dec 2026): the household's ID is issued by
         # the intake hook, and its ProGres ID is its head's, from the members.
-        # id_expiry_date is PAUSED (25 Nov 2026) and off the form, so a file
-        # no longer carries it; the staging column stays for the ID renewal
-        # flow.
+        # id_expiry_date is PAUSED (25 Nov 2026): not on the form, not in a
+        # file, and its columns were dropped on 11 Dec 2026.
         payloads = {
             "hh_location": {"geo_lowest_level_value_id": values["location_code"],
                             "geo_code_hierarchy_json": values["geo_hierarchy"]},

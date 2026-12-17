@@ -47,13 +47,6 @@ class G2PRefugeeHousehold:
         "members list. "
         "Opaque identifier. NOT a key into any data RPCMS holds about the person.",
     )
-    id_expiry_date: Mapped[Date] = mapped_column(
-        Date,
-        nullable=True,
-        index=True,
-        comment="Expiry printed on the refugee ID card, read at the point of scan. "
-        "RPCMS only FLAGS expiry; renewal happens in ProGres v4. Drives demo step 7.",
-    )
 
     # --- household composition (given to RPCMS directly, not from ProGres) --
     household_size: Mapped[int] = mapped_column(Integer, nullable=True)
@@ -64,6 +57,9 @@ class G2PRefugeeHousehold:
     # the others (8 Dec 2026). What an elderly-support or pension programme
     # asks: "has a member aged 60+" is number_of_elderly_members >= 1.
     number_of_elderly_members: Mapped[int] = mapped_column(Integer, nullable=True)
+    # Members aged 18 or over (10 Dec 2026). A programme whose aid is for adults
+    # gives an amount per adult: PBMS multiplies by this count.
+    number_of_adult_members: Mapped[int] = mapped_column(Integer, nullable=True)
 
     # Latest approved survey inputs used by the Registry score worker.
     pmt_surveyed_on: Mapped[Date] = mapped_column(Date, nullable=True)
@@ -75,7 +71,7 @@ class G2PRefugeeHousehold:
     # --- where they are ------------------------------------------------------
     # AUTHORITY: `geo_lowest_level_value_id`, inherited from G2PGeo, which
     # references the Master Data Service geo hierarchy (district -> settlement
-    # -> zone -> village). Setting it makes the platform populate
+    # -> zone). Setting it makes the platform populate
     # `geo_code_hierarchy_json` from the Master Data API automatically — see
     # G2PGeo.update_geo_hierarchy and G2PGeoHierarchyService.
     #
@@ -95,10 +91,6 @@ class G2PRefugeeHousehold:
         String, nullable=True, index=True,
         comment="DERIVED from the Master Data geo hierarchy. Not authoritative.",
     )
-    village: Mapped[str] = mapped_column(
-        String, nullable=True,
-        comment="DERIVED from the Master Data geo hierarchy. Not authoritative.",
-    )
     district: Mapped[str] = mapped_column(
         String, nullable=True, index=True,
         comment="DERIVED from the Master Data geo hierarchy. Not authoritative.",
@@ -113,14 +105,6 @@ class G2PRefugeeHousehold:
         String, nullable=True,
         comment="DERIVED: the household's active programmes, comma-separated. "
                 "The enrolments table is the authority.",
-    )
-    # SUPERSEDED (8 Dec 2026) by the enrolments table. Read once, at upgrade,
-    # to enrol each household in the programme it was under; never written or
-    # read after that. The column is kept: dropping it would be the only
-    # destructive step in an additive migration.
-    programme_code: Mapped[str] = mapped_column(
-        String, nullable=True, index=True,
-        comment="SUPERSEDED by g2p_rpcms_programme_enrolments. Not read.",
     )
     registered_by_partner: Mapped[str] = mapped_column(
         String, nullable=True, index=True,

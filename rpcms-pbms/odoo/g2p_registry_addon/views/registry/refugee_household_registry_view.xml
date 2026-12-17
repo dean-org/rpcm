@@ -16,7 +16,6 @@
                 <field name="household_size"/>
                 <field name="settlement"/>
                 <field name="zone"/>
-                <field name="id_expiry_date"/>
                 <field name="record_status"/>
             </tree>
         </field>
@@ -31,7 +30,6 @@
                     <group string="Identity">
                         <field name="functional_record_id"/>
                         <field name="progres_id"/>
-                        <field name="id_expiry_date"/>
                         <field name="record_name"/>
                         <field name="record_status"/>
                         <field name="record_status_reason"/>
@@ -46,7 +44,6 @@
                         <field name="district"/>
                         <field name="settlement"/>
                         <field name="zone"/>
-                        <field name="village"/>
                         <field name="address_line_1"/>
                         <field name="address_line_2"/>
                         <field name="latitude"/>

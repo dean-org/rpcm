@@ -157,6 +157,19 @@ Resetting: `./run.sh reset-demo` (dry run) / `--yes`. Stale approval tasks only:
 all nine steps, the partner gate, eligibility with rule edits and re-runs
 without duplicates, cycles, entitlements, and the validators.
 
+**Distribution with biometric verification** (branch `abhay_develop`; built 3
+Dec 2026, made per person 10 Dec 2026). A programme says **who receives it**:
+the whole household (one amount, the head collects) or a group in it -
+children, adults, female / male members, the elderly, everyone - with an
+amount per eligible person that PBMS multiplies by the household's count. On
+the active cycle, **Distribution** lists one row per person to receive a
+share: Not verified → **Verify** (fingerprint or face through the **real
+eSignet 1.8.0**, matched by a **MOCK UNHCR BIMS** against the collector's own
+ProGres ID; a child's share is collected and verified by an adult of the
+household) → **Mark distributed** → Distributed, with a numbered A5 **receipt**
+(`RCPT-2026-…`). Opt-in: `./run.sh esignet`. Everything about it:
+`docs/kt/13-biometric-distribution-esignet.md`.
+
 Two things were built and then **retired** — do not resurrect them without
 reading why:
 
@@ -410,10 +423,13 @@ US-format dates on date inputs.
   added at the client's request. It reverses decision **D18**. It is captured by
   the partner and never copied from ProGres, but holding it is a consent
   question for OPM and UNHCR. **Fictional data only until that is settled.**
-* Assigning an entitlement does **not** write the assistance ledger. Recording
-  the actual handover is a separate, unbuilt step. The ledger, its duplicate
-  constraint and the referral flow exist and are tested, but nothing in the
-  9-step flow writes to them yet.
+* Assigning an entitlement does **not** write the assistance ledger, and neither
+  does **Mark distributed** (3 / 10 Dec 2026): it marks the PBMS distribution
+  line *Distributed* only, so the AMP *delivered* figure and the cross-partner
+  duplicate rule do not see it. Writing the ledger needs a registry endpoint
+  PBMS can call (PBMS only reads the registry today) - an open decision. The
+  ledger, its duplicate constraint and the referral flow exist and are tested,
+  but nothing in the 9-step flow writes to them yet.
 * The partner dropdown on the household form is not filtered by programme (the
   platform's code-list widget cannot cascade from another list); the server
   refuses a partner that is not linked.
@@ -461,6 +477,18 @@ US-format dates on date inputs.
 ## 7. Gotchas that cost real time
 
 These are not obvious and each one cost hours.
+
+**eSignet / biometrics** (details in `docs/kt/13-biometric-distribution-esignet.md`)
+* eSignet loops on restart (after a reboot) with only `replace client/...?` in
+  its log: its start script cannot run twice in one container. `./run.sh
+  esignet` recreates it when it is not already up (11 Dec 2026).
+
+* The MOCK scanner must run under `uvicorn --http h11`, and its CORS must name
+  the SBI verbs: otherwise eSignet's page finds no device, with no clear error.
+* eSignet's CSRF header takes the masked token from the body of
+  `/v1/esignet/csrf/token`, not the cookie. eSignet signs with PS256.
+* `refugee-esignet_esignet_pgdata` and `refugee-esignet_esignet_keystore` go
+  together: the keystore unlocks the keys stored in the database.
 
 **Registry / platform**
 

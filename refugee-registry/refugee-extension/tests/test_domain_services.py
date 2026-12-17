@@ -132,25 +132,28 @@ def test_change_requests_cannot_set_server_owned_partner_fields():
     assert "mou_sign_requested" not in ds.PARTNER_CR_SERVER_OWNED   # the way to sign
 
 
-def test_programme_and_location_are_checked_together():
-    """They live in separate sections, so neither payload carries the whole
-    picture. The intake hook merges them; without that the target-area check
-    silently never ran."""
-    import inspect
-
-    from openg2p_registry_refugee_extension.register_domain.services import (
-        intake_validation as iv,
+def test_retired_household_columns_are_gone_and_dropped_at_startup():
+    """programme_code, village and id_expiry_date were dropped on 11 Dec 2026:
+    no model declares them, and startup drops them from an older database."""
+    from openg2p_registry_refugee_extension import app
+    from openg2p_registry_refugee_extension.bulk_import.models import (
+        G2PRpcmsImportBatch,
+        G2PRpcmsImportHousehold,
+    )
+    from openg2p_registry_refugee_extension.register_domain.models import (
+        G2PIntakeFormRefugeeHousehold,
+        G2PRegisterHistoryRefugeeHousehold,
+        G2PRegisterRefugeeHousehold,
     )
 
-    source = inspect.getsource(iv.G2PRefugeeIntakeFormDataService._check_programme_and_location)
-    for key in ("programme_code", "geo_lowest_level_value_id"):
-        assert key in source, key
-    # No partner since 8 Dec 2026: who serves a household follows from its zone.
-    assert '"registered_by_partner"' not in source
-    assert "check_programme" in source
-    # and again before approval, for a submission whose sections were each
-    # saved while still incomplete
-    assert hasattr(ds.G2PRegisterDomainServiceRefugeeHousehold, "validate_intake_submission")
+    for model in (G2PRegisterRefugeeHousehold, G2PRegisterHistoryRefugeeHousehold,
+                  G2PIntakeFormRefugeeHousehold, G2PRpcmsImportBatch,
+                  G2PRpcmsImportHousehold):
+        table = model.__table__
+        retired = app.RETIRED_COLUMNS[table.name]
+        assert not set(retired) & set(table.columns.keys()), table.name
+    # who registered a household is kept
+    assert "registered_by_partner" in G2PRegisterRefugeeHousehold.__table__.columns
 
 
 # --- household composition is counted, never typed --------------------------
@@ -224,6 +227,23 @@ def test_members_aged_60_or_over_are_counted_for_an_elderly_programme():
     run(ds.recompute_composition("hh-e", _CompositionSession(household, members)))
     assert household.number_of_elderly_members == 2
     assert household.number_of_children == 1
+
+
+def test_members_aged_18_or_over_are_counted_for_a_programme_for_adults():
+    """10 Dec 2026: a programme for adults gives an amount per adult, and
+    PBMS multiplies by this count. 18 counts as an adult; 17 does not."""
+    household = _rec(progres_id="UGA-1", household_size=None, number_of_children=None,
+                     number_of_female_members=None, number_of_male_members=None,
+                     number_of_elderly_members=None, number_of_adult_members=None)
+    members = [_member("FEMALE", 40, "HEAD", "UGA-1"),
+               _member("MALE", 18, "CHILD", "UGA-2"),
+               _member("MALE", 17, "CHILD", "UGA-3"),
+               _member("FEMALE", 0, "CHILD", "UGA-4")]
+    run(ds.recompute_composition("hh-a", _CompositionSession(household, members)))
+    assert household.number_of_adult_members == 2
+    assert household.number_of_children == 2
+    assert household.number_of_adult_members + household.number_of_children == \
+        household.household_size
 
 
 def test_the_households_progres_id_is_its_heads_own():

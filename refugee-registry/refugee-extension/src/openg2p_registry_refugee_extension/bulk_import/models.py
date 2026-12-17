@@ -124,7 +124,6 @@ class G2PRpcmsImportHousehold(BaseORMModel):
     # People in the household who will be registered: those with a ProGres ID
     # that has not been refused. member_count counts every line.
     members_included: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    id_expiry_date: Mapped[str | None] = mapped_column(String, nullable=True)
     location_code: Mapped[str | None] = mapped_column(String, nullable=True)
     member_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     # The location's full chain, resolved once at staging so that submitting a

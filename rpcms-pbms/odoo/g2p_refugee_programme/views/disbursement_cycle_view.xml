@@ -10,6 +10,7 @@
         <button name="action_rpcms_activate" type="object" string="Activate" class="btn-primary" invisible="not is_refugee_cycle or rpcms_state != 'draft'"/>
         <button name="action_rpcms_assign" type="object" string="Assign entitlements" class="btn-primary" invisible="not is_refugee_cycle or rpcms_state != 'active'"/>
         <button name="action_rpcms_refresh" type="object" string="Refresh entitlements" invisible="not is_refugee_cycle or rpcms_state == 'draft'"/>
+        <button name="action_rpcms_open_distribution" type="object" string="Distribution" icon="fa-gift" class="btn-primary" invisible="not is_refugee_cycle or rpcms_state != 'active' or not rpcms_entitlement_count"/>
         <button name="action_rpcms_close" type="object" string="Close cycle" invisible="not is_refugee_cycle or rpcms_state != 'active'"/>
         <field name="rpcms_state" widget="statusbar" invisible="not is_refugee_cycle"/>
       </xpath>
@@ -24,6 +25,24 @@
             <field name="rpcms_entitlement_count"/>
             <field name="rpcms_entitlement_total"/>
           </group>
+        </group>
+        <group string="Distribution" invisible="not is_refugee_cycle or rpcms_state == 'draft'">
+          <group>
+            <field name="rpcms_share_count"/>
+            <field name="rpcms_verified_count"/>
+          </group>
+          <group>
+            <field name="rpcms_distributed_count"/>
+            <field name="rpcms_distributed_total"/>
+          </group>
+          <div colspan="2" class="text-muted">
+            Press <strong>Distribution</strong>. Each person who receives a share has a row:
+            the household's head for a programme for the whole household, else every eligible
+            member. <strong>Verify</strong> matches the person collecting (an adult of the
+            household, for a child) by fingerprint or face through eSignet; hand the aid over,
+            then <strong>Mark distributed</strong> prints the receipt. RPCMS records what was
+            handed over; it makes no payment.
+          </div>
         </group>
         <field name="rpcms_entitlement_ids" readonly="1" invisible="not is_refugee_cycle"
                context="{'tree_view_ref': 'g2p_refugee_programme.view_rpcms_entitlement_tree'}"/>
