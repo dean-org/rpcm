@@ -262,11 +262,10 @@ Scan and Verify again.
 
 ## Not done (decisions for OPM / UNHCR)
 
-* **The national assistance ledger is not written.** A distribution is
-  recorded on the PBMS distribution line only, so the AMP *delivered* figure (read from the
-  registry's ledger) does not move, and the cross-partner duplicate rule does
-  not see PBMS handovers. Writing the ledger needs a registry endpoint PBMS can
-  call, since PBMS only reads the registry today. Decide before building it.
+* **The national assistance ledger was retired (17 Dec 2026).** A distribution
+  is recorded on the PBMS distribution line, and the AMP *delivered* figure is
+  summed from those lines. PBMS refuses a second handover to one person in one
+  cycle (DECISIONS C1).
 * **Real BIMS.** Needs UNHCR's agreement and an API (see the eSignet
   feasibility notes in `docs/WORKLOG.md`, 3 Dec 2026): who runs eSignet, which
   modalities, real SBI-certified devices and their device registry. (Capture

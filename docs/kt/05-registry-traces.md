@@ -27,7 +27,7 @@ docker start refugee-registry-staff-api
    ├─ ExtensionsInitializer()  →  ext/app.py  Initializer.initialize()
    │    ├─ CoreInitializer().initialize()
    │    ├─ _install_component_override(G2PRefugeeIntakeFormDataService(), G2PIntakeFormDataService)
-   │    ├─ DuplicateAssistanceCheckService(); SelfRelianceScoreService(); RpcmsBulkImportService()
+   │    ├─ SelfRelianceScoreService(); RpcmsBulkImportService()
    │    └─ RpcmsHouseholdImportController().post_init()      → routes /rpcms-household-import/*
    ├─ Initializer()   (staff API's own — its DB config wins: it runs last)
    └─ "migrate" ⇒ each Initializer.migrate_database()
@@ -350,9 +350,8 @@ carry **Served by**, worked out the same way
 
 | Thing | Exists | Missing |
 |---|---|---|
-| **Assistance ledger** | Table, three constraints, domain service, `DuplicateAssistanceCheckService`, `AssistanceReferralService`, tests | No intake form, no endpoint, no flow writes a ledger row. Entitlements assigned in PBMS are **not** recorded here |
-| Referrals | Table, model, service | Created only by the ledger path above |
+| **Assistance ledger** (retired 17 Dec 2026) | Table, three constraints, model, domain service, kept dormant | Definition deleted, so it is off the screens; the duplicate pre-check service was removed. PBMS guards double-dipping itself (DECISIONS C1) |
+| Referrals (retired with the ledger) | Table, model, kept dormant | — |
 | Self-reliance survey | Table, `SelfRelianceScoreService` (placeholder formula) | No form, no caller |
 | ID renewal requests | Table | No form, no caller |
 | UGPass / AMP / NIMES | Connectors and mocks | No caller |
-| Registry → PBMS duplicate rule | `CrossPartnerDuplicateRule` in the adapter | Switched off (`REGISTRY_ADAPTERS_DUPLICATE_*` empty) |

@@ -239,6 +239,17 @@ class G2PRefugeeDistribution(models.Model):
         """The collector was verified and has received the aid."""
         self.ensure_one()
         self._rpcms_check_may_distribute()
+        # One share per person per cycle: someone who moved household
+        # mid-cycle may hold a line in both, but only one is ever handed over.
+        other = self.sudo().search([
+            ("cycle_id", "=", self.cycle_id.id), ("id", "!=", self.id),
+            ("recipient_progres_id", "=", self.recipient_progres_id),
+            ("distributed", "=", True)], limit=1)
+        if other:
+            raise UserError(_("%(who)s already received a share in this cycle with "
+                              "household %(hh)s (receipt %(receipt)s).",
+                              who=f"{self.recipient_name} ({self.recipient_progres_id})",
+                              hh=other.household_ref, receipt=other.receipt_number))
         if not self.beneficiary_auth_fresh:
             raise UserError(_("Verify %s first: distribution needs a valid biometric "
                               "verification of the person collecting.",
@@ -317,6 +328,10 @@ class G2PRefugeeEntitlementDistribution(models.Model):
          ("superseded", "Superseded")],
         string="Status", compute="_compute_distribution_status")
     distribution_progress = fields.Char("Distributed", compute="_compute_distribution_status")
+    rpcms_elsewhere_note = fields.Char(
+        "Receives elsewhere", readonly=True,
+        help="Members left without a share here because they already receive in "
+             "another household this cycle (they moved after distribution started).")
 
     @api.depends("distribution_ids.distributed", "distribution_ids.amount")
     def _compute_distribution(self):
@@ -348,6 +363,11 @@ class G2PRefugeeEntitlementDistribution(models.Model):
         Never touches an entitlement that has started distributing: what was
         handed out is history. Otherwise the lines are replaced, never
         duplicated, so assigning again is always safe.
+
+        One share per person per cycle: a member who already holds a line in
+        another household this cycle - handed over, or in a household that has
+        started distributing - gets none here (see _rpcms_held_elsewhere). The
+        share stays what it would have been, so nobody's share grows.
         """
         from .rpcms_db import default_collector, may_collect_for, recipients
 
@@ -356,6 +376,12 @@ class G2PRefugeeEntitlementDistribution(models.Model):
             return
         chosen = recipients(self.program_id.rpcms_recipient, members)
         share = (self.amount or 0.0) / len(chosen) if chosen else 0.0
+        held = self._rpcms_held_elsewhere([m["individual_progres_id"] for m in chosen])
+        note = " ".join(f"{pid} already receives in {hh} this cycle."
+                        for pid, hh in sorted(held.items())) or False
+        if self.rpcms_elsewhere_note != note:
+            self.sudo().rpcms_elsewhere_note = note
+        chosen = [m for m in chosen if m["individual_progres_id"] not in held]
         same = sorted((m["individual_progres_id"], share) for m in chosen) == sorted(
             (line.recipient_progres_id, line.amount) for line in self.distribution_ids)
         if same and self.distribution_ids:
@@ -384,6 +410,27 @@ class G2PRefugeeEntitlementDistribution(models.Model):
                 "recipient_id": snap[m["individual_progres_id"]].id,
                 "collector_id": snap[collector["individual_progres_id"]].id if collector else False,
                 "amount": share})
+
+    def _rpcms_held_elsewhere(self, progres_ids):
+        """{progres_id: household_ref} for those already served this cycle elsewhere.
+
+        Held elsewhere = a line in this cycle under another entitlement that
+        was handed over, or whose entitlement has started distributing and is
+        not superseded (its lines are frozen, so it will be handed over).
+        Entitlements still being rebuilt do not count: they are rebuilt from
+        the registry's current members in the same pass.
+        """
+        self.ensure_one()
+        if not progres_ids:
+            return {}
+        lines = self.env["g2p.refugee.distribution"].sudo().search([
+            ("cycle_id", "=", self.cycle_id.id),
+            ("entitlement_id", "!=", self.id),
+            ("recipient_progres_id", "in", progres_ids),
+            "|", ("distributed", "=", True),
+            "&", ("entitlement_id.distribution_started", "=", True),
+                 ("entitlement_id.state", "!=", "superseded")])
+        return {line.recipient_progres_id: line.household_ref for line in lines}
 
     def action_rpcms_open_distribution(self):
         self.ensure_one()

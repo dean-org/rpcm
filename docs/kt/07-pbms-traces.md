@@ -153,7 +153,6 @@ refugee-pbms-celery-worker  beneficiary_list_worker
    │         WHERE e.internal_record_id = h.internal_record_id
    │           AND e.status = 'ACTIVE' AND e.programme_code = code)
    │     SELECT internal_record_id FROM refugee_registry.g2p_register_refugee_households WHERE …
-   │     (+ CrossPartnerDuplicateRule — skipped, not configured)
    ├─ INSERT pbms_bgtask.beneficiary_list_details (registrant_details: [{registrant_id = internal_record_id, …}])
    ├─ summaries → beneficiary_list_summary_household
    └─ UPDATE pbms.g2p_beneficiary_list  eligibility_process_status = complete
@@ -250,27 +249,15 @@ is stale, run *Sync* or wait for the hourly cron.
 ```
 AMP record (or programme) read
 └─ addon/models/program.py  _compute_rpcms_delivered
-   └─ rpcms_db.programme_delivered(code, benefit_type, starts, ends)   RPCMS_REGISTRY_DSN
-      SELECT coalesce(sum(l.value_ugx), 0)
-        FROM g2p_register_assistance_ledger l
-        JOIN g2p_register_refugee_households h
-          ON h.progres_id = l.household_progres_id AND h.record_status = 'ACTIVE'
-       WHERE EXISTS (ACTIVE enrolment of h in code) AND l.record_status = 'ACTIVE'
-         AND l.assistance_type = benefit_type
-         AND (l.handover_at IS NULL OR l.handover_at::date BETWEEN starts AND ends)
+   └─ read_group on g2p.refugee.distribution   (PBMS's own database)
+        domain  program_id IN ids AND distributed = True
+        sum(amount) grouped by program_id
 ```
 
-The shared ledger is the **national** record of assistance and carries no
-programme code, so a row is attributed through the household it names. Since
-8 Dec 2026 a household may be in several programmes, so the household alone no
-longer says which one a delivery belongs to: a row counts for a programme when
-the household is enrolled in it, the row's assistance type is the programme's
-benefit type, and it was handed over within the programme's dates. A household
-cannot be in two programmes of one benefit type whose dates overlap (the
-enrolment rule, 05 Trace G), so no delivery is counted for two programmes.
-`household_progres_id` is the same identifier as the household's `progres_id` —
-the ledger is keyed on it precisely so the duplicate rule works across partners
-without joining to any one partner's data (04, C1).
+*Delivered* is what the distribution desk marked as handed over on the
+programme's distribution lines (step 10), in every cycle, closed ones included.
+Until 17 Dec 2026 this read the registry's shared assistance ledger, which
+nothing wrote; the ledger is now retired (DECISIONS C1).
 
 **Assigned ≠ delivered ≠ paid.** *Assigned* is what PBMS decided a household is
 entitled to; *delivered* is what a partner **recorded** in the ledger as handed

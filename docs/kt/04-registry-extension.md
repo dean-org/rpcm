@@ -58,8 +58,10 @@ fails when that register is first used.
 | `….register_domain.id_generator` | `G2PIdGeneratorService` | `interfaces/g2p_id_generator_factory.py` | `register_domain/id_generator/` |
 
 `<M>` is `register_mnemonic` from `g2p_register_definitions`, verbatim and
-case-sensitive: `RefugeeHousehold`, `NGOPartner`, `AssistanceLedger`,
-`AssistanceReferral`, `SelfRelianceSurvey`, `IdRenewalRequest`, `HouseholdMember`.
+case-sensitive: `RefugeeHousehold`, `NGOPartner`, `SelfRelianceSurvey`,
+`IdRenewalRequest`, `HouseholdMember`. (`AssistanceLedger` and
+`AssistanceReferral` were retired on 17 Dec 2026: their definitions are deleted,
+their classes and tables are kept, dormant.)
 
 `tests/test_platform_contract.py` asserts every one of these names exists.
 
@@ -78,7 +80,6 @@ only through the alias — `scripts/bulk_import.py` shows how. (HANDOVER §7.)
 super().initialize()               # openg2p_fastapi_common base
 CoreInitializer().initialize()     # the platform core's services
 _install_component_override(G2PRefugeeIntakeFormDataService(), G2PIntakeFormDataService)
-DuplicateAssistanceCheckService()  # registered; nothing calls it yet (05 §not wired)
 SelfRelianceScoreService()         # registered; nothing calls it yet
 RpcmsBulkImportService()
 RpcmsHouseholdImportController().post_init()   # mounts /rpcms-household-import/*
@@ -261,7 +262,6 @@ module docstring.
 |---|---|---|
 | `geo_derivation.py` | `GeoDerivationService.flatten(json)`; `LEVEL_TO_COLUMN` | **Used** by the intake override and by the bulk import's location chains |
 | `full_address.py` (8 Dec 2026) | `LEVELS`, `FULL_LEVEL = "zone"`, `EXAMPLE`, `SHAPE`; `lowest`, `is_full`, `problem` (the officer-facing message: no address / unknown / could not be checked / *"stops at the settlement (Bidibidi)"*); `hierarchy_for` (the widget's chain if it ends at the code, else the platform's `G2PGeoHierarchyService`); `require_full_address(record, what)` | **The full-address rule**: a household's location and a partner's operating area must reach the zone. Called by both domain services' `validate_domain_attributes`; its helpers by the assignment service and the bulk import |
-| `duplicate_check.py` | `DuplicateAssistanceCheckService.check(...)` (civil pre-check before a handover); `AssistanceReferralService.from_precheck/from_race/is_retry_not_duplicate`; `DuplicateCheckResult` | **Registered, never called** at runtime. Unit-tested |
 | `self_reliance_score.py` | `SelfRelianceScoreService`; `FORMULA_VERSION = "placeholder-v0"`; `WEIGHTS` | **Registered, never called.** The formula is an invented placeholder |
 
 ### 8.4 `register_domain/id_generator/` — `G2PIdGeneratorService`

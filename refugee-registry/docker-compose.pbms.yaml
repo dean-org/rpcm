@@ -44,10 +44,6 @@ x-adapters: &adapters
   REGISTRY_ADAPTERS_DISABILITY_CONNECTION_STRING: ""
   REGISTRY_ADAPTERS_REFUGEE_HOUSEHOLD_CONNECTOR: db
   REGISTRY_ADAPTERS_REFUGEE_HOUSEHOLD_CONNECTION_STRING: ${PBMS_REFUGEE_REGISTRY_DSN:-postgresql://registry_user:functest123@postgres:5432/refugee_registry}
-  # The cross-partner duplicate rule inside eligibility stays OFF: RPCMS
-  # enforces it in the registry's assistance ledger (UNIQUE constraint).
-  REGISTRY_ADAPTERS_DUPLICATE_ASSISTANCE_TYPE: ""
-  REGISTRY_ADAPTERS_DUPLICATE_CYCLE_CODE: ""
 
 services:
   pbms-postgres:

@@ -295,45 +295,6 @@ def count_programme_households(code):
     return r[0]["n"] if r else 0
 
 
-def programme_delivered(code, benefit_type=None, starts=None, ends=None):
-    """UGX partners have RECORDED as delivered to this programme's households.
-
-    The shared assistance ledger is the national record of what was handed
-    over; it carries no programme code, so a row is attributed through the
-    household it names. `household_progres_id` on the ledger is the same
-    identifier as `progres_id` on the household.
-
-    Since 8 Dec 2026 a household may be in several programmes, so the
-    household alone no longer says which programme a delivery belongs to. A
-    row counts for this programme when the household is enrolled in it, the
-    row's assistance type is the programme's benefit type, and it was handed
-    over within the programme's dates. A household cannot be in two programmes
-    of one benefit type whose dates overlap (the enrolment rule), so a delivery
-    is never counted for two programmes.
-
-    RPCMS records assistance and makes no payments: this is what a partner
-    said it delivered, not what this system paid.
-    """
-    sql = ("select coalesce(sum(l.value_ugx), 0) as total "
-           "from g2p_register_assistance_ledger l "
-           "join g2p_register_refugee_households h "
-           "  on h.progres_id = l.household_progres_id "
-           " and h.record_status = 'ACTIVE' "
-           f"where {_ENROLLED} and l.record_status = 'ACTIVE' ")
-    args = [code]
-    if benefit_type:
-        sql += "and l.assistance_type = %s "
-        args.append(benefit_type)
-    if starts:
-        sql += "and (l.handover_at is null or l.handover_at::date >= %s) "
-        args.append(starts)
-    if ends:
-        sql += "and (l.handover_at is null or l.handover_at::date <= %s) "
-        args.append(ends)
-    r = rows("RPCMS_REGISTRY_DSN", sql, tuple(args))
-    return float(r[0]["total"]) if r else 0.0
-
-
 # --------------------------------------------------------------- bg-task DB
 def list_registrants(beneficiary_list_id):
     """{registrant_id: {"amount": float, "complete": bool}} for a list."""

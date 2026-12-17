@@ -9,7 +9,7 @@ It is built as extensions to two [OpenG2P](https://openg2p.org) products:
 
 | Product | Version | What it does here |
 |---|---|---|
-| **Registry** | 1.2.2-rc.700 | Partners, households, members, the shared assistance ledger |
+| **Registry** | 1.2.2-rc.700 | Partners, households, members |
 | **PBMS** (Odoo 17) | 4.0.0-rc.22 | Programmes, eligibility, cycles, entitlements |
 
 ## Get started

@@ -161,10 +161,9 @@ paths and half-wired features — each one can mislead a reader or bite later.
 | 4 | `meta_data/register-metadata/g2p_register_definitions.sql` comment | Says ProGres plugs into the platform's registrant-authentication model. It does not — `intake_validation.py` explains why it runs at the intake hook instead. `requires_registrant_authentication = TRUE` with an empty providers table | Misleading; the flag has no RPCMS effect |
 | 5 | `refugee-registry/docker/db-seed/Dockerfile` | `COPY docker/db-seed/seed-data/` — that directory does not exist | The image would fail to build. Not used locally (Helm path only) |
 | 6 | PBMS `ir_config_parameter` | `g2p_pbms.staff_portal_api_url` is not set | PBMS's upstream *Base Registry* beneficiary widget cannot fetch. RPCMS's own screens are unaffected (they read the registry directly) |
-| 7 | `ext/app.py` | Registers `DuplicateAssistanceCheckService` and `SelfRelianceScoreService`; nothing calls them | Dead at runtime (tested in isolation) |
+| 7 | `ext/app.py` | Registers `SelfRelianceScoreService`; nothing calls it | Dead at runtime (tested in isolation). The duplicate pre-check was removed with the ledger (17 Dec 2026) |
 | 8 | `ext/register_domain/id_generator/` | Prefixes for every register; all registers have `functional_id_generation_required = FALSE` | Dormant |
-| 9 | `ext/register_domain/services/duplicate_check.py` docstring | Says PBMS's `CrossPartnerDuplicateRule` decides exclusions; it is switched off (`REGISTRY_ADAPTERS_DUPLICATE_*` empty) and the ledger has no writer | The duplicate rule is designed, not active |
 | 10 | `partner_blockers` | Exists twice — `ext/.../domain_services.py` and `g2p_refugee_programme/models/rpcms_db.py` | Must be changed in both places together |
-| 11 | Four registers (ledger, referral, survey, renewal) | Tables, models and services, but no intake form | Cannot be created from the UI |
+| 11 | Two registers (survey, renewal) | Tables, models and services, but no intake form | Cannot be created from the UI. (The ledger and referral registers were retired on 17 Dec 2026: off the screens, tables dormant.) |
 
 When you fix one, remove its row.

@@ -16,7 +16,6 @@ own packages are installed at the right versions), with `refugee-extension/`,
 | `…/test_domain_services.py` | 13 | Partner validation/rejection on ingest, MoU signing rules, member validation (one HEAD, same person twice), `recompute_composition` |
 | `…/test_intake_form_fixes.py` | 19 | The generated form metadata: `section-editable` left out, evidence fields read-only, server-owned partner fields stripped, MoU set only by signing, cascading location widget, composition calculated not typed, `VIEW_ONLY` sections on the record but deleted from the form, and **the committed SQL matches the generator** |
 | `…/test_geo_derivation.py` | 6 | `GeoDerivationService.flatten` against the Master Data hierarchy shape |
-| `…/test_referral_and_idempotency.py` | 11 | Ledger idempotency (`client_event_uuid`) vs the duplicate rule; PRECHECK/RACE referrals |
 | `…/test_demo_data_files.py` | 15 | The mock data files are complete and consistent (`PRT-` = last six URSB digits, stated outcome = derived compliance, an inactive ProGres ID and free spares exist); `reset_demo` covers every register table and keeps metadata and policies; the demo programmes are complete and within budget; `reset_demo` also clears the enrolments and the trail; since 8 Dec 2026 no demo household gets the same benefit twice, some are in several programmes, a rival same-benefit programme exists, the also-enrolled households pass their programme's rule, and every rule field is one PBMS offers |
 | `…/test_connectors_against_mocks.py` | 6 | The real HTTP connectors against the running mocks (**skipped** when the mocks are not reachable — that is most of the 6 skips) |
 | `…/test_bulk_import.py` | 39 | The CSV contract **held against the form's own metadata** (every required form field is mappable or assigned later; vocabularies are the form's; no server-owned column), line numbering, grouping, next-step wording, that the staff token reaches `finalize_submission`, and that **the programme section is never submitted** |
@@ -35,7 +34,7 @@ docker run --rm -v "$PWD:/w:ro" -w /w --entrypoint sh refugee-pbms-celery:local 
 
 | File | Guards |
 |---|---|
-| `test/test_duplicate_rule.py` | `CrossPartnerDuplicateRule` (PBMS's side of the duplicate decision) |
+| `test/test_no_ledger_reader.py` | Nothing in PBMS reads the retired assistance ledger, and the compose file no longer configures the duplicate rule |
 | `test/test_compound_rules.py` | Three or more eligibility rules chain (the upstream `CompoundSelect` bug, 06 §4) |
 | `test/test_enrolled_in.py` | The scope rule `[('enrolled_in', '=', code)]` compiles, through the stock `domain.py`, to an `EXISTS` on `g2p_rpcms_programme_enrolments` with `status = 'ACTIVE'`; `!=` / `in` / `not in` likewise (8 Dec 2026) |
 | `test/test_register_config.py` | Every register is configurable end to end; connection strings decode |

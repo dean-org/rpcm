@@ -84,7 +84,7 @@ class G2PDisbursementCycle(models.Model):
             else:
                 rec.rpcms_assignment_state = "Complete"
 
-    @api.constrains("disbursement_schedule_date", "rpcms_end_date")
+    @api.constrains("program_id", "disbursement_schedule_date", "rpcms_end_date")
     def _check_rpcms_dates(self):
         for rec in self.filtered("is_refugee_cycle"):
             p = rec.program_id
@@ -95,6 +95,31 @@ class G2PDisbursementCycle(models.Model):
                p.rpcms_end_date and end and end > p.rpcms_end_date:
                 raise ValidationError(f"The cycle must fall within the programme "
                                       f"({p.rpcms_start_date} to {p.rpcms_end_date}).")
+            rec._rpcms_refuse_overlap()
+
+    def _rpcms_refuse_overlap(self):
+        """Two cycles of one programme never cover the same days.
+
+        A household is entitled once per cycle, so overlapping cycles would
+        entitle it twice for one period. Every state counts - a closed cycle
+        was still handed out. A cycle without an end covers its start day.
+        """
+        start = self.disbursement_schedule_date
+        if not start:
+            return
+        end = self.rpcms_end_date or start
+        for other in self.search([("program_id", "=", self.program_id.id),
+                                  ("id", "!=", self.id),
+                                  ("disbursement_schedule_date", "!=", False),
+                                  ("disbursement_schedule_date", "<=", end)]):
+            o_start = other.disbursement_schedule_date
+            o_end = other.rpcms_end_date or o_start
+            if o_end >= start:
+                name = self.rpcms_name or self.display_name
+                o_name = other.rpcms_name or other.display_name
+                raise ValidationError(
+                    f"{name} overlaps {o_name} ({o_start} to {o_end}): two cycles of one "
+                    f"programme cannot cover the same days.")
 
     @api.model_create_multi
     def create(self, vals_list):

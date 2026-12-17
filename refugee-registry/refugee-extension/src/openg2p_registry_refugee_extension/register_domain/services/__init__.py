@@ -1,8 +1,6 @@
-from .duplicate_check import (
-    AssistanceReferralService,
-    DuplicateAssistanceCheckService,
-    DuplicateCheckResult,
-)
+# The cross-partner duplicate pre-check (duplicate_check.py) was retired with
+# the assistance ledger on 17 Dec 2026. The ledger/referral domain services stay
+# with their dormant models and tables.
 from .domain_services import (
     G2PRegisterDomainServiceAssistanceLedger,
     G2PRegisterDomainServiceAssistanceReferral,
@@ -24,9 +22,6 @@ __all__ = [
     "G2PRegisterDomainServiceNGOPartner",
     "G2PRegisterDomainServiceRefugeeHousehold",
     "G2PRegisterDomainServiceSelfRelianceSurvey",
-    "AssistanceReferralService",
-    "DuplicateAssistanceCheckService",
-    "DuplicateCheckResult",
     "G2PRefugeeIntakeFormDataService",
     "GeoDerivationService",
     "LEVEL_TO_COLUMN",

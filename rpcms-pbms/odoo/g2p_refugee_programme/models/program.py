@@ -17,7 +17,6 @@ from .rpcms_db import (
     count_programme_households,
     domain_for,
     partner_area_code,
-    programme_delivered,
     registry_partners,
     rows,
 )
@@ -107,9 +106,8 @@ class G2PProgramDefinition(models.Model):
              "on it, this one included, has taken its share.")
     rpcms_amount_delivered = fields.Float(
         "Recorded as delivered", digits=(16, 0), compute="_compute_rpcms_delivered",
-        help="What partners have recorded in the registry's shared assistance ledger as "
-             "handed over to this programme's households. RPCMS records assistance and "
-             "makes no payments.")
+        help="What the distribution desk has marked as handed over in this programme's "
+             "cycles. RPCMS records assistance and makes no payments.")
     rpcms_benefit_amount = fields.Float(
         "Amount", digits=(16, 0),
         help="What one eligible household - or, for a programme for a group of "
@@ -297,24 +295,21 @@ class G2PProgramDefinition(models.Model):
         return so_far + "."
 
     def _compute_rpcms_delivered(self):
-        """What the registry's shared ledger says partners actually handed over.
+        """What the distribution desk marked as handed over, from PBMS's own lines.
 
-        The ledger carries no programme code — it is the national record of
-        assistance, not a programme's own book — so a row is attributed through
-        the household it was recorded against, its assistance type and its
-        date. A household may be in several programmes, but never two of one
-        benefit type whose dates overlap, which is what keeps that safe.
+        Closed cycles count too: a cycle closing does not undo a handover.
+        (Until 17 Dec 2026 this read the registry's shared assistance ledger,
+        which is now retired.)
         """
+        totals = {}
+        ids = [i for i in self.ids if isinstance(i, int)]
+        if ids:
+            groups = self.env["g2p.refugee.distribution"].sudo().read_group(
+                [("program_id", "in", ids), ("distributed", "=", True)],
+                ["amount:sum"], ["program_id"])
+            totals = {g["program_id"][0]: g["amount"] for g in groups}
         for rec in self:
-            total = 0.0
-            if rec.is_refugee_programme and rec.program_mnemonic:
-                try:
-                    total = programme_delivered(
-                        rec.program_mnemonic, rec.rpcms_benefit_type,
-                        rec.rpcms_start_date, rec.rpcms_end_date)
-                except Exception:  # noqa: BLE001 - registry down: show 0, do not break the form
-                    total = 0.0
-            rec.rpcms_amount_delivered = total
+            rec.rpcms_amount_delivered = totals.get(rec.id, 0.0)
 
     def _compute_rpcms_households(self):
         for rec in self:
