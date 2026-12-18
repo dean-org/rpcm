@@ -222,6 +222,16 @@ class TestBeneficiaryAuthentication(TransactionCase):
         self.assertEqual(reg["user_claims"], ["individual_id"])
         self.assertEqual(reg["acr_values"], ["mosip:idp:acr:biometrics"])
 
+    def test_registration_shows_the_openg2p_logo(self):
+        """eSignet's login page shows the client's logo. Odoo's default was
+        shown until 18 Dec 2026; the module now carries the OpenG2P mark."""
+        import os
+        reg = self.provider.registration()
+        path = "/g2p_beneficiary_authentication/static/src/img/client_logo.png"
+        self.assertTrue(reg["logo_uri"].endswith(path), reg["logo_uri"])
+        here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        self.assertTrue(os.path.isfile(os.path.join(here, "static/src/img/client_logo.png")))
+
     def test_validity_must_be_positive(self):
         with self.assertRaises(Exception):
             with self.env.cr.savepoint():

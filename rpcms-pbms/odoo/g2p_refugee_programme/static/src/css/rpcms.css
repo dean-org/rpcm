@@ -1,0 +1,6 @@
+/* The entitlement dialog (views/result_view.xml) is a desk screen with a
+   shares table and its buttons: give it the width instead of Odoo's default
+   dialog size, so no column is cut off and no button sits off the edge. */
+.modal-dialog:has(.o_rpcms_entitlement_form) {
+    max-width: min(1320px, 95vw);
+}

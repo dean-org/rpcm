@@ -31,6 +31,8 @@ _logger = logging.getLogger(__name__)
 
 TIMEOUT = 20
 CALLBACK_PATH = "/g2p_beneficiary_auth/callback"
+# The OpenG2P mark, shipped with this module so it does not depend on a theme.
+CLIENT_LOGO = "/g2p_beneficiary_authentication/static/src/img/client_logo.png"
 
 
 def b64u(raw: bytes) -> str:
@@ -242,7 +244,9 @@ class G2PBeneficiaryAuthProvider(models.Model):
         user_claims = sorted(set(claims.get("userinfo", {})) | set(claims.get("id_token", {})))
         return {"client_id": self.client_id, "public_jwk": json.loads(self.public_jwk),
                 "redirect_uri": self._redirect_uri(), "relying_party_id": self.relying_party_id,
-                "user_claims": user_claims, "acr_values": (self.acr_values or "").split()}
+                "user_claims": user_claims, "acr_values": (self.acr_values or "").split(),
+                # Shown on eSignet's login page beside eSignet's own logo.
+                "logo_uri": self._redirect_uri().split(CALLBACK_PATH)[0] + CLIENT_LOGO}
 
     def action_register_client(self):
         """Register (or update) this client in eSignet through its
@@ -266,8 +270,7 @@ class G2PBeneficiaryAuthProvider(models.Model):
         now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
         common = {"clientName": self.client_name or self.name, "redirectUris": [reg["redirect_uri"]],
                   "userClaims": reg["user_claims"], "authContextRefs": reg["acr_values"],
-                  "logoUri": self._redirect_uri().split(CALLBACK_PATH)[0]
-                  + "/web/static/img/logo.png",
+                  "logoUri": reg["logo_uri"],
                   "grantTypes": ["authorization_code"], "clientAuthMethods": ["private_key_jwt"],
                   "additionalConfig": {"userinfo_response_type": "JWS",
                                        "purpose": {"type": "verify"},

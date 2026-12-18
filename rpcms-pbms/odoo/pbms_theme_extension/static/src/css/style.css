@@ -439,3 +439,11 @@ main {
 .info-message {
     color: #ed9834;
 }
+
+/* Wide screens (1534px and up): Odoo keeps the form at 1534px and leaves the
+   rest for the chatter. A form without a chatter (most PBMS forms) then has an
+   empty grey band on the right. Use the full width when there is no chatter;
+   forms with one keep Odoo's layout. (18 Dec 2026) */
+.o_form_renderer:not(:has(.o-mail-Form-chatter)) > .o_form_sheet_bg {
+    max-width: none;
+}

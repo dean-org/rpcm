@@ -151,6 +151,12 @@ services:
       DEFAULT_WELLKNOWN: "%5B%7B%22name%22%3A%22OpenID%20Configuration%22%2C%22value%22%3A%22%2F.well-known%2Fopenid-configuration%22%7D%2C%7B%22name%22%3A%22Jwks%20Json%22%2C%22value%22%3A%22%2F.well-known%2Fjwks.json%22%7D%5D"
     volumes:
       - ./docker/esignet/nginx.conf:/etc/nginx/nginx.conf:ro
+      # MOSIP oidc-ui 1.8.0's English text with "UIN/VID" replaced by "ProGres
+      # ID", and English as the only language (the others would still say
+      # UIN/VID). Regenerate from the image's own files if the image changes.
+      # test/test_esignet_locale.py pins both.
+      - ./docker/esignet/locales/en.json:/usr/share/nginx/html/locales/en.json:ro
+      - ./docker/esignet/locales/default.json:/usr/share/nginx/html/locales/default.json:ro
     ports: ["18110:3000"]
 
 volumes:
