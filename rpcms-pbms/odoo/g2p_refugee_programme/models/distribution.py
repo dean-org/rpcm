@@ -103,6 +103,8 @@ class G2PRefugeeDistribution(models.Model):
     recipient_name = fields.Char(related="recipient_id.name", store=True, string="Recipient")
     recipient_progres_id = fields.Char(related="recipient_id.progres_id", store=True,
                                        string="Recipient's ProGres ID")
+    # Name and ID in one column, so the ID is never cut off in a narrow table.
+    recipient_label = fields.Char("Recipient", compute="_compute_recipient_label")
     recipient_age = fields.Integer(related="recipient_id.age", store=True, string="Age")
     recipient_is_minor = fields.Boolean(compute="_compute_recipient_is_minor", store=True)
     # Who stands at the scanner and takes the aid. The recipient, unless a minor.
@@ -232,6 +234,12 @@ class G2PRefugeeDistribution(models.Model):
         return f"/web#id={self.id}&model={self._name}&view_type=form"
 
     # --- actions -----------------------------------------------------------------
+    @api.depends("recipient_name", "recipient_progres_id")
+    def _compute_recipient_label(self):
+        for rec in self:
+            rec.recipient_label = " · ".join(
+                x for x in (rec.recipient_name, rec.recipient_progres_id) if x)
+
     def action_rpcms_verify(self):
         return self.action_beneficiary_authenticate()
 

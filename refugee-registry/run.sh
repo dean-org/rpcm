@@ -638,6 +638,7 @@ run_tests() {
     -v "$HERE/scripts:/w/scripts:ro" \
     -v "$HERE/mocks:/w/mocks:ro" \
     -v "$HERE/seed:/w/seed:ro" \
+    -v "$HERE/docker-compose.esignet.yaml:/w/docker-compose.esignet.yaml:ro" \
     -w /w refugee-registry-staff-api:local -c '
       pip install -q pytest pytest-asyncio >/dev/null 2>&1
       PYTHONPATH=/w/refugee-extension/src python -m pytest \

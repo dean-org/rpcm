@@ -53,6 +53,11 @@ programmes are never meant to be approved for disbursement.
         "views/menu.xml",
         "data/cron.xml",
     ],
+    "assets": {
+        "web.assets_backend": [
+            "g2p_refugee_programme/static/src/css/rpcms.css",
+        ],
+    },
     "post_init_hook": "post_init_hook",
     "installable": True,
     "application": False,
