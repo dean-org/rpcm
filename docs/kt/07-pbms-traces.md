@@ -118,25 +118,23 @@ with nothing written to the register. **Unlinking is allowed**
 (`action_rpcms_unlink`) and says what it leaves behind — the households in that
 zone still served by another partner, or a warning that they now have none.
 
-## Trace C — Step 7: run eligibility
+## Trace C — Step 7: an enrolment list (PBMS checks eligibility)
+
+Since 18 Dec 2026 this is PBMS's own screen, as on play.openg2p.org; the addon
+only adds the snapshot and the read-back.
 
 ```
-Programme › Run eligibility
-└─ program.py action_rpcms_run_eligibility()
-   ├─ _rpcms_require_ready; households enrolled? (count_programme_households → SQL on the enrolments)
-   ├─ at least one enabled rule; no run already pending/processing
-   ├─ previous list still PENDING approval ⇒ action_reject_stage("Superseded…")
-   ├─ _rpcms_sync_rules()   ── COMPILES the rule builder into PBMS rules:
-   │     DELETE g2p.eligibility.rule.definition for the programme
-   │     <code>-SCOPE  rule 1  set_operator NONE       [('enrolled_in','=','<code>')]
-   │     <code>-R2..   rule n  set_operator INTERSECT  [('household_size','>',4)] …
-   ├─ g2p.enrollment.cycle.create(...)           (a locked cycle cannot be re-run, so each run opens one)
-   └─ g2p.beneficiary.list.create({enrollment_cycle_id, beneficiary_list_id: uuid,
-                                   rpcms_rules_snapshot: JSON of the enabled rules})
-         eligibility_process_status = pending
-   → notification "Sent to PBMS … press Refresh results"
-      (`_notify` in program.py; **not sticky** — Odoo closes it after 4 s and
-       freezes that timer while the pointer is over it)
+Programme › Eligibility Rules tab      g2p.eligibility.rule.definition   (PBMS's model)
+   rule 1  <code>-SCOPE  NONE       [('enrolled_in','=','<code>')]   made by _rpcms_provision, locked
+   rule 2+ (officer's)  INTERSECT / EXCEPT  e.g. [('household_size','>',4)]
+           addon/models/pbms_rules.py refuses UNION, a rule numbered 1, or touching rule 1
+
+Enrolment Cycles › Create New Cycle    g2p.enrollment.cycle.create.wizard → g2p.enrollment.cycle
+   › View › Create New Version         g2p.beneficiary.list.create({enrollment_cycle_id, list_stage: enrollment})
+      addon beneficiary_list.py create()
+         rpcms_rules_snapshot = JSON of program._rpcms_rules_snapshot()   (the rules as they were)
+      eligibility_process_status = pending
+```
 
 ──────── asynchronous, ≤ 5 s ────────
 refugee-pbms-celery-beat   beneficiary_list_beat_producer
@@ -157,17 +155,17 @@ refugee-pbms-celery-worker  beneficiary_list_worker
    ├─ summaries → beneficiary_list_summary_household
    └─ UPDATE pbms.g2p_beneficiary_list  eligibility_process_status = complete
 
-──────── back in Odoo, ≤ 1 min (cron) or on "Refresh results" ────────
-addon/models/beneficiary_list.py  _cron_rpcms_collect / action_rpcms_refresh_results
+──────── back in Odoo, ≤ 1 min (cron) ────────
+addon/models/beneficiary_list.py  _cron_rpcms_collect
 └─ _rpcms_collect → _rpcms_is_latest (an older list never overwrites a newer one)
    └─ _rpcms_collect_eligibility
         eligible_ids = list_registrants(list_id)                SQL → pbms_bgtask
         serving = program._rpcms_serving_by_zone()              zone → "Name (REF), …"
         for hh in programme_households(code):                   SQL → refugee_registry
-            reasons = explain(rule, hh) for each snapshot rule  (✓/✗ text per rule)
+            reasons = explain_rule(rule, hh) per snapshot rule  (✓ / ✗ / ? — the rule's own domain, evaluated)
             serving_partners = serving.get(hh's zone)           (Served by; empty = nobody yet)
             eligible = hh.internal_record_id in eligible_ids    ← PBMS's verdict, not ours
-            mismatch = eligible != all(reasons passed)          (should never be true)
+            mismatch = eligible != rules combined by set operator  (should never be true; ? never flags)
             UPSERT g2p.refugee.eligibility.result
         rpcms_collected = True
 ```
@@ -176,42 +174,53 @@ addon/models/beneficiary_list.py  _cron_rpcms_collect / action_rpcms_refresh_res
 explanation. A `mismatch = True` row means the explanation and PBMS disagree —
 a bug to investigate, not a state to rely on.
 
-## Trace D — approve eligibility
+## Trace D — Approvals
 
-`action_rpcms_approve_eligibility` → collect once more → `latest.action_approve_stage(...)`
-on the **enrolment** list. After this the list is locked and cycles can draw from it.
+PBMS's *Approvals* menu → `g2p.beneficiary.list.action_approve_stage(reason)`,
+one call per workflow stage (the addon creates one, "OPM approval"). On the last
+stage the list is `APPROVED`: an **enrolment** list locks its cycle and becomes
+the households disbursement cycles draw from.
 
-`beneficiary_list.py` overrides `action_approve_stage` for one purpose: it
-**refuses to approve a refugee *disbursement* list** ("RPCMS records entitlements;
-it does not disburse"). Approving a disbursement list is what makes PBMS create
-an envelope and call G2P Bridge — so this override is the code that enforces R1.
-Its `create()` also refuses a disbursement list for a cycle that is not Active.
+A **disbursement** list may be approved too (since 18 Dec 2026; until then the
+addon refused it). PBMS then writes `envelope_creation_status = pending`, which
+is what its celery beat producer looks for to create a payment envelope and call
+G2P Bridge. **The addon's `beneficiary_list.write()` turns that `pending` into
+`not_applicable` for refugee disbursement lists**, so no envelope is ever
+created — this override is now the code that enforces R1. Its `create()`
+refuses a disbursement list on a closed cycle; `disbursement_cycle.create()`
+refuses a cycle until the programme has an approved enrolment list.
 
-## Trace E — Steps 8–9: cycle and entitlements
+## Trace E — Steps 8–9: disbursement cycle and entitlements
 
 ```
-Cycles & entitlements › New cycle        g2p.disbursement.cycle.create   rpcms_state = draft
-Activate   action_rpcms_activate          only one active cycle per programme
-Assign     action_rpcms_assign
-   ├─ active? eligible households? not already computing?
-   ├─ _rpcms_budget_warning  (assigned + this cycle vs rpcms_total_amount)
-   ├─ re-assert <code>-ENT quantity = rpcms_benefit_amount
-   └─ g2p.beneficiary.list.create({disbursement_cycle_id, beneficiary_list_id: uuid})
+Programme › Entitlement Rules tab      g2p.entitlement.rule.definition   ONE per refugee programme
+   quantity   = the amount per household   (rpcms_benefit_amount reads it)
+   multiplier = who receives it: empty = per household, or a recipients field
+                (locked once aid was distributed — pbms_rules.py)
+
+Disbursement Cycles › Create New Cycle  g2p.disbursement.cycle.create.wizard
+   + Cycle end (addon wizard)             → context rpcms_cycle_end → cycle.rpcms_end_date
+   cycles of one programme cannot overlap; must sit inside the programme dates
+   rpcms_state = draft  ("Awaiting approval")
+   › View › Create New Version          g2p.beneficiary.list.create({disbursement_cycle_id, list_stage: disbursement})
 ──── async ────
 beat → worker: takes the approved enrolment list's households, computes each one's entitlement
        from g2p_entitlement_rule_definition → beneficiary_list_details.registrant_details[].entitlement,
        entitlement_process_status = complete
-──── cron / Refresh ────
+──── cron, ≤ 1 min ────
 _rpcms_collect_entitlements
    computed = list_registrants(list_id)        — all complete? else return False and wait
    for each computed household that is ELIGIBLE (checked again here) and amount > 0:
        UPSERT g2p.refugee.entitlement  state = assigned
    households no longer present ⇒ state = superseded          (re-running replaces, never duplicates)
-Close      action_rpcms_close             not while computing
+Approvals › approve the list            rpcms_state (computed) = active  ("Open for distribution")
+                                        envelope_creation_status forced to not_applicable
+Cycle › Distribution                    opens the distribution screen (ours)
+Cycle › Close cycle  action_rpcms_close rpcms_closed = True → "Closed"; not while computing
 ```
 
-**No payment happens.** The disbursement list is never approved for
-disbursement, and G2P Bridge is unreachable (R1). Entitlements are records.
+**No payment happens.** The approved disbursement list never gets an
+envelope (`not_applicable`), and G2P Bridge is unreachable (R1). Entitlements are records.
 They are **not** written to the registry's assistance ledger (05 §not wired).
 
 ## Trace F — publishing programmes and partners to Master Data

@@ -37,8 +37,8 @@ in 05 (registry) and 07 (PBMS) show the code path behind each row.
 | **6** Register a household (form) | Registry | `g2p_intake_form_submissions`, `g2p_intake_form_refugee_households`, `g2p_intake_form_household_members`, approval rows. After approval: `g2p_register_refugee_households`, `g2p_register_household_members` and their `_history_` tables |
 | **6** (CSV import) | Registry | `g2p_rpcms_import_batches`, `g2p_rpcms_import_households`, `g2p_rpcms_import_members`, `g2p_rpcms_import_mappings`; then the same path as the form, one submission per household |
 | **6b** Enrol in a programme | Registry | `g2p_rpcms_programme_enrolments`, `g2p_rpcms_assignments` (the trail); `programmes` on the household row is rewritten |
-| **7** Run eligibility | PBMS | `g2p_enrollment_cycle`, `g2p_beneficiary_list`. Worker, in `pbms_bgtask`: `beneficiary_list_details`, `beneficiary_list_summary_household`. Then `g2p_refugee_eligibility_result`, one row per household |
-| **7b** Approve eligibility | PBMS | `g2p_beneficiary_list` (status only) |
+| **7** Enrolment list (PBMS checks eligibility) | PBMS | `g2p_enrollment_cycle`, `g2p_beneficiary_list`. Worker, in `pbms_bgtask`: `beneficiary_list_details`, `beneficiary_list_summary_household`. Then `g2p_refugee_eligibility_result`, one row per household |
+| **7b** Approve it (Approvals) | PBMS | `g2p_beneficiary_list` (status), `g2p_workflow_pending_stage`, `g2p_workflow_stage_history` (who approved, when, why) |
 | **8–9** Cycle and entitlements | PBMS | `g2p_disbursement_cycle`, `g2p_beneficiary_list`, `pbms_bgtask.beneficiary_list_details`. Then `g2p_refugee_entitlement` (one per household), `g2p_refugee_household_member` (its members at that moment) and `g2p_refugee_distribution` (one line per person who receives the aid) |
 | **10** Verify (eSignet) | PBMS | `g2p_beneficiary_auth_transaction`, one row per attempt, passed or failed. A pass is written onto the `g2p_refugee_distribution` line |
 | **10** Mark distributed | PBMS | `g2p_refugee_distribution` (distributed, who collected, receipt number from `ir_sequence`); the transaction is marked used. **Nothing in the registry**: the assistance ledger is retired (17 Dec 2026); the programme's *delivered* figure is summed from these lines |
@@ -246,16 +246,16 @@ PBMS models we create or touch (table = model name with `.` → `_`):
 
 | Table | Model | Role |
 |---|---|---|
-| `g2p_program_definition` | `g2p.program.definition` (+ our fields) | A programme. RPCMS adds `is_refugee_programme` (= `target_registry == 'refugee_household'`), `rpcms_start_date/_end_date`, `rpcms_benefit_type`, `rpcms_benefit_amount` (per household, or per eligible person), `rpcms_recipient` (who receives it: the whole household or a group, 10 Dec 2026), `rpcms_total_amount` (budget), `rpcms_benefit_code_id`, `rpcms_entitlement_rule_id`, `rpcms_rules_changed` |
+| `g2p_program_definition` | `g2p.program.definition` (+ our fields) | A programme. RPCMS adds `is_refugee_programme` (= `target_registry == 'refugee_household'`), `rpcms_start_date/_end_date`, `rpcms_benefit_type`, `rpcms_recipient` (who receives it: the whole household or a group, 10 Dec 2026; since 18 Dec 2026 stored from the entitlement rule's multiplier), `rpcms_total_amount` (budget), `rpcms_benefit_code_id`. The amount per household (`rpcms_benefit_amount`) is no longer a column: it is read from the entitlement rule's `quantity` |
 | `g2p_refugee_program_location_rel` | m2m | **Target area** of a programme |
 | `g2p_refugee_location` | `g2p.refugee.location` (**ours**) | PBMS's **mirror** of the Master Data locations, synced hourly |
-| `g2p_refugee_eligibility_rule` | `g2p.refugee.eligibility.rule` (**ours**) | The rule builder: field / operator / value / enabled |
-| `g2p_eligibility_rule_definition` | upstream | What our rules are **compiled into** (`<code>-SCOPE`, `<code>-R2`…) |
+| `g2p_refugee_eligibility_rule` | `g2p.refugee.eligibility.rule` (**ours, retired 18 Dec 2026**) | Our old rule builder. Kept only so its rows survive; nothing reads it |
+| `g2p_eligibility_rule_definition` | upstream (+ `rpcms_scope`) | **The eligibility rules**, edited in PBMS's Eligibility Rules tab: `<code>-SCOPE` (rule 1, locked, `rpcms_scope = true`) and the officer's own (`INTERSECT` / `EXCEPT`) |
 | `g2p_benefit_codes`, `g2p_program_benefit_codes`, `g2p_entitlement_rule_definition` | upstream | `<code>-BEN`, max quantity, `<code>-ENT` — created by `_rpcms_provision` |
 | `g2p_workflow_stage_definition` | upstream | "OPM approval" stages per programme |
 | `g2p_agency` | upstream | A partner, **projected from the registry's NGOPartner** (`agency_mnemonic` = `PRT-…`) |
 | `g2p_agency_program_benefit_codes` | upstream (+ our gate) | **Partner ↔ programme link** |
-| `g2p_enrollment_cycle`, `g2p_disbursement_cycle` | upstream (+ our cycle state) | Eligibility runs; disbursement cycles (we use them for entitlements only) |
+| `g2p_enrollment_cycle`, `g2p_disbursement_cycle` | upstream (+ `rpcms_end_date`, `rpcms_closed`, `rpcms_state`) | Enrolment cycles; disbursement cycles (we use them for entitlements and distribution, never payment). `rpcms_state` is computed since 18 Dec 2026: draft until a list is approved, then active, closed after Close cycle |
 | `g2p_beneficiary_list` | upstream (+ `rpcms_rules_snapshot`, `rpcms_collected`) | **The unit of background work.** `eligibility_process_status`, `entitlement_process_status`, `workflow_approval_status`, `list_stage` |
 | `g2p_refugee_eligibility_result` | **ours** | Per household: eligible?, explanation per rule, mismatch flag, `recipient_count` (people the aid is for) |
 | `g2p_refugee_entitlement` | **ours** | Per household per cycle: amount, `assigned` / `superseded`; and, stored, `line_count`, `distributed_count`, `distributed_amount`, `distribution_started` (once true, a re-assignment never touches it) |
@@ -263,7 +263,7 @@ PBMS models we create or touch (table = model name with `.` → `_`):
 | `g2p_refugee_distribution` | **ours** (10 Dec 2026) | **One person's share** of an entitlement: recipient, collector (an adult of the household for a child), amount, the verification (`beneficiary_auth_*`), `distributed/_at/_by`, `collected_by_*`, `receipt_number` (UNIQUE, `RCPT-<year>-NNNNNN`), `receipt_prints`. Only `collector_id` can be written directly; the rest only by the addon (11 Dec 2026) |
 | `g2p_beneficiary_auth_provider`, `g2p_beneficiary_auth_transaction` | `g2p_beneficiary_authentication` (ours) | The eSignet client, and one row per verification attempt: expected and proved ProGres ID, outcome, reference, `used`. PBMS › Master Data › Authentication log (13) |
 | `g2p_amp_record` | **ours** | A donor commitment (step 0) that a programme's budget draws on |
-| `ir_config_parameter` | upstream | Note: `g2p_pbms.staff_portal_api_url` is **not set** here (12 §Inconsistencies) |
+| `ir_config_parameter` | upstream | `g2p_pbms.staff_portal_api_url` and `g2p_pbms.keymanager_sign_application_id` are filled by the addon once, if empty (18 Dec 2026), for PBMS's cycle *View* screen |
 
 ## 6. `pbms_bgtask` — PBMS's worker output
 

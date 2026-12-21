@@ -55,9 +55,9 @@ Each step happens in the product that owns it, on that product's own screens.
 | 4 | Sign the MoU (demo) | Registry | :3000 › partner record › change request | `pre_approve` / `post_approve` in `domain_services.py` | `g2p_register_ngo_partners.mou_status` |
 | 5 | Link the partner to the programme | PBMS | Odoo › programme › Link a partner | `link_partner_wizard.py` → gate in `agency_link.py` | `g2p_agency`, `g2p_agency_program_benefit_codes` (pbms) |
 | 6 | Register households (+ members) | Registry | :3000 › Refugee household register › Create new submission › *Register a refugee household*, or › *Import from file* (CSV) | `intake_validation.py` (ProGres + programme check) / `bulk_import/` | `g2p_intake_form_refugee_households` → `g2p_register_refugee_households` |
-| 7 | Run and approve eligibility | PBMS | Odoo › programme › Run eligibility | `program.py` → PBMS celery worker → `RefugeeHouseholdDB` adapter | `g2p_beneficiary_list` (pbms), `beneficiary_list_details` (pbms_bgtask), `g2p_refugee_eligibility_result` |
-| 8 | Cycles Draft → Active → Closed | PBMS | Odoo › programme › Cycles | `disbursement_cycle.py` | `g2p_disbursement_cycle` |
-| 9 | Assign entitlements | PBMS | Odoo › cycle › Assign | `disbursement_cycle.py` → worker → `beneficiary_list.py` collect | `g2p_refugee_entitlement` |
+| 7 | Enrolment list and approval | PBMS | Odoo › Enrolment Cycles › Create New Cycle › View; then Approvals (PBMS's own screens, as on play.openg2p.org) | PBMS → celery worker → `RefugeeHouseholdDB` adapter; `beneficiary_list.py` collect | `g2p_enrollment_cycle`, `g2p_beneficiary_list` (pbms), `beneficiary_list_details` (pbms_bgtask), `g2p_refugee_eligibility_result` |
+| 8 | Disbursement cycle (Awaiting approval → Open for distribution → Closed) | PBMS | Odoo › Disbursement Cycles › Create New Cycle (with a cycle end) | `disbursement_cycle.py`, `wizards/disbursement_cycle_wizard.py` | `g2p_disbursement_cycle` |
+| 9 | Entitlements and approval | PBMS | Odoo › the cycle › View › Create New Version; then Approvals | PBMS worker (the programme's Entitlement Rule) → `beneficiary_list.py` collect | `g2p_refugee_entitlement` |
 
 Traces for each are in **05** (registry) and **07** (PBMS).
 

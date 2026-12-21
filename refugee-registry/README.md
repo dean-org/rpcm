@@ -46,7 +46,7 @@ cycle. Its tables are kept, dormant.
 | Path | Purpose |
 |---|---|
 | `refugee-extension/` | The refugee domain package: registers, connector interfaces, duplicate-check and referral services, seed metadata |
-| `../rpcms-pbms/odoo/g2p_refugee_programme/` | **PBMS addon** for refugee programmes: targeting, rule builder, partner gate, cycles, results (lives in our PBMS fork) |
+| `../rpcms-pbms/odoo/g2p_refugee_programme/` | **PBMS addon** for refugee programmes: targeting, guards on PBMS's rule tabs, partner gate, cycle end and close, results, distribution (lives in our PBMS fork) |
 | `docker-compose.pbms.yaml` | The real OpenG2P PBMS 4.0.0-rc.22 with the refugee register (images from `../rpcms-pbms`) |
 | `seed/master_data.sql` | Locations (Region › District › Settlement › Zone) and code lists, idempotent |
 | `docs/DEMO_GUIDE.md` | **Running, ports, databases, the 9-step flow, demo script, mocked vs real** |
@@ -102,11 +102,11 @@ Each step happens in the system that owns it, on that system's own screens:
 | 2 Register NGO partner | Registry :3000, NGO intake form |
 | 3 Validate NGO | Registry :3000, approve the intake submission |
 | 4 Sign MoU (demo) | Registry :3000, MoU section › Sign MoU (demo), approve the change |
-| 5 Link partner | PBMS › Programs › Link partner |
+| 5 Link partner | PBMS › Programs › the programme › Partners tab › Link partner |
 | 6 Register households | Registry :3000, household intake form (programme, partner, members) |
-| 7 Run eligibility | PBMS › Programs › Run eligibility, Approve eligibility |
-| 8 Create cycle | PBMS › Programs › Cycles & entitlements |
-| 9 Assign entitlements | PBMS › Programs › Cycles & entitlements › Assign entitlements |
+| 7 Enrolment list | PBMS › Enrolment Cycles › Create New Cycle › View (PBMS checks eligibility), then Approvals |
+| 8 Create cycle | PBMS › Disbursement Cycles › Create New Cycle (with a cycle end) |
+| 9 Entitlements | PBMS › the cycle › View › Create New Version (PBMS computes them), then Approvals; the cycle is then *Open for distribution* |
 
 PBMS evaluates eligibility and computes entitlements itself, reading this registry's
 households through its `refugee_household` adapter. The registry checks, when a

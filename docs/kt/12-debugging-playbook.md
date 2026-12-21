@@ -65,13 +65,18 @@ worker did.
 | Symptom | Cause / check |
 |---|---|
 | Addon change not visible | Image built but container not recreated, or addon not upgraded → `./run.sh pbms` |
-| *Run eligibility* says "no households" | None ACTIVE-enrolled in this programme (`g2p_rpcms_programme_enrolments`, `status = 'ACTIVE'`) with `record_status = ACTIVE` in the registry. Enrol them on the Assign households screen |
+| An enrolment list finds no households | None ACTIVE-enrolled in this programme (`g2p_rpcms_programme_enrolments`, `status = 'ACTIVE'`) with `record_status = ACTIVE` in the registry. Enrol them on the Assign households screen |
 | Eligibility finds nobody although households are enrolled | The `-SCOPE` rule still says `programme_code` — the module is older than 17.0.1.0.3. `./run.sh pbms` upgrades it and the migration rewrites the rule to `enrolled_in`; check with `select name, pbms_domain from g2p_eligibility_rule_definition where name like '%-SCOPE'` |
 | Enrolling is refused: *already receives … under PRG-…* | Intended: same benefit type, overlapping dates. `select program_mnemonic, rpcms_benefit_type, rpcms_start_date, rpcms_end_date from g2p_program_definition` shows why; withdraw from the other programme first if it should move |
 | *Delivered* is lower than the ledger total for the programme's households | Intended since 8 Dec 2026: only rows of the programme's benefit type, handed over within its dates, count for it |
 | Eligibility stays "processing" | `refugee-pbms-celery-beat` not running, or the worker errored → its log; `select … from g2p_beneficiary_list order by id desc` |
-| Results never appear | Cron runs every minute; press *Refresh results*; `rpcms_collected` on the list |
-| `mismatch = True` on a result | PBMS's verdict ≠ the rule explanation. A real bug: compare the compiled rules (`g2p_eligibility_rule_definition`) with the snapshot |
+| Results never appear | The cron reads them back every minute (`rpcms_collected` on the list); check `eligibility_process_status` is `complete` |
+| *Approvals* says "No pending approvals" but a list is pending | The queue shows only lists whose stage group the user is in: give the approver *Enrolment Approval* / *Disbursement Approval* (PBMS › Settings › Users) |
+| A cycle's *View* raises an error / Beneficiaries is empty | `g2p_pbms.staff_portal_api_url` unset or the staff API (`refugee-pbms-staff-api`) down; the addon sets the URL on upgrade to 17.0.1.0.5 |
+| A disbursement cycle stays *Awaiting approval* | Its list is not approved yet: PBMS › Approvals. `rpcms_state` is computed from the cycle's lists (18 Dec 2026) |
+| An eligibility rule is refused | Intended for refugee programmes: rule 1 (`-SCOPE`) is locked, and other rules must be number 2+ and `INTERSECT` / `EXCEPT` (a `UNION` would add households not assigned to the programme) |
+| "only one entitlement rule" / multiplier refused | One entitlement rule per refugee programme; its multiplier is empty (per household) or a recipients field, and is locked once aid was distributed |
+| `mismatch = True` on a result | PBMS's verdict ≠ the rule explanation. A real bug: compare the programme's rules (`g2p_eligibility_rule_definition`) with the list's `rpcms_rules_snapshot` |
 | "Cannot reach the RPCMS registry (RPCMS_REGISTRY_DSN)" | Platform Postgres down or Odoo not on the platform network |
 | Partner cannot be linked | The gate's message lists the blockers (validation, MoU, compliance, permit) — fix them in the registry |
 | Entitlements stay "PBMS computing…" | Worker still running or failed; `beneficiary_list_details.entitlement_process_status` in `pbms_bgtask` |
@@ -160,7 +165,7 @@ paths and half-wired features — each one can mislead a reader or bite later.
 | 3 | `ext/connectors/factory.py` | Promises a hard error when a base URL is missing; every system has a default URL (including `amp` and `nimes`, whose containers do not exist), so the error is unreachable | A misconfiguration would call a non-existent host instead of failing loudly |
 | 4 | `meta_data/register-metadata/g2p_register_definitions.sql` comment | Says ProGres plugs into the platform's registrant-authentication model. It does not — `intake_validation.py` explains why it runs at the intake hook instead. `requires_registrant_authentication = TRUE` with an empty providers table | Misleading; the flag has no RPCMS effect |
 | 5 | `refugee-registry/docker/db-seed/Dockerfile` | `COPY docker/db-seed/seed-data/` — that directory does not exist | The image would fail to build. Not used locally (Helm path only) |
-| 6 | PBMS `ir_config_parameter` | `g2p_pbms.staff_portal_api_url` is not set | PBMS's upstream *Base Registry* beneficiary widget cannot fetch. RPCMS's own screens are unaffected (they read the registry directly) |
+| 6 | PBMS `ir_config_parameter` | ~~`g2p_pbms.staff_portal_api_url` is not set~~ | **Fixed 18 Dec 2026**: the addon fills it (and the sender id) once, if empty — PBMS's cycle *View* screen needs both |
 | 7 | `ext/app.py` | Registers `SelfRelianceScoreService`; nothing calls it | Dead at runtime (tested in isolation). The duplicate pre-check was removed with the ledger (17 Dec 2026) |
 | 8 | `ext/register_domain/id_generator/` | Prefixes for every register; all registers have `functional_id_generation_required = FALSE` | Dormant |
 | 10 | `partner_blockers` | Exists twice — `ext/.../domain_services.py` and `g2p_refugee_programme/models/rpcms_db.py` | Must be changed in both places together |

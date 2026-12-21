@@ -75,39 +75,86 @@ it. A programme's `target_registry` is this value.
 * `views/registry/refugee_household_registry_view.xml`, `views/menu.xml` — the
   *Base Registry › Refugee Household* screen.
 * `static/src/js/beneficiaries_widget.js` — upstream widget calling
-  `g2p.bgtask.summary.wizard.get_beneficiaries`, which POSTs to the staff API URL
-  in `ir.config_parameter` `g2p_pbms.staff_portal_api_url` — **unset in this
-  database**, so that widget has nothing to call (12 §Inconsistencies).
+  `g2p.bgtask.summary.wizard.get_beneficiaries`, which POSTs to PBMS's staff API
+  (`ir.config_parameter` `g2p_pbms.staff_portal_api_url`).
+  **`views/bgtask/bgtask_view.xml`** (18 Dec 2026, version 3.1.3) places it on
+  the cycle *View › Beneficiaries* tab for `refugee_household`, and the
+  template has a refugee column set (household ID, ProGres ID, size, children,
+  female, male, aged 60+, zone, programmes). Upstream placed it for farmers,
+  households and disability only; the fork had dropped that file with those
+  registers, so the tab was empty.
+* **The staff API settings.** PBMS's *View* screen (Statistics and
+  Beneficiaries) needs `g2p_pbms.staff_portal_api_url` and
+  `g2p_pbms.keymanager_sign_application_id`; neither was set, and the screen
+  raised an error as soon as a list existed. `g2p_refugee_programme`'s
+  `hooks.rpcms_default_pbms_settings` fills them **once, only if empty**, on
+  install and in migration `17.0.1.0.5`: `http://refugee-pbms-staff-api:8000`
+  (or `RPCMS_PBMS_STAFF_API_URL`) and `rpcms-pbms`. The Statistics tab shows
+  PBMS's generic household figures (rooms, under-5s …), which read 0 for this
+  register.
 
 ### 3.3 `g2p_refugee_programme` — the RPCMS addon ★
 
-Manifest: depends on `g2p_pbms` and `g2p_registry_type_addon`; needs `psycopg2`;
-`post_init_hook` syncs locations and publishes the lists.
+Manifest: depends on `g2p_pbms`, `g2p_registry_type_addon`,
+`g2p_beneficiary_authentication` and `muk_web_theme` (the look of
+play.openg2p.org, 18 Dec 2026); needs `psycopg2`; `post_init_hook` syncs
+locations and publishes the lists.
+
+**Since 18 Dec 2026 a refugee programme is run the way OpenG2P's own demo
+(play.openg2p.org) runs one, on PBMS's standard screens:**
+
+1. *Programs › Create Program*, with PBMS's tabs: **Eligibility Rules**,
+   **Entitlement Rules**, Enrolment / Disbursement Workflow. In plain words
+   (18 Dec 2026, `views/rule_view.xml`): an eligibility rule is a *household
+   field*, a *comparison*, a *value* and an *effect* (Must match / Leave out);
+   its name ("Household size at least 5"), PBMS's domain and the **SQL query**
+   shown under it are written from those. The entitlement rule asks only
+   **Amount** and **Who receives it** (sets PBMS's multiplier). *Program Benefit
+   Codes* is hidden on refugee programmes: RPCMS makes the one code itself,
+   since every amount is money from the AMP record.
+2. *Enrolment Cycles › Create New Cycle* → a list (PBMS checks eligibility) →
+   *View* (Statistics / Beneficiaries / Approval History) → *Approvals*.
+3. *Disbursement Cycles › Create New Cycle* (with a **cycle end**, ours) → a list
+   (PBMS computes entitlements) → *Approvals*.
+4. *Distribution* (ours) opens once that list is approved.
+
+What stays ours on the programme form: the Funding group (AMP), the Refugee
+group (dates, benefit type, target locations), Budget, the *Partners* tab with
+*Link partner*, a read-only *Household results* tab (✓/✗ per rule), the
+"Next step" line, and the double-dip checks. Gone: our Run / Refresh / Approve
+eligibility buttons, our rule builder, the *Cycles & entitlements* tab and the
+cycle's Activate / Assign / Refresh buttons.
 
 | File | Model | What it adds |
 |---|---|---|
 | `models/currency.py` | `rpcms.money.fields` (**new**) | **The currency, configured not compiled in.** `currency_code(env)` reads `ir.config_parameter` `rpcms.currency_code` (default UGX); `money(env, amount)` formats every sentence. The mixin adds a read-only `rpcms_currency`, shown once beside a group of amounts. **Field labels carry no currency**: Odoo fixes `string` at class definition, and rewriting it in a mixin's `fields_get` does not work for a model extended with `_inherit` — the extended model comes first in the MRO, so the mixin's method never runs |
-| `models/rpcms_db.py` | — (helpers) | **All cross-database SQL.** `connect(var)` / `rows(var, sql)` over `RPCMS_REGISTRY_DSN`, `RPCMS_MASTER_DATA_DSN`, `RPCMS_BGTASK_DSN` (psycopg2). `registry_partners()`, `partner_blockers()`, `programme_households(code)`, `count_programme_households`, `count_programme_households_at(code, location_code)` (the unlink message) — since 8 Dec 2026 all three select through `_ENROLLED`, an `EXISTS` on the registry's `g2p_rpcms_programme_enrolments` (ACTIVE only), because a household may be in several programmes — `partner_area_code` (a partner's zone), `list_registrants(list_id)` (reads `beneficiary_list_details`), `RULE_FIELDS` (adds `number_of_elderly_members` *Members aged 60+*, 8 Dec 2026), `RULE_OPERATORS`, `rule_text`, `explain(rule, household)`, `domain_for(field, op, value)` → `"[('field', 'op', value)]"`, `BENEFIT_TYPES` (adds `ELDERLY_SUPPORT` *Elderly Support (Pension)*, mapped to PBMS's `CASH_DIGITAL` in `PBMS_BENEFIT_TYPE`) |
+| `models/rpcms_db.py` | — (helpers) | **All cross-database SQL.** `connect(var)` / `rows(var, sql)` over `RPCMS_REGISTRY_DSN`, `RPCMS_MASTER_DATA_DSN`, `RPCMS_BGTASK_DSN` (psycopg2). `registry_partners()`, `partner_blockers()`, `programme_households(code)`, `count_programme_households`, `count_programme_households_at(code, location_code)` (the unlink message) — since 8 Dec 2026 all three select through `_ENROLLED`, an `EXISTS` on the registry's `g2p_rpcms_programme_enrolments` (ACTIVE only), because a household may be in several programmes — `partner_area_code` (a partner's zone), `list_registrants(list_id)` (reads `beneficiary_list_details`), `RULE_FIELDS` (adds `number_of_elderly_members` *Members aged 60+*, 8 Dec 2026), `RULE_OPERATORS`, `rule_text`, `domain_holds(domain, row)` and `explain_rule(rule, row)` (18 Dec 2026: evaluate a PBMS rule domain on a household, three-valued — unknown field gives `?`), `domain_for(field, op, value)` → `"[('field', 'op', value)]"`, `BENEFIT_TYPES` (adds `ELDERLY_SUPPORT` *Elderly Support (Pension)*, mapped to PBMS's `CASH_DIGITAL` in `PBMS_BENEFIT_TYPE`) |
 | `models/amp_record.py` | `g2p.amp.record` (**new**) | **The AMP section.** A donor commitment: `donor_name` (free text — there is no donor code list and a new donor can appear at any time), `commitment_amount`, `state` draft/committed/closed, and `name`, the reference `ir.sequence` generates (`AMP-UG-<year>-NNNNN`). Stores `programme_count`, `amount_allocated` (the sum of its programmes' shares), `amount_available` and `is_available` (money left; the Funding dropdown's domain), and computes `amount_assigned` (from the programmes' entitlements), `amount_delivered` (from the registry ledger), `household_count` and a one-line `usage_note`. **Several programmes may draw on one record since 8 Dec 2026**, each with its own share; the commitment cannot be lowered below what is allocated. Refuses to be deleted, closed or put back to draft while a programme uses it. Menu *AMP*, next to Programs |
 | `models/location.py` | `g2p.refugee.location` (**new**) | PBMS's copy of the Master Data hierarchy (`code`, `name`, `level`, `parent_id`, `complete_name`). `rpcms_sync_from_master_data()` reads `master_data.g2p_geo_level_values`. Menu *Master Data › RPCMS Locations* |
-| `models/program.py` | `g2p.program.definition` (**inherited**) | The refugee programme: dates, benefit type, amount per household, budget, target locations, rules, partners, results, entitlements, computed next step and budget. **`_rpcms_serving_by_zone()`** (8 Dec 2026): zone → *"Name (REF), …"* of the linked partners working there — who serves a household, worked out the same way as the registry's assignment screen. **Funding**: `rpcms_amp_record_id` (the AMP record it draws on, offered only while it has money left) with `rpcms_donor_name` related to it; `rpcms_total_amount`, "Amount allocated to this programme", **typed** - its share of the record - and `rpcms_amp_available`, what the record would have left, live; `rpcms_amount_delivered` read from the registry ledger. `_check_rpcms_amp_share` keeps the shares of all programmes on one record within its commitment (since 8 Dec 2026; until then a UNIQUE index made it one record per programme, and the programme took the whole commitment). Step 1 of the next step now requires an AMP record. `create`/`write` → `_rpcms_provision` and `rpcms_publish_to_master_data`. Buttons: *Link partner*, *Run eligibility*, *Refresh results*, *Approve eligibility* |
-| `models/eligibility_rule.py` | `g2p.refugee.eligibility.rule` (**new**) | The rule builder: `field` (household_size, number_of_children, female, male), `operator`, integer `value`, `enabled`, `rule_text`. Editing marks the programme `rpcms_rules_changed` |
+| `models/program.py` | `g2p.program.definition` (**inherited**) | The refugee programme: dates, benefit type, amount per household, budget, target locations, rules, partners, results, entitlements, computed next step and budget. **`_rpcms_serving_by_zone()`** (8 Dec 2026): zone → *"Name (REF), …"* of the linked partners working there — who serves a household, worked out the same way as the registry's assignment screen. **Funding**: `rpcms_amp_record_id` (the AMP record it draws on, offered only while it has money left) with `rpcms_donor_name` related to it; `rpcms_total_amount`, "Amount allocated to this programme", **typed** - its share of the record - and `rpcms_amp_available`, what the record would have left, live; `rpcms_amount_delivered` read from the registry ledger. `_check_rpcms_amp_share` keeps the shares of all programmes on one record within its commitment (since 8 Dec 2026; until then a UNIQUE index made it one record per programme, and the programme took the whole commitment). Step 1 of the next step now requires an AMP record. `create`/`write` → `_rpcms_provision` and `rpcms_publish_to_master_data`. **`_rpcms_provision` only adds what is missing** (18 Dec 2026): the "OPM approval" stages, the `-BEN` benefit code, the `-ENT` entitlement rule (quantity 0), rule 1 `-SCOPE` (*households assigned to this programme*) and, for a brand-new programme only, rule 2 `-SIZE` (*Household size at least 5*); it never rewrites what an officer changed. **The amount per household is the quantity of the programme's entitlement rule** (`rpcms_benefit_amount` is computed from it) and **who receives it is the rule's multiplier** (`rpcms_recipient`, computed and stored). A code change moves rule 1 (`_rpcms_move_scope`). `_rpcms_rules_snapshot()` is what a new enrolment list stores. Button: *Link partner* (Partners tab) |
+| `models/pbms_rules.py` | `g2p.eligibility.rule.definition`, `g2p.entitlement.rule.definition` (**inherited**, 18 Dec 2026) | **Guards on PBMS's own rule tabs** for refugee programmes. Eligibility: rule 1 (`rpcms_scope`) cannot be removed or rewritten; every other rule must be number 2 or later and **narrow** it (`INTERSECT` / `EXCEPT`, the default) — a `UNION` would let in households not assigned to the programme. Entitlement: **one rule per programme**; quantity ≥ 0 and within the programme's allocation; multiplier empty (per household) or a recipients field; the multiplier cannot change once the programme has distributed aid |
+| `models/eligibility_rule.py` | `g2p.refugee.eligibility.rule` | **Retired 18 Dec 2026** (our old rule builder). Kept only so Odoo keeps its table and rows; nothing reads or writes it |
 | `models/agency_link.py` | `g2p.agency.program.benefit.codes` (**inherited**) | **The partner gate** in `create()`: refuses a partner with any `partner_blockers` (read live from the registry); refuses duplicates; republishes lists. **`action_rpcms_unlink`** (25 Nov 2026) takes a partner off a programme. **Allowed** since 8 Dec 2026 — nothing in the register points at the link. Its notification says how many of the programme's households in that partner's zone are still served by another partner, or (a warning) that they now have no partner until one working there is linked |
 | `wizards/link_partner_wizard.py` | `g2p.refugee.link.partner.wizard` + `…wizard.line` (**new**) | **A list, not a dropdown** (25 Nov 2026): a `Selection`'s options are baked into the cached form view, so a partner validated after the dialog was first opened did not appear until the page was reloaded. Transient lines are rebuilt by `default_get` every time, and several partners can be linked at once. Status is `Compliant` / `Not compliant` / `Already linked` / `Zone not its own` — the reasons live on the partner's own record. **`Zone not its own`** (10 Dec 2026): another registry partner works in the same zone (`rpcms_db.zone_rivals`; one partner per zone, across all programmes); not tickable, and `agency_link.create` refuses it too. Two linked partners in one zone, left from before the rule, show in *Served by* followed by `program.CLASH_NOTE`. `action_link` **creates or updates the PBMS `g2p.agency` from the registry record** (`agency_mnemonic = PRT-…`), then creates the link |
 | `wizards/settings_wizard.py` | `rpcms.settings` (**new**) | **The RPCMS settings dialog**, at PBMS › Master Data › RPCMS Settings. Currently one setting: the currency. Writes `ir.config_parameter` `rpcms.currency_code` through `set_param`, so a deployment that sets the parameter another way is unaffected. It exists because Odoo only exposes `ir.config_parameter` under Settings › Technical, which is **hidden unless developer mode is on** — the setting was configurable and unreachable at once. The preview shows the typed code, not the saved one; refuses a blank or a code with a space; and the form says in as many words that the change **relabels and converts nothing**, and that the registry's own labels are set separately |
-| `models/beneficiary_list.py` | `g2p.beneficiary.list` (**inherited**) | `rpcms_rules_snapshot`, `rpcms_collected`. **`action_approve_stage` refuses a refugee disbursement list — the code that enforces "never pays"**; `create` refuses a disbursement list outside an Active cycle. **`_rpcms_collect`** reads results back: eligibility → `g2p.refugee.eligibility.result`; entitlements → `g2p.refugee.entitlement`, each with `serving_partners` from `_rpcms_serving_by_zone()`. `_cron_rpcms_collect` every minute |
+| `models/beneficiary_list.py` | `g2p.beneficiary.list` (**inherited**) | `rpcms_rules_snapshot` (the programme's PBMS rules when the list was made), `rpcms_collected`. **A refugee disbursement list may be approved (since 18 Dec 2026), but `write()` turns PBMS's `envelope_creation_status = pending` into `not_applicable`, so PBMS's payment producer never picks it up — the code that enforces "never pays"**; `create` refuses a disbursement list on a closed cycle. The *Household results* explanation evaluates each PBMS rule's domain on the household (`rpcms_db.explain_rule`: ✓ / ✗ / ? when a field is unknown). **`_rpcms_collect`** reads results back: eligibility → `g2p.refugee.eligibility.result`; entitlements → `g2p.refugee.entitlement`, each with `serving_partners` from `_rpcms_serving_by_zone()`. `_cron_rpcms_collect` every minute |
 | `models/result.py` | `g2p.refugee.eligibility.result`, `g2p.refugee.entitlement` (**new**) | The per-household outcomes RPCMS shows. `serving_partners` (*Served by*, 8 Dec 2026) — who served it when the result was collected; `partner_ref` (*Registered by*) is kept, hidden by default |
-| `models/disbursement_cycle.py` | `g2p.disbursement.cycle` (**inherited**) | `rpcms_state` Draft → Active → Closed (one active per programme); `action_rpcms_assign` creates an entitlement list; budget warning |
+| `models/disbursement_cycle.py` | `g2p.disbursement.cycle` (**inherited**) | `rpcms_end_date` (from the Create New Cycle dialog, `wizards/disbursement_cycle_wizard.py`; cycles of one programme cannot overlap). `rpcms_state` *Distribution status*, **computed** (18 Dec 2026): *Awaiting approval* → *Open for distribution* once a list of the cycle is APPROVED → *Closed* after **Close cycle** (`rpcms_closed`; refused while entitlements are computing). Header: *Distribution*, *Close cycle* |
 | `data/amp_sequence.xml` | `ir.sequence` | `AMP-UG-%(year)s-` padded to 5, starting at **731** so a fresh demo issues the references the deck and the signed-off mock show. `reset_demo` puts the counter back |
 | `data/cron.xml` | `ir.cron` ×2 | "collect eligibility results and entitlements" — every **1 minute**; "sync locations and publish programme lists" — every **1 hour** |
-| `views/*.xml` | | Programme form tabs (*Eligibility rules*, *Partners*, *Household results*, *Cycles & entitlements*), cycle form, results lists, locations |
+| `views/*.xml` | | Programme form: PBMS's tabs plus *Partners* and *Household results*; our fields read-only until the pencil (as PBMS's own); cycle form header; results lists; locations |
 | `security/ir.model.access.csv` | | Access rights for the new models |
-| `migrations/17.0.1.0.x/post-migrate.py` | | Run by `./run.sh pbms` (module upgrade). `.0.2` drops the one-programme-per-AMP-record UNIQUE index; **`.0.3`** (8 Dec 2026) rewrites `'programme_code'` → `'enrolled_in'` in the eligibility and entitlement rules whose mnemonic ends in `-SCOPE` / `-ENT`, leaving hand-made rules alone. `__manifest__.py` is at `17.0.1.0.3` |
+| `views/rule_view.xml` | eligibility / entitlement rule forms and lists (**inherited**) | 18 Dec 2026. For refugee programmes the eligibility rule form shows *Household field / Comparison / Value / Effect* (`rpcms_field`, `rpcms_operator`, `rpcms_value`, `rpcms_effect`, stored in `pbms_rules.py` and kept in step with `pbms_domain` both ways) and the read-only `rpcms_sql_query` (`rule_sql()` in `rpcms_db.py`, the shape the registry adapter runs; rule 1 is an `EXISTS` on `g2p_rpcms_programme_enrolments`). PBMS's mnemonic and set operator are hidden (filled by `default_get` / `create`). The entitlement form shows *Amount* and *Who receives it* (`rpcms_recipient`, inverse sets `multiplier`); code, benefit code, registry and domain are defaulted from the programme. Lists: PBMS's technical columns are optional (hidden) |
+| `migrations/17.0.1.0.x/post-migrate.py` | | Run by `./run.sh pbms` (module upgrade). `.0.2` drops the one-programme-per-AMP-record UNIQUE index; **`.0.3`** (8 Dec 2026) rewrites `'programme_code'` → `'enrolled_in'` in the eligibility and entitlement rules whose mnemonic ends in `-SCOPE` / `-ENT`, leaving hand-made rules alone. **`.0.5`** (18 Dec 2026) marks each programme's `-SCOPE` rule `rpcms_scope`, sets other rules to `INTERSECT` where they were not narrowing, and sets each cycle's `rpcms_closed` / `rpcms_state` (a cycle without an approved list becomes *Awaiting approval*). **`.0.6`** (18 Dec 2026) reads each older rule's condition back from its domain (`rpcms_backfill_conditions`) and gives it a plain name. `__manifest__.py` is at `17.0.1.0.6` |
 
 ### 3.4 `pbms_theme_extension`
 
 Upstream PBMS branding (login page, favicon, window title, company/user fields).
-No RPCMS behaviour, but it **does** style notifications, and that mattered:
+**Since 18 Dec 2026 the look is MuK's** (`muk_web_theme`: the left apps bar and
+the #243742 / #5D8DA8 colours of play.openg2p.org). `static/src/css/style.css`
+no longer paints over it — the black bar, the centred logo and the orange/navy
+buttons are gone; it keeps one rule, the full-width form sheet. The history
+below is why the notification overrides existed:
 Odoo 17 draws a toast as a *white body with a coloured left border*, while this
 theme's `.bg-success/.bg-info/.bg-warning .o_notification_body` rules are from
 an older Odoo that coloured the whole body. They match nothing now, so the body

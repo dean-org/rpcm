@@ -5,19 +5,19 @@
     <field name="model">g2p.disbursement.cycle</field>
     <field name="inherit_id" ref="g2p_pbms.view_g2p_disbursement_cycle_form"/>
     <field name="arch" type="xml">
+      <!-- Run the PBMS way (18 Dec 2026): the cycle's list is made here and
+           approved in Approvals; the distribution status follows the list.
+           Only Distribution and Close cycle are RPCMS's. -->
       <xpath expr="//header" position="inside">
         <field name="is_refugee_cycle" invisible="1"/>
-        <button name="action_rpcms_activate" type="object" string="Activate" class="btn-primary" invisible="not is_refugee_cycle or rpcms_state != 'draft'"/>
-        <button name="action_rpcms_assign" type="object" string="Assign entitlements" class="btn-primary" invisible="not is_refugee_cycle or rpcms_state != 'active'"/>
-        <button name="action_rpcms_refresh" type="object" string="Refresh entitlements" invisible="not is_refugee_cycle or rpcms_state == 'draft'"/>
         <button name="action_rpcms_open_distribution" type="object" string="Distribution" icon="fa-gift" class="btn-primary" invisible="not is_refugee_cycle or rpcms_state != 'active' or not rpcms_entitlement_count"/>
-        <button name="action_rpcms_close" type="object" string="Close cycle" invisible="not is_refugee_cycle or rpcms_state != 'active'"/>
+        <button name="action_rpcms_close" type="object" string="Close cycle" invisible="not is_refugee_cycle or rpcms_state == 'closed'"
+                confirm="Close this cycle? Nothing more can be handed out in it."/>
         <field name="rpcms_state" widget="statusbar" invisible="not is_refugee_cycle"/>
       </xpath>
       <xpath expr="//sheet" position="inside">
         <group string="Refugee cycle (RPCMS)" invisible="not is_refugee_cycle">
           <group>
-            <field name="rpcms_name"/>
             <field name="rpcms_end_date"/>
           </group>
           <group>
@@ -36,7 +36,7 @@
             <field name="rpcms_distributed_total"/>
           </group>
           <div colspan="2" class="text-muted">
-            Press <strong>Distribution</strong>. Each person who receives a share has a row:
+            OPM approved this cycle's list, so it is open. Press <strong>Distribution</strong>. Each person who receives a share has a row:
             the household's head for a programme for the whole household, else every eligible
             member. <strong>Verify</strong> matches the person collecting (an adult of the
             household, for a child) by fingerprint or face through eSignet; hand the aid over,

@@ -152,8 +152,7 @@ class G2PRefugeeLinkPartnerWizard(models.TransientModel):
                 "be ticked.")
         program = self.program_id
         if not program.rpcms_benefit_code_id:
-            raise UserError("Set the benefit type on the programme, and the amount per "
-                            "household in its Cycles & entitlements tab, first.")
+            raise UserError("Set the benefit type on the programme first.")
 
         partners = registry_partners()
         Agency = self.env["g2p.agency"].sudo()

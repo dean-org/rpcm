@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+  <record id="view_rpcms_disbursement_cycle_create_wizard_form" model="ir.ui.view">
+    <field name="name">g2p.disbursement.cycle.create.wizard.rpcms.form</field>
+    <field name="model">g2p.disbursement.cycle.create.wizard</field>
+    <field name="inherit_id" ref="g2p_pbms.view_disbursement_cycle_create_wizard_form"/>
+    <field name="arch" type="xml">
+      <xpath expr="//field[@name='disbursement_schedule_date']" position="after">
+        <field name="is_refugee_programme" invisible="1"/>
+        <field name="rpcms_end_date" invisible="not is_refugee_programme"
+               required="is_refugee_programme"/>
+      </xpath>
+    </field>
+  </record>
+</odoo>

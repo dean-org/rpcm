@@ -1,0 +1,19 @@
+<odoo>
+  <!-- PBMS's cycle View > Beneficiaries tab: the beneficiary search for the
+       refugee register. Upstream places one per register (farmers, households,
+       disability); this fork only has refugee households, and the placement
+       went with the other registers until 18 Dec 2026, leaving the tab empty. -->
+  <record id="view_g2p_eligibility_summary_wizard_form_inherit_beneficiaries" model="ir.ui.view">
+    <field name="name">g2p.bgtask.summary.wizard.form.inherit.beneficiaries</field>
+    <field name="model">g2p.bgtask.summary.wizard</field>
+    <field name="inherit_id" ref="g2p_pbms.view_g2p_eligibility_summary_wizard_form"/>
+    <field name="arch" type="xml">
+      <xpath expr="//page[.//field[@name='target_registry']]/group" position="after">
+        <group name="beneficiary_search_refugee_household" invisible="target_registry != 'refugee_household'">
+          <widget name="g2p_beneficiaries_widget" model="g2p.register.refugee_households"
+                  id="refugee_household_beneficiary_search_widget"/>
+        </group>
+      </xpath>
+    </field>
+  </record>
+</odoo>

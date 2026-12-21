@@ -215,7 +215,8 @@ class G2PRefugeeDistribution(models.Model):
                 raise UserError(_("%s's entitlement was superseded by a later assignment.",
                                   rec.household_ref))
             if rec.cycle_state != "active":
-                raise UserError(_("Distribution happens in an active cycle; %s is not active.",
+                raise UserError(_("%s is not open for distribution: its list is not "
+                                  "approved yet, or the cycle is closed.",
                                   rec.cycle_id.rpcms_name or rec.cycle_id.display_name))
             if not rec.collector_id:
                 raise UserError(_("%s is a child: choose the adult of the household who "

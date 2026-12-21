@@ -1,6 +1,4 @@
-import json
 import logging
-import uuid
 
 from odoo import api, fields, models
 from odoo.exceptions import UserError, ValidationError
@@ -11,7 +9,6 @@ from .rpcms_db import (
     PBMS_BENEFIT_TYPE,
     RECIPIENT_CHOICES,
     RECIPIENTS,
-    RULE_SUGGESTS,
     recipient_multiplier,
     connect,
     count_programme_households,
@@ -38,8 +35,8 @@ def _notify(message, kind="info", reload=True, sticky=False):
     being read.
 
     This used to be `sticky: kind != "success"`, which made every info and
-    warning toast permanent: each Run eligibility / Assign entitlements /
-    Refresh left a panel on screen for the rest of the session and they stacked
+    warning toast permanent: each of the old Run eligibility / Assign
+    entitlements / Refresh buttons left a panel on screen for the rest of the session and they stacked
     up down the right-hand side. Nothing here is important enough to demand a
     click - the programme page itself shows the state these messages describe.
     Pass sticky=True deliberately if a message ever must be acknowledged.
@@ -108,20 +105,26 @@ class G2PProgramDefinition(models.Model):
         "Recorded as delivered", digits=(16, 0), compute="_compute_rpcms_delivered",
         help="What the distribution desk has marked as handed over in this programme's "
              "cycles. RPCMS records assistance and makes no payments.")
+    # THE AMOUNT AND WHO RECEIVES IT ARE PBMS'S ENTITLEMENT RULE (18 Dec 2026).
+    # Officers set them in the Entitlement Rules tab, as on OpenG2P's play
+    # PBMS; the programme only reads them. They used to be stored here too and
+    # written to the rule, and the two copies once disagreed.
     rpcms_benefit_amount = fields.Float(
-        "Amount", digits=(16, 0),
+        "Amount", digits=(16, 0), compute="_compute_rpcms_from_rule",
         help="What one eligible household - or, for a programme for a group of "
-             "people, one eligible PERSON - is entitled to in a cycle. This is the "
-             "quantity PBMS puts on the programme's entitlement rule. Set it in "
-             "the Cycles & entitlements tab.")
+             "people, one eligible PERSON - is entitled to in a cycle: the quantity "
+             "of the programme's entitlement rule (Entitlement Rules tab).")
     # WHO RECEIVES IT (10 Dec 2026). The whole household (one amount, the head
     # collects) or a group of people in it (an amount per eligible person, each
     # person a distribution line of their own). See RECIPIENTS in rpcms_db.
     rpcms_recipient = fields.Selection(
         # Not required in the database: an empty value means the whole
         # household, which is what every programme did before 10 Dec 2026.
+        # Stored, so a programme whose rule is gone keeps what it had.
         RECIPIENT_CHOICES, string="Who receives it", default="household",
-        help="Whole household: one amount per household, collected by the head "
+        compute="_compute_rpcms_recipient", store=True, readonly=True,
+        help="Read from the entitlement rule's multiplier (Entitlement Rules tab). "
+             "Whole household: one amount per household, collected by the head "
              "(e.g. cash for food, shelter support). A group: the amount is per "
              "eligible person, PBMS multiplies it by how many the household has, and "
              "each person is authenticated and receives their share separately. A "
@@ -136,14 +139,8 @@ class G2PProgramDefinition(models.Model):
     rpcms_entitlement_rule_id = fields.Many2one(
         "g2p.entitlement.rule.definition", string="PBMS entitlement rule",
         compute="_compute_rpcms_entitlement_rule",
-        help="The PBMS rule the amount per household is written to. PBMS applies "
-             "it to every household on the approved eligibility list.")
-
-    rpcms_rule_ids = fields.One2many("g2p.refugee.eligibility.rule", "program_id",
-                                     string="Eligibility rules")
-    rpcms_rules_changed = fields.Boolean(
-        "Rules changed since the last run", readonly=True,
-        help="Run eligibility again to apply them.")
+        help="The programme's one entitlement rule (Entitlement Rules tab). PBMS "
+             "applies it to every household on the approved eligibility list.")
     rpcms_partner_link_ids = fields.One2many("g2p.agency.program.benefit.codes", "program_id",
                                              string="Linked partners")
     rpcms_result_ids = fields.One2many("g2p.refugee.eligibility.result", "program_id",
@@ -164,12 +161,12 @@ class G2PProgramDefinition(models.Model):
     # A read-only mirror for the programme page. The same field cannot be shown
     # twice in one form with different modifiers: the web client keeps one entry
     # per field name, so a readonly="1" node makes EVERY copy readonly - which
-    # silently froze the editable one in the Cycles & entitlements tab.
+    # silently froze the editable one in the old Cycles & entitlements tab.
     rpcms_benefit_amount_shown = fields.Float(
         "Amount", digits=(16, 0), compute="_compute_rpcms_budget",
         help="What one eligible household - or one eligible person, for a programme "
-             "for a group - is entitled to. Set it with the entitlement rule, in the "
-             "Cycles & entitlements tab.")
+             "for a group - is entitled to. Set it as the Quantity of the programme's rule "
+             "in the Entitlement Rules tab.")
     rpcms_total_amount_shown = fields.Float(
         "Amount allocated to this programme", digits=(16, 0),
         compute="_compute_rpcms_budget",
@@ -217,41 +214,27 @@ class G2PProgramDefinition(models.Model):
                 "everyone": ("member", "members")}[self.rpcms_recipient]
         return unit[1] if plural else f"per eligible {unit[0]} (each receives their own share)"
 
-    @api.onchange("rpcms_rule_ids")
-    def _onchange_rpcms_suggest_recipient(self):
-        """A rule on a group's count suggests the programme is for that group
-        (children >= 1 -> Children). Only a suggestion, and only while the
-        programme is still for the whole household: the officer decides."""
+    @api.depends("entitlement_rule_ids.multiplier")
+    def _compute_rpcms_recipient(self):
+        by_field = {v[1]: k for k, v in RECIPIENTS.items() if v[1]}
         for rec in self:
-            if (rec.rpcms_recipient or "household") != "household":
-                continue
-            groups = {RULE_SUGGESTS.get(r.field) for r in rec.rpcms_rule_ids if r.enabled}
-            groups.discard(None)
-            if len(groups) == 1:
-                rec.rpcms_recipient = groups.pop()
+            rule = rec.entitlement_rule_ids.sorted("id")[:1]
+            if rule:
+                rec.rpcms_recipient = by_field.get(rule.multiplier or None, "household")
+            elif not rec.rpcms_recipient:
+                rec.rpcms_recipient = "household"
 
-    @api.constrains("rpcms_recipient")
-    def _check_rpcms_recipient_locked(self):
-        """What was handed out was handed out to someone: once anything has
-        been distributed, who receives the aid can no longer change."""
-        Line = self.env["g2p.refugee.distribution"].sudo()
+    @api.depends("entitlement_rule_ids.quantity")
+    def _compute_rpcms_from_rule(self):
         for rec in self:
-            if Line.search_count([("program_id", "=", rec.id), ("distributed", "=", True)]):
-                raise ValidationError(
-                    f"{rec.program_mnemonic} has already distributed aid, so who receives it "
-                    f"can no longer change. Create a new programme instead.")
+            rec.rpcms_benefit_amount = rec.entitlement_rule_ids.sorted("id")[:1].quantity or 0.0
 
-    @api.depends("program_mnemonic", "is_refugee_programme")
+    @api.depends("entitlement_rule_ids")
     def _compute_rpcms_entitlement_rule(self):
-        Ent = self.env["g2p.entitlement.rule.definition"].sudo()
         for rec in self:
-            rule = False
-            if rec.is_refugee_programme and rec.program_mnemonic and rec.id:
-                rule = Ent.search([("program_id", "=", rec.id),
-                                   ("mnemonic", "=", f"{rec.program_mnemonic}-ENT")], limit=1)
-            rec.rpcms_entitlement_rule_id = rule
+            rec.rpcms_entitlement_rule_id = rec.entitlement_rule_ids.sorted("id")[:1]
 
-    @api.depends("rpcms_total_amount", "rpcms_benefit_amount",
+    @api.depends("rpcms_total_amount", "entitlement_rule_ids.quantity",
                  "rpcms_entitlement_ids.amount", "rpcms_entitlement_ids.state")
     def _compute_rpcms_budget(self):
         """What is left of the programme amount, across every cycle.
@@ -396,6 +379,8 @@ class G2PProgramDefinition(models.Model):
             rec.rpcms_next_step = rec._rpcms_next_step() if rec.is_refugee_programme else False
 
     def _rpcms_next_step(self):
+        """One line on what to do next, pointing at PBMS's own screens: the
+        work is done the standard way (18 Dec 2026), this only guides."""
         self.ensure_one()
         if self.program_status != "ACTIVE":
             return "Programme closed."
@@ -405,41 +390,51 @@ class G2PProgramDefinition(models.Model):
             (self.rpcms_amp_record_id, "AMP record (Funding) — the donor commitment this "
                                        "programme draws on"),
             (self.rpcms_total_amount > 0, "amount allocated to this programme (Funding)"),
-            (self.rpcms_benefit_amount > 0, "amount per household (Cycles & entitlements tab)"),
-            (self.rpcms_target_location_ids, "target locations")) if not ok]
+            (self.rpcms_target_location_ids, "target locations"),
+            (self.rpcms_benefit_amount > 0, "the amount, in the Entitlement Rules tab")) if not ok]
         if missing:
             return f"Step 1 — complete the programme: {', '.join(missing)}."
         # A programme may take households before any partner is linked
         # (8 Dec 2026): they wait for a partner in their zone. So a missing
         # partner is only the next step while there is nothing else to do.
         if not self.rpcms_partner_link_ids and not self.rpcms_household_count:
-            return "Step 5 — link a validated, compliant partner (Link partner)."
+            return "Step 5 — link a validated, compliant partner (Partners tab)."
         if not self.rpcms_household_count:
             return ("Step 6 — assign households to this programme on the registry's "
                     "Assign households screen. The linked partners serve those in "
                     "their own zones.")
-        pending = self._rpcms_latest_list("enrollment")
-        if pending and pending.eligibility_process_status in ("pending", "processing"):
-            return "Step 7 — PBMS is evaluating eligibility… press Refresh results."
-        if not self.rpcms_result_ids:
-            return "Step 7 — Run eligibility."
-        if self.rpcms_rules_changed:
-            return "Step 7 — the rules changed: Run eligibility again."
-        approved = self._rpcms_approved_enrolment_list()
-        if not approved or (pending and pending.workflow_approval_status == "PENDING"):
-            return "Step 7 — review the results, then Approve eligibility."
-        cycles = self.disbursement_cycle_ids
-        if not cycles:
-            return "Step 8 — create a cycle (Cycles & entitlements tab)."
-        if not cycles.filtered(lambda c: c.rpcms_state == "active") and not cycles.rpcms_entitlement_ids:
-            return "Step 8 — activate the draft cycle."
-        if not cycles.rpcms_entitlement_ids:
-            return "Step 9 — assign entitlements in the active cycle."
-        done = "Entitlements assigned."
+        step = self._rpcms_list_step(self._rpcms_latest_list("enrollment"), "7", (
+            "Enrolment Cycles → Create New Cycle for this programme, then create its list: "
+            "PBMS checks the eligibility rules"), "checking eligibility")
+        if step and not self._rpcms_approved_enrolment_list():
+            return step
+        cycle = self.disbursement_cycle_ids.sorted(lambda c: (c.disbursement_schedule_date
+                                                              or fields.Date.today(), c.id))[-1:]
+        if not cycle:
+            return "Step 8 — Disbursement Cycles → Create New Cycle for this programme."
+        step = self._rpcms_list_step(cycle._rpcms_latest_list(), "8", (
+            f"open {cycle.display_name} in Disbursement Cycles and create its list: PBMS works "
+            "out each household's entitlement"), "working out the entitlements")
+        if step:
+            return step
+        done = f"Distribution is open for {cycle.display_name}."
         if self.rpcms_total_amount:
             done += (f" {money(self.env, self.rpcms_amount_remaining)} of "
                      f"{money(self.env, self.rpcms_total_amount)} left.")
-        return done + " Re-run eligibility after new registrations."
+        return done
+
+    @staticmethod
+    def _rpcms_list_step(lst, n, create, working):
+        """The step for a PBMS list, or False once it is approved."""
+        if not lst:
+            return f"Step {n} — {create}."
+        if lst.eligibility_process_status in ("pending", "processing"):
+            return f"Step {n} — PBMS is {working}…"
+        if lst.workflow_approval_status == "PENDING":
+            return f"Step {n} — review the list (View), then approve it in Approvals."
+        if lst.workflow_approval_status == "REJECTED":
+            return f"Step {n} — the list was rejected: create a new version."
+        return False
 
     # ------------------------------------------------------------ provisioning
     @api.constrains("rpcms_amp_record_id")
@@ -473,14 +468,12 @@ class G2PProgramDefinition(models.Model):
                 + f". {', '.join(mine.mapped('program_mnemonic')) or 'This programme'} "
                 f"can be allocated at most {money(self.env, left)}.")
 
-    @api.constrains("rpcms_start_date", "rpcms_end_date", "rpcms_benefit_amount",
-                    "rpcms_total_amount")
+    @api.constrains("rpcms_start_date", "rpcms_end_date", "rpcms_total_amount")
     def _check_rpcms(self):
+        # The amount itself is checked on the entitlement rule (pbms_rules.py).
         for rec in self.filtered("is_refugee_programme"):
             if rec.rpcms_start_date and rec.rpcms_end_date and rec.rpcms_end_date < rec.rpcms_start_date:
                 raise ValidationError("The programme ends before it starts.")
-            if rec.rpcms_benefit_amount < 0:
-                raise ValidationError("The amount per household cannot be negative.")
             if rec.rpcms_total_amount < 0:
                 raise ValidationError("The amount allocated to the programme cannot be negative.")
             if rec.rpcms_total_amount and rec.rpcms_benefit_amount > rec.rpcms_total_amount:
@@ -504,33 +497,47 @@ class G2PProgramDefinition(models.Model):
             self.rpcms_publish_to_master_data()
         return recs
 
-    _RPCMS_PROVISION_FIELDS = {"rpcms_benefit_type", "rpcms_benefit_amount", "program_mnemonic",
-                               "description", "target_registry", "rpcms_recipient"}
+    _RPCMS_PUBLISHED_FIELDS = {"program_mnemonic", "description", "target_registry",
+                               "program_status"}
 
     def write(self, vals):
+        old_codes = {rec.id: rec.program_mnemonic for rec in self}
         res = super().write(vals)
-        if self._RPCMS_PROVISION_FIELDS & set(vals):
+        if "program_mnemonic" in vals:
+            for rec in self.filtered("is_refugee_programme"):
+                rec._rpcms_move_scope(old_codes[rec.id])
+        if {"rpcms_benefit_type", "target_registry"} & set(vals):
+            # Only what is still missing: never what an officer has edited.
             for rec in self.filtered("is_refugee_programme"):
                 rec._rpcms_provision()
-        if (self._RPCMS_PROVISION_FIELDS | {"program_status"}) & set(vals):
+        if self._RPCMS_PUBLISHED_FIELDS & set(vals):
             self.rpcms_publish_to_master_data()
         return res
 
     def _rpcms_provision(self):
-        """Everything a refugee programme needs around it in PBMS. Idempotent.
+        """The defaults a new refugee programme starts with, created ONCE.
 
-          approval stage   one per cycle type, "OPM approval"
-          benefit code     <code>-BEN, typed from the RPCMS benefit type
-          programme code   max quantity = amount per household
-          entitlement rule <code>-ENT, quantity = amount per household, scoped
-                           to the programme
+        Idempotent and additive: it creates what is missing and never writes
+        over what exists, because from then on officers edit these in PBMS's
+        own tabs, as on OpenG2P's play PBMS (18 Dec 2026). Until then this ran
+        on every save and rewrote the rules from RPCMS's own fields.
 
-        The programme amount (the budget) is RPCMS's own: PBMS has no field for
-        it and nothing here publishes it.
-          eligibility      default rule household size > 4, compiled with the scope
+          approval stages     one per cycle type, "OPM approval"
+          benefit code        <code>-BEN, typed from the RPCMS benefit type
+          programme benefit   that code on the programme
+          entitlement rule    <code>-ENT: amount 0 (the officer sets it), one
+                              amount per household, for this programme's
+                              households
+          eligibility         rule 1 "households assigned to this programme"
+                              (locked, pbms_rules.py) and rule 2 "Household
+                              size at least 5", which the officer may change
+                              or remove
+
+        The programme amount (the budget) is RPCMS's own and is not here.
         """
         self.ensure_one()
         code = self.program_mnemonic
+        sudo = self.sudo().with_context(rpcms_internal=True)
         Stage = self.env["g2p.workflow.stage.definition"].sudo()
         for cycle_type, xml_id in (("ENROLMENT", "g2p_pbms.group_enrolment_approval"),
                                    ("DISBURSEMENT", "g2p_pbms.group_disbursement_approval")):
@@ -538,78 +545,72 @@ class G2PProgramDefinition(models.Model):
                 Stage.create({"program_id": self.id, "cycle_type": cycle_type, "stage_number": 1,
                               "stage_name": "OPM approval", "group_id": self.env.ref(xml_id).id})
 
-        if self.rpcms_benefit_type and self.rpcms_benefit_amount:
+        benefit = self.rpcms_benefit_code_id
+        if not benefit and self.rpcms_benefit_type:
             Benefit = self.env["g2p.benefit.codes"].sudo()
-            vals = {"benefit_mnemonic": f"{code}-BEN",
+            benefit = Benefit.search([("benefit_mnemonic", "=", f"{code}-BEN")], limit=1) or \
+                Benefit.create({
+                    "benefit_mnemonic": f"{code}-BEN",
                     "benefit_type": PBMS_BENEFIT_TYPE.get(self.rpcms_benefit_type, "COMMODITY"),
                     "measurement_unit": "UGX", "decimal_places": 0,
-                    "benefit_description": f"{self.rpcms_benefit_type} for {code}"}
-            benefit = self.rpcms_benefit_code_id or Benefit.search(
-                [("benefit_mnemonic", "=", vals["benefit_mnemonic"])], limit=1)
-            if benefit:
-                benefit.write(vals)
-            else:
-                benefit = Benefit.create(vals)
-            if self.rpcms_benefit_code_id != benefit:
-                super(G2PProgramDefinition, self).write({"rpcms_benefit_code_id": benefit.id})
-
+                    "benefit_description": f"{self.rpcms_benefit_type} for {code}"})
+            super(G2PProgramDefinition, sudo).write({"rpcms_benefit_code_id": benefit.id})
+        if benefit:
             PBC = self.env["g2p.program.benefit.codes"].sudo()
-            pbc = PBC.search([("program_id", "=", self.id), ("benefit_code_id", "=", benefit.id)], limit=1)
-            if pbc:
-                pbc.write({"max_quantity": self.rpcms_benefit_amount})
-            else:
+            if not PBC.search_count([("program_id", "=", self.id),
+                                     ("benefit_code_id", "=", benefit.id)]):
                 PBC.create({"program_id": self.id, "benefit_code_id": benefit.id,
-                            "max_quantity": self.rpcms_benefit_amount})
+                            "max_quantity": 0})
+            if not self.entitlement_rule_ids:
+                self.env["g2p.entitlement.rule.definition"].sudo().create({
+                    "program_id": self.id, "benefit_code_id": benefit.id,
+                    "mnemonic": f"{code}-ENT", "description": "Amount per household",
+                    "target_registry": REFUGEE, "quantity": 0,
+                    "pbms_domain": domain_for("enrolled_in", "=", code)})
 
-            Ent = self.env["g2p.entitlement.rule.definition"].sudo()
-            # For a group, PBMS multiplies the amount by the household's count
-            # of that group (its own entitlement-rule multiplier).
-            multiplier = recipient_multiplier(self.rpcms_recipient)
-            per = ("per household" if not multiplier else
-                   f"per eligible person ({RECIPIENTS[self.rpcms_recipient][0]})")
-            ent_vals = {"program_id": self.id, "benefit_code_id": benefit.id,
-                        "mnemonic": f"{code}-ENT",
-                        "description": f"{self.rpcms_benefit_type} {per}",
-                        "multiplier": multiplier or False,
-                        "target_registry": REFUGEE, "quantity": self.rpcms_benefit_amount,
-                        "decimal_places": 0,
-                        "pbms_domain": domain_for("enrolled_in", "=", code)}
-            ent = Ent.search([("mnemonic", "=", ent_vals["mnemonic"])], limit=1)
-            if ent:
-                ent.write(ent_vals)
-            else:
-                Ent.create(ent_vals)
-
-        if not self.rpcms_rule_ids:
-            self.env["g2p.refugee.eligibility.rule"].create(
-                {"program_id": self.id, "field": "household_size", "operator": ">", "value": 4,
-                 "note": "Default rule: 5 or more members"})
-        else:
-            self._rpcms_sync_rules()
-
-    def _rpcms_sync_rules(self):
-        """Compile the RPCMS rules into PBMS eligibility rules."""
-        for rec in self.filtered("is_refugee_programme"):
-            code = rec.program_mnemonic
-            Rule = self.env["g2p.eligibility.rule.definition"].sudo()
-            Rule.search([("program_id", "=", rec.id)]).unlink()
-            Rule.create({"program_id": rec.id, "mnemonic": f"{code}-SCOPE", "rule_number": 1,
-                         "description": "Households enrolled in this programme",
+        Rule = self.env["g2p.eligibility.rule.definition"].sudo().with_context(rpcms_internal=True)
+        if not self.eligibility_rule_ids.filtered("rpcms_scope"):
+            first = not self.eligibility_rule_ids
+            Rule.create({"program_id": self.id, "mnemonic": f"{code}-SCOPE", "rule_number": 1,
+                         "description": "Households assigned to this programme",
                          "target_registry": REFUGEE, "set_operator": "NONE",
+                         "rpcms_scope": True,
                          "pbms_domain": domain_for("enrolled_in", "=", code)})
-            for n, r in enumerate(rec.rpcms_rule_ids.filtered("enabled"), start=2):
-                Rule.create({"program_id": rec.id, "mnemonic": f"{code}-R{n}", "rule_number": n,
-                             "description": r.rule_text, "target_registry": REFUGEE,
-                             "set_operator": "INTERSECT",
-                             "pbms_domain": domain_for(r.field, r.operator, r.value)})
+            if first:
+                # Named by its condition: "Household size at least 5".
+                Rule.create({"program_id": self.id, "mnemonic": f"{code}-SIZE", "rule_number": 2,
+                             "target_registry": REFUGEE, "set_operator": "INTERSECT",
+                             "rpcms_field": "household_size", "rpcms_operator": ">=",
+                             "rpcms_value": 5})
 
-    def _rpcms_rules_changed(self):
-        self._rpcms_sync_rules()
-        if self.rpcms_result_ids:
-            super(G2PProgramDefinition, self.filtered("rpcms_result_ids")).write(
-                {"rpcms_rules_changed": True})
+    def _rpcms_rule_mnemonic(self, number=None):
+        """PBMS wants a code on every rule; the officer is not asked for one."""
+        self.ensure_one()
+        number = number or max(self.eligibility_rule_ids.mapped("rule_number") or [0]) + 1
+        return f"{self.program_mnemonic}-R{number}"
+
+    def _rpcms_move_scope(self, old_code):
+        """The code changed: the households assigned to the programme are now
+        found under the new one. Rule 1 follows; so does the entitlement rule,
+        if it still has the default domain."""
+        self.ensure_one()
+        code = self.program_mnemonic
+        if not old_code or old_code == code:
+            return
+        old, new = domain_for("enrolled_in", "=", old_code), domain_for("enrolled_in", "=", code)
+        self.eligibility_rule_ids.filtered("rpcms_scope").sudo().with_context(
+            rpcms_internal=True).write({"pbms_domain": new})
+        self.entitlement_rule_ids.filtered(lambda r: r.pbms_domain == old).sudo().write(
+            {"pbms_domain": new})
 
     # --------------------------------------------------------------- helpers
+    def _rpcms_rules_snapshot(self):
+        """The programme's PBMS eligibility rules, in the order PBMS runs them."""
+        self.ensure_one()
+        return [{"mnemonic": r.mnemonic, "description": r.description or r.mnemonic,
+                 "scope": r.rpcms_scope, "operator": r.set_operator, "domain": r.pbms_domain}
+                for r in self.eligibility_rule_ids.sorted("rule_number")]
+
     def _rpcms_latest_list(self, stage):
         self.ensure_one()
         return self.env["g2p.beneficiary.list"].search(
@@ -639,63 +640,6 @@ class G2PProgramDefinition(models.Model):
         return {"type": "ir.actions.act_window", "name": "Link a partner",
                 "res_model": "g2p.refugee.link.partner.wizard", "view_mode": "form",
                 "target": "new", "context": {"default_program_id": self.id}}
-
-    def action_rpcms_run_eligibility(self):
-        """Step 7: PBMS evaluates the rules against the registry.
-
-        A PBMS enrolment cycle locks once its list is approved, so each run
-        opens a new enrolment cycle (PBMS's own rule).
-        """
-        self.ensure_one()
-        self._rpcms_require_ready()
-        if not self.rpcms_household_count:
-            raise UserError("No households are enrolled in this programme yet (step 6).")
-        enabled = self.rpcms_rule_ids.filtered("enabled")
-        if not enabled:
-            raise UserError("Enable at least one eligibility rule first.")
-        latest = self._rpcms_latest_list("enrollment")
-        if latest and latest.eligibility_process_status in ("pending", "processing"):
-            raise UserError("An eligibility run is already in progress.")
-        if latest and latest.workflow_approval_status == "PENDING":
-            # The previous result was never approved: a new run supersedes it.
-            latest.action_reject_stage(reason="Superseded by a new eligibility run")
-        self._rpcms_sync_rules()
-        today = fields.Date.context_today(self)
-        end = max(self.rpcms_end_date or today, today)
-        cycle = self.env["g2p.enrollment.cycle"].create({
-            "program_id": self.id, "enrollment_start_date": today, "enrollment_end_date": end,
-            "disbursement_start_date": today, "disbursement_end_date": end})
-        self.env["g2p.beneficiary.list"].create({
-            "enrollment_cycle_id": cycle.id, "beneficiary_list_id": str(uuid.uuid4()),
-            "rpcms_rules_snapshot": json.dumps(enabled.as_dict())})
-        super(G2PProgramDefinition, self).write({"rpcms_rules_changed": False})
-        return _notify("Sent to PBMS: the celery worker is evaluating the rules against the "
-                       "registry. Press Refresh results in a few seconds.")
-
-    def action_rpcms_refresh_results(self):
-        self.ensure_one()
-        latest = self._rpcms_latest_list("enrollment")
-        if not latest:
-            raise UserError("Eligibility has not been run yet.")
-        if latest.eligibility_process_status != "complete":
-            return _notify(f"PBMS is still evaluating ({latest.eligibility_process_status}).",
-                           "warning")
-        latest._rpcms_collect()
-        return _notify(f"{self.rpcms_eligible_count} of {self.rpcms_result_count} "
-                       "households eligible.", "success")
-
-    def action_rpcms_approve_eligibility(self):
-        """Approve the latest eligibility list, so cycles can pay out to it."""
-        self.ensure_one()
-        latest = self._rpcms_latest_list("enrollment")
-        if not latest or latest.eligibility_process_status != "complete":
-            raise UserError("Run eligibility and wait for the result first.")
-        if latest.workflow_approval_status != "PENDING":
-            raise UserError(f"The latest list is already {latest.workflow_approval_status.lower()}.")
-        latest._rpcms_collect()
-        latest.action_approve_stage(reason="Approved from the RPCMS programme page")
-        return _notify(f"Eligibility approved: {self.rpcms_eligible_count} households "
-                       "can receive entitlements.", "success")
 
     # ---------------------------------------------- Master Data publication
     @api.model

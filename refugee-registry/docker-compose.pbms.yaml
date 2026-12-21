@@ -123,6 +123,10 @@ services:
       RPCMS_REGISTRY_DSN: ${PBMS_REFUGEE_REGISTRY_DSN:-postgresql://registry_user:functest123@postgres:5432/refugee_registry}
       RPCMS_MASTER_DATA_DSN: postgresql://master_data_user:functest123@postgres:5432/master_data
       RPCMS_BGTASK_DSN: postgresql://pbms_user:pbmspass@pbms-postgres:5432/pbms_bgtask
+      # PBMS's cycle View screen (Statistics / Beneficiaries) reads the list
+      # through the staff API below. The addon writes this into PBMS's setting
+      # g2p_pbms.staff_portal_api_url once, if it is empty (18 Dec 2026).
+      RPCMS_PBMS_STAFF_API_URL: http://refugee-pbms-staff-api:8000
     volumes:
       - pbms_odoo_data:/bitnami/odoo
     ports: ["18069:8069"]

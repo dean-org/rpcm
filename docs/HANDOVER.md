@@ -70,7 +70,7 @@ Root is the folder you cloned.
 | `refugee-registry/seed/master_data.sql` | Locations and code lists |
 | `refugee-registry/mocks/` | ProGres v4, URSB, NGO Bureau, UGPass + their data files |
 | **`rpcms-pbms/`** | **Our fork of pbms-connectors.** The PBMS Odoo addon and the registry adapter |
-| `rpcms-pbms/odoo/g2p_refugee_programme/` | **The PBMS addon**: programmes, rule builder, partner gate, cycles, results |
+| `rpcms-pbms/odoo/g2p_refugee_programme/` | **The PBMS addon**: programmes, guards on PBMS's rule tabs, partner gate, cycle end and close, results, distribution |
 | `refs/` | **READ-ONLY** upstream clones: `registry-platform`, `pbms`, `pbms-connectors` |
 | `docs/` | Project-level docs (see §6 — some are stale) |
 | **`dev/ref-stack/registry-platform/`** | **REQUIRED.** The platform checkout `run.sh` boots the stack from (`PLATFORM_DIR`). Fetched by `./setup.sh` at the pinned SHA, with one patch (`patches/`) publishing Keycloak on :8080. Not in git |
@@ -102,9 +102,9 @@ was retired — see §5).
    ─────────────────────────                      ──────────────────────────
    2 Register NGO partner   (intake form)         1 Create programme
    3 Validate NGO           (approve submission)  5 Link partner       (gated)
-   (4 Sign MoU — paused)                          7 Run/approve eligibility
-   6 Register households    (+ members)           8 Cycles Draft→Active→Closed
-                                                  9 Assign entitlements
+   (4 Sign MoU — paused)                          7 Enrolment cycle → list → Approvals
+   6 Register households    (+ members)           8 Disbursement cycle (with an end)
+                                                  9 Its list → Approvals → Distribution
           │                                                │
           │◄── PBMS reads households (refugee_household adapter, celery) ──┤
           ├─── registry reads programmes, partner links, target areas ────►│
@@ -172,6 +172,31 @@ household) → **Mark distributed** → Distributed, with a numbered A5 **receip
 (`RCPT-2026-…`). Opt-in: `./run.sh esignet`. Everything about it:
 `docs/kt/13-biometric-distribution-esignet.md`.
 
+**PBMS run the way play.openg2p.org runs it** (branch `develop`, 18 Dec 2026;
+module `17.0.1.0.6`). The client's senior asked for PBMS to look and work like
+OpenG2P's own demo. So: the **MuK theme** (left apps bar, #243742 / #5D8DA8) in
+place of our black bar; the programme form uses PBMS's own tabs (**Eligibility
+Rules**, **Entitlement Rules**, workflows) with our Funding, Refugee, Budget,
+*Partners* and read-only *Household results* added; and the flow is PBMS's
+standard one — *Enrolment Cycles › Create New Cycle* → list → *Approvals*, then
+*Disbursement Cycles › Create New Cycle* (with a cycle end) → list →
+*Approvals* → **Distribution**. Our Run / Refresh / Approve eligibility
+buttons, the rule builder, the *Cycles & entitlements* tab and the cycle's
+Activate / Assign buttons are gone. Rules the addon still enforces on PBMS's
+tabs: rule 1 (*households assigned to this programme*) is locked and every
+other rule narrows it; one entitlement rule per programme, whose **quantity is
+the amount per household** and whose **multiplier is who receives it**;
+defaults are created once and never overwritten. A refugee disbursement list
+may now be approved but **never pays**: its envelope status is forced to
+`not_applicable`. Two gaps the play flow exposed were fixed too: PBMS's cycle
+*View* screen failed because its staff-API settings were never set (the addon
+now fills them once), and its *Beneficiaries* tab was empty for our register
+(the fork's registry addon now places the search there). Approvers need the
+*Enrolment Approval* / *Disbursement Approval* groups to see the *Approvals*
+queue. Applying it to a running stack needs `./run.sh pbms` (the upgrade) and a
+demo reset + seed; until a cycle's list is approved it shows *Awaiting
+approval*.
+
 Two things were built and then **retired** — do not resurrect them without
 reading why:
 
@@ -182,8 +207,8 @@ reading why:
   migrated into PBMS and the code, image and database were deleted.
 
 **State as of the last session** (verify, do not trust): 3 partners, 24
-households — 14 across `PRG-2026-001` (complete: 5 of 8 eligible, cycle 2026-11,
-UGX 750,000 assigned) and `PRG-2026-002` (ready for eligibility), plus 10 seeded
+households — 14 across `PRG-2026-001` (complete: 5 of 8 eligible, the November
+2026 disbursement cycle approved and open for distribution, UGX 750,000 assigned) and `PRG-2026-002` (ready for eligibility), plus 10 seeded
 deliberately unassigned for the Assign households screen — and two AMP records,
 `AMP-UG-2026-00731` and `-00732`, one funding each programme. Since 8 Dec 2026
 `./run.sh demo-seed` adds `PRG-2026-003` (school support, 3 households also in
@@ -693,18 +718,19 @@ These are not obvious and each one cost hours.
 * **An editable Odoo field only draws a box when it is `required`.** A non-required
   input renders borderless and reads as static text. Before concluding a field is
   readonly, check the DOM for an `<input>` — the screenshot will not tell you.
-* **PBMS's raw rule tabs drift.** The programme's *Entitlement Rules* and
-  *Eligibility Rules* tabs edit the same PBMS records the addon generates. A rule
-  edited there disagreed with the amount on screen, and PBMS computed the stale
-  figure. Both tabs are now hidden for refugee programmes, and **Assign
-  entitlements** re-asserts the quantity from the amount per household.
+* **PBMS's rule tabs used to drift from our own fields.** Until 18 Dec 2026 the
+  addon kept its own amount and rule builder and wrote them into PBMS's rules,
+  so a rule edited in PBMS's tab disagreed with the screen and PBMS computed
+  the stale figure. Since then PBMS's tabs are the **only** place: the amount
+  and who receives it are read from the entitlement rule, and nothing rewrites
+  a rule once created. Do not reintroduce a second copy of either.
 * **Upstream bug, fixed only in our fork:** `pbms-connectors`'
   `_combine_db` failed for any programme with 3+ eligibility rules
   (`'CompoundSelect' object has no attribute 'intersect'`). Fixed in
   `rpcms-pbms/.../computations/_transport.py` with a test. `refs/pbms-connectors`
   still has it. **Worth reporting to OpenG2P.**
-* **A PBMS enrolment cycle locks once its list is approved**, so every
-  eligibility run opens a new enrolment cycle. That is PBMS's rule, not ours.
+* **A PBMS enrolment cycle locks once its list is approved**, so a new check
+  after an approval needs a new enrolment cycle. That is PBMS's rule, not ours.
 * Entitlement amounts are read **read-only from `pbms_bgtask`**; 4.0.0-rc.22 has
   no API that returns them.
 * Odoo refuses to run as the `postgres` superuser — hence `pbms_user`.

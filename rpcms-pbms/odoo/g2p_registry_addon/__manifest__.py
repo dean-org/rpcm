@@ -1,7 +1,7 @@
 # ruff: noqa: B018
 {
     "name": "PBMS Registry Addon",
-    "version": "3.1.2",
+    "version": "3.1.3",
     "summary": "OpenG2P Registry Addon",
     "description": "OpenG2P Registry Addon, trimmed to the refugee household register.",
     "category": "G2P",
@@ -10,6 +10,7 @@
     "data": [
         "security/ir.model.access.csv",
         "views/registry/refugee_household_registry_view.xml",
+        "views/bgtask/bgtask_view.xml",
         "views/menu.xml",
     ],
     "assets": {

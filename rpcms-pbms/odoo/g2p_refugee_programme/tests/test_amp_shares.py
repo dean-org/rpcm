@@ -68,7 +68,9 @@ class TestAmpShares(TransactionCase):
         self.p2.write({"rpcms_amp_record_id": self.amp.id, "rpcms_total_amount": 1_000_000})
         self.assertEqual(self.p2.rpcms_amp_available, 5_000_000)
         # Live while typing: the others as saved, this one as typed.
-        form = Form(self.p2, view="g2p_pbms.view_g2p_programs_config_form")
+        # Opened as the pencil opens it: PBMS keeps the form read-only otherwise.
+        form = Form(self.p2.with_context(program_form_edit=True),
+                    view="g2p_pbms.view_g2p_programs_config_form")
         form.rpcms_total_amount = 2_500_000
         self.assertEqual(form.rpcms_amp_available, 3_500_000)
 

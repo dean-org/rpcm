@@ -286,10 +286,11 @@ class TestDistribution(TransactionCase):
         with self.assertRaisesRegex(UserError, "history"):
             line.sudo().collector_id = False
 
-    def test_only_in_an_active_cycle(self):
+    def test_only_in_a_cycle_open_for_distribution(self):
         line = self.lines(self.entitlement())
-        self.cycle.rpcms_state = "closed"
-        with self.assertRaisesRegex(UserError, "active cycle"):
+        self.cycle.rpcms_closed = True
+        self.assertEqual(self.cycle.rpcms_state, "closed")
+        with self.assertRaisesRegex(UserError, "not open for distribution"):
             line.action_rpcms_verify()
 
     def test_not_a_superseded_entitlement(self):
@@ -323,9 +324,19 @@ class TestDistribution(TransactionCase):
         self.assertIn(f"id={line.id}&model=g2p.refugee.distribution", tx.return_url)
 
     def test_who_receives_it_is_locked_once_aid_was_distributed(self):
+        # Who receives it is the entitlement rule's multiplier (18 Dec 2026).
+        # setUpClass inserts the programme with SQL, which leaves the stored
+        # flag empty; every real refugee programme has it.
+        self.env.cr.execute("update g2p_program_definition set is_refugee_programme = true "
+                            "where id = %s", (self.program.id,))
+        self.program.invalidate_recordset()
+        rule = self.env["g2p.entitlement.rule.definition"].create({
+            "program_id": self.program.id, "mnemonic": "PRG-T-DIST-ENT",
+            "target_registry": "refugee_household", "quantity": 300000,
+            "pbms_domain": "[('enrolled_in', '=', 'PRG-T-DIST')]"})
         self.distribute(self.lines(self.entitlement("household")))
         with self.assertRaisesRegex(ValidationError, "already distributed aid"):
-            self.program.rpcms_recipient = "children"
+            rule.write({"multiplier": "number_of_children"})
 
     # ------------------------------------------------------ (re)assignment
     def _list(self):

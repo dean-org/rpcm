@@ -3742,3 +3742,94 @@ share, RCPT-2026-000002), and so does its AMP record AMP-UG-2026-00731. A cycle
 10 Jan–10 Feb over C-1 (17 Dec–17 Jan) was refused: "C-OVERLAP-TEST overlaps
 C-1 (2026-12-17 to 2027-01-17): two cycles of one programme cannot cover the
 same days." Nothing was created.
+
+---
+
+## 2026-12-18 — PBMS run the way play.openg2p.org runs it (branch `develop`)
+
+**Asked:** the client's senior wants PBMS to look and work like OpenG2P's demo
+(play.openg2p.org, used read-only as reference). Plan approved in chat; work on
+`develop` after a fast-forward from `main`. Nothing committed; live stack untouched.
+
+**Done**
+
+| Part | What changed |
+|---|---|
+| Look | `muk_web_theme` (apps bar, #243742 / #5D8DA8); `pbms_theme_extension/style.css` keeps only the full-width form rule |
+| Programme form | PBMS's own tabs (Eligibility Rules, Entitlement Rules, workflows) + our Funding, Refugee, Budget, Partners, read-only Household results; Run / Refresh / Approve, rule builder and Cycles & entitlements tab removed |
+| Rules | `models/pbms_rules.py`: rule 1 (`-SCOPE`) locked, other rules narrow it (no UNION); one entitlement rule; amount = its quantity, who receives it = its multiplier; defaults created once, never overwritten |
+| Results | ✓ / ✗ / ? per PBMS rule domain (`rpcms_db.domain_holds`, `explain_rule`); lists snapshot the PBMS rules |
+| Cycles | Create New Cycle wizard takes a cycle end; status computed (Awaiting approval → Open for distribution → Closed); Close cycle; disbursement list approvable but envelope forced to `not_applicable` (never pays) |
+| PBMS View screen | `hooks.rpcms_default_pbms_settings` fills `g2p_pbms.staff_portal_api_url` / `keymanager_sign_application_id` once if empty (the View screen errored without them); `g2p_registry_addon` 3.1.3 places the beneficiary search on View › Beneficiaries for refugee households |
+| Seed | `demo_seed.py` follows the standard steps (enrolment cycle → list → approve; disbursement cycle 1–30 Nov 2026 → list → approve) |
+| Migration | `17.0.1.0.5`: marks scope rules, narrows operators, recomputes cycle status, fills the two settings |
+| Docs | kt/01, 03, 06, 07, 12, 13; registry README; HANDOVER; DEMO_GUIDE |
+
+**Verified**
+
+| Check | Result |
+|---|---|
+| PBMS addons (throwaway DB) | 129 / 129 (refugee programme, beneficiary authentication, registry addon) |
+| `rpcms-pbms/test` | 31 passed, 2 skipped |
+| Registry `./run.sh test` | 408 passed, 7 skipped |
+| Throwaway stack (`rpcmstest-*`: own Postgres ×2, Redis, Odoo :28069, celery, staff API, mocks; registry + Master Data copied by `pg_dump`) | Seed: PRG-2026-001 5 of 8 eligible, Cycle 1 open for distribution, 5 entitlements, UGX 750,000; re-run idempotent; both lists `envelope_creation_status = not_applicable`, worker received no envelope task. UI: Enrolment Cycles › Create New Cycle › list (3 of 6) › View (Statistics, Beneficiaries) › Approvals › Approve. Torn down with `docker rm -fv` |
+
+**Found on the way:** the Approvals queue shows a list only to users in its stage
+group (*Enrolment Approval* / *Disbursement Approval*); live `admin` has them.
+
+**Applied to the live stack (user's yes, same day):** `./run.sh pbms` (all five
+addons upgraded; `g2p_refugee_programme` 17.0.1.0.5, `g2p_registry_addon`
+3.1.3, `muk_web_theme` installed, the two View settings filled), then
+`./run.sh reset-demo --yes` and `./run.sh demo-seed`. Before the reset the four
+databases it touches (`refugee_registry`, `awe`, `pbms`, `pbms_bgtask`) were
+saved with `pg_dump -Fc` to the session scratchpad. Result: PRG-2026-001 5 of 8
+eligible, Cycle 1 (1–30 Nov 2026) open for distribution, 5 entitlements, UGX
+750,000; both lists `not_applicable`; the View screen's beneficiary search
+returns the 5 households.
+
+**Fixed on the way:** `reset_demo.py` deleted each programme's eligibility rules
+before the programme and stopped at the now-locked rule 1; it now deletes them
+with `rpcms_internal` (test `test_reset_removes_the_locked_programme_rule_as_rpcms`,
+RED → GREEN; registry suite 409 passed, 7 skipped).
+
+### 2026-12-18 (later) — rules in plain words; benefit codes stay ours (branch `develop`)
+
+Asked: should RPCMS use PBMS's benefit-code catalogue as play does? Decided
+with the user: **no**. A benefit code says what a programme hands out and in
+what unit; RPCMS hands out money from the AMP record, one amount per
+programme, so RPCMS keeps making the one code itself and the *Program Benefit
+Codes* tab is hidden on refugee programmes. Instead, the rules read the way
+main's builder did:
+
+| What | Done |
+|---|---|
+| Eligibility rule | *Household field / Comparison / Value / Effect* (Must match = INTERSECT, Leave out = EXCEPT). Name ("Household size at least 5"), PBMS domain and an **SQL query** preview written from them; mnemonic and set operator hidden. Older rules read back (`rpcms_backfill_conditions`, migration `17.0.1.0.6`) |
+| Entitlement rule | *Amount* and *Who receives it*; multiplier, code, benefit code, registry, domain filled for the officer |
+| Default rule 2 | `household_size >= 5`, "Household size at least 5" (was `> 4`, "Default rule: 5 or more members") |
+| Household results | the figure shown under the field's label ("Household size is 3") |
+| Demo seed | creates its rules by condition |
+
+Our PBMS build has no domain editor or SQL view on the rule form (play runs a
+newer PBMS), so both are ours. Individual registry: not started (user's call).
+
+Verified: PBMS addons 144/144 (15 new in `test_plain_rules.py`), registry
+410 passed / 7 skipped (new `test_seed_states_rules_as_an_officer_does`),
+rpcms-pbms 31 passed / 2 skipped; forms checked in a throwaway PBMS (rule
+dialog: name and SQL follow the condition live; entitlement dialog: Amount +
+Who receives it), torn down.
+
+**Applied to the live stack** (user asked, 18 Dec 2026): PBMS DB backed up
+(`pg_dump`, temporary scratchpad), `./run.sh pbms` rc 0, module `17.0.1.0.6`.
+The migration gave 5 rules a plain condition; their domains are unchanged, so
+the seeded default reads "Household size greater than 4" (same rule as before;
+a new programme's default is "at least 5"). Entitlement amounts unchanged.
+Login 200.
+
+### 2026-12-18 (later) — Distribution after Disbursement Cycles in the top menu
+
+User asked. Top menu is now Approvals, Programs, AMP, Enrolment Cycles,
+Disbursement Cycles, Distribution, Master Data (`views/menu.xml` gives every
+top menu its own sequence, PBMS's included; ties had fallen back to creation
+order). Test `test_menu_order.py` RED → GREEN; PBMS addons 145/145.
+Applied to the live stack (user asked): `./run.sh pbms` rc 0, menu order confirmed
+in the database, login 200.

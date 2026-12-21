@@ -535,3 +535,61 @@ def test_demo_rule_fields_are_ones_pbms_offers():
     for spec in DEMO_PROGRAMMES:
         for field, *_ in spec.get("rules", []):
             assert field in offered, (spec["code"], field)
+
+
+def test_reset_removes_the_locked_programme_rule_as_rpcms(monkeypatch):
+    """Since 18 Dec 2026 PBMS refuses to delete a refugee programme's rule 1
+    (the households assigned to it) unless RPCMS itself does it, with the
+    context flag rpcms_internal. The reset deletes the rules before the
+    programme, so it must pass that flag, or it stops half-way."""
+    reset = _reset_module()
+    calls = []
+
+    def fake_odoo(model, method, *args, **kw):
+        calls.append((model, method, kw))
+        if method == "search_read":
+            return [{"id": 7, "beneficiary_list_id": "L-7"}]
+        return [7] if method == "search" else True
+
+    monkeypatch.setattr(reset, "odoo", fake_odoo)
+    reset.wipe_pbms([1])
+    unlinks = [kw for model, method, kw in calls
+               if model == "g2p.eligibility.rule.definition" and method == "unlink"]
+    assert unlinks, "the reset no longer deletes the eligibility rules"
+    assert all(kw.get("context", {}).get("rpcms_internal") for kw in unlinks)
+
+
+def _seed_module():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "demo_seed", ROOT.parent / "scripts" / "demo_seed.py")
+    module = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(module)
+    except ImportError as exc:                      # some imports only in the image
+        pytest.skip(f"demo_seed needs {exc.name}")
+    return module
+
+
+def test_seed_states_rules_as_an_officer_does(monkeypatch):
+    """Since 18 Dec 2026 an eligibility rule is a household field, a comparison
+    and a number; PBMS writes the domain and the rule's plain name from them.
+    The seed creates its rules that way, so the demo shows what an officer
+    would type, named "Number of children (under 18) at least 1"."""
+    seed = _seed_module()
+    calls = []
+
+    def fake_odoo(model, method, *args, **kw):
+        calls.append((model, method, args))
+        return [] if method == "search" else 1
+
+    monkeypatch.setattr(seed, "odoo", fake_odoo)
+    monkeypatch.setattr(seed, "say", lambda *a, **k: None)
+    seed.seed_eligibility_rules(9, "PRG-T", [("number_of_children", ">=", 1, "Has a child")])
+    created = [args[0] for model, method, args in calls
+               if model == "g2p.eligibility.rule.definition" and method == "create"]
+    assert created == [{
+        "program_id": 9, "mnemonic": "PRG-T-R2", "rule_number": 2,
+        "target_registry": "refugee_household", "set_operator": "INTERSECT",
+        "rpcms_field": "number_of_children", "rpcms_operator": ">=", "rpcms_value": 1}]

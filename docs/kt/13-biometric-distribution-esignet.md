@@ -182,12 +182,12 @@ re-registers the client (update, not duplicate).
 
 1. Start the scanner in a terminal of its own, next to the browser:
    `./run.sh scanner`. It says it is waiting for eSignet's login page.
-2. PBMS → the programme → *Cycles & entitlements* → the active cycle →
-   **Distribution**. Pick a row; note the ProGres ID of the person who
+2. PBMS → *Disbursement Cycles* → the cycle that is *Open for distribution*
+   → **Distribution**. Pick a row; note the ProGres ID of the person who
    collects (the recipient, or *Collected by* for a child).
 3. **Verify** → on eSignet the device list shows the scanner (`MOSIP-SINGLE01`
    is the fingerprint; the face and iris devices are in the same list) → type
-   that ProGres ID in *UIN/VID* → **Scan and Verify**. The page says *Finger
+   that ProGres ID in *ProGres ID* → **Scan and Verify**. The page says *Finger
    capture initiated* and waits.
 4. The scanner's terminal asks:
    `>> eSignet asks for a FINGERPRINT scan. Who is at the scanner? ProGres ID

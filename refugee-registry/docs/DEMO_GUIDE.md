@@ -19,9 +19,9 @@ system that owns it, on that system's own screens:
    2 Register NGO partner   intake form               0 Record AMP commitment
    3 Validate NGO           approve the submission    1 Create programme (draws on it)
    (4 Sign MoU — paused)                              5 Link partner          (gate)
-   6 Register households    intake form + members     7 Run / approve eligibility
-                                                      8 Cycles  Draft→Active→Closed
-                                                      9 Assign entitlements
+   6 Register households    intake form + members     7 Enrolment cycle → list → Approvals
+                                                      8 Disbursement cycle (with an end)
+                                                      9 Its list → Approvals → Distribution
             │  refugee_registry DB                          │  pbms / pbms_bgtask DBs
             │                                                │
             │◄──── PBMS reads households (refugee_household adapter, celery) ──┤
@@ -223,15 +223,15 @@ Every step checks the one before it. A blocked step says why, on screen.
 | # | Step | Screen | Enforced by | Written |
 |---|---|---|---|---|
 | 0 | Record the donor commitment | PBMS › **AMP** › **New** | addon (`amp_record.py`) | an AMP record: donor (typed) and commitment. The reference `AMP-UG-<year>-NNNNN` is generated on save. Nothing else is entered — what is assigned and what is delivered appear on the record by themselves |
-| 1 | Create programme | PBMS › Programs › **Create Program**, Base Registry *Refugee Household* | addon (`program.py`) | programme + RPCMS fields. **Funding**: one committed AMP record, which sets the **programme amount** (the budget) and the donor — both read-only from then on; the **amount per household** is set in the Cycles & entitlements tab. Automatically: approval stage per cycle type, benefit code `<code>-BEN`, programme benefit code, entitlement rule `<code>-ENT` (quantity = amount per household), default rule *household size > 4*, compiled PBMS eligibility rules. Programme published to Master Data |
+| 1 | Create programme | PBMS › Programs › **Create Program**, Base Registry *Refugee Household* | addon (`program.py`) | programme + RPCMS fields. **Funding**: one committed AMP record, which sets the **programme amount** (the budget) and the donor — both read-only from then on; the **amount per household** is the *Amount* in PBMS's **Entitlement Rules** tab, with *Who receives it*. Automatically, once (never overwritten later): approval stage per cycle type, benefit code `<code>-BEN` (hidden: every amount is money), entitlement rule `<code>-ENT` (amount 0 until set), eligibility rule 1 *households assigned to this programme* (locked) and a default rule 2 *Household size at least 5* in PBMS's **Eligibility Rules** tab, each rule stated as household field / comparison / value with its SQL query shown. Programme published to Master Data |
 | 2 | Register NGO partner | :3000 › NGO Partners › ⋮ More › Intake Forms › `ngo_partner_intake` | intake hook | URSB + NGO Bureau checks run as the section saves; compliance, evidence and location codes stored; partner reference `PRT-<last six URSB digits>` derived; validation `PENDING` |
 | 3 | Validate NGO | :3000 › Tasks › Form Submissions › View details › **Approve** / **Reject** | domain service `post_ingest` | approved + checks passed → **VALIDATED** (reviewer, time); approved + checks failed → **REJECTED** with the reason; rejected → never enters the register |
 | 4 | ~~Sign MoU~~ — **paused** | — | — | **Out of the flow since 25 Nov 2026**: RPCMS cannot hold a signed MoU. The section is on no form or record and the partner gate no longer asks for one. The code is kept, switched off by `MOU_REQUIRED = False` in the registry (`domain_services.py`) and in PBMS (`rpcms_db.py`) — see *Paused, not deleted* below |
-| 5 | Link partner | PBMS › the programme › **Link partner** | addon (link gate on create) | `g2p.agency` + `g2p.agency.program.benefit.codes`; only VALIDATED + compliant + current permit, on any path. Partner list republished to Master Data |
+| 5 | Link partner | PBMS › the programme › *Partners* tab › **Link partner** | addon (link gate on create) | `g2p.agency` + `g2p.agency.program.benefit.codes`; only VALIDATED + compliant + current permit, on any path. Partner list republished to Master Data |
 | 6 | Register households | :3000 › Refugee Households › ⋮ More › Intake Forms › `refugee_household_intake` (or **Import from file**); then approve | intake hook + domain services | Two sections: **location**, then **members** — each person with their **own ProGres ID**, every one authenticated with ProGres v4, exactly one head. The household is issued its own ID, **HH-<year>-<number>**, and its ProGres ID is the head's (since 8 Dec 2026). The location must be the **full address, down to the zone** — the form will not save a coarser one. No programme — it is set afterwards on the **Assign households** screen, which checks the programme's target area; the partners serving the household then follow from its zone (since 8 Dec 2026). On approval: household + members; size and composition calculated from the members. The record shows the programme **read-only**; its partner field only records who registered it |
-| 7 | Run eligibility | PBMS › the programme › **Run eligibility**, **Refresh results**, **Approve eligibility** | addon + PBMS celery | new PBMS enrolment cycle + list; PBMS's worker evaluates the rules against the registry; per-household result with the reason for each rule (UNIQUE per household); approval locks the list for cycles |
-| 8 | Create cycle | PBMS › the programme › **Cycles & entitlements** › Add a line; **Activate**, later **Close** | addon (`disbursement_cycle.py`) | PBMS disbursement cycle; Draft → Active → Closed; one active per programme; must lie within the programme's dates; needs approved eligibility |
-| 9 | Assign entitlements | same tab › **Assign entitlements**, **Refresh** | addon + PBMS celery | disbursement-stage list; PBMS computes entitlements; recorded per (cycle, household), eligible households only; **assigned and remaining** update on the programme; the list is **never approved**, so no envelope and no G2P Bridge |
+| 7 | Enrolment list | PBMS › **Enrolment Cycles** › **Create New Cycle** › **View** › Create New Version; then **Approvals** (PBMS's own screens, as on play.openg2p.org) | PBMS celery + addon collect | PBMS's worker evaluates the programme's Eligibility Rules against the registry; within a minute the programme's *Household results* tab shows each household with ✓/✗ per rule (UNIQUE per household); approval locks the list for cycles |
+| 8 | Create cycle | PBMS › **Disbursement Cycles** › **Create New Cycle** (schedule date and **cycle end**); later **Close cycle** | addon (`disbursement_cycle.py`, cycle wizard) | PBMS disbursement cycle, *Awaiting approval*; cycles of one programme never overlap; must lie within the programme's dates; needs an approved enrolment list |
+| 9 | Entitlements | the cycle › **View** › Create New Version; then **Approvals** | PBMS celery + addon collect | disbursement-stage list; PBMS computes entitlements from the Entitlement Rule; recorded per (cycle, household), eligible households only; **assigned and remaining** update on the programme; once approved the cycle is *Open for distribution*. **No payment**: the addon sets the list's envelope status to *not applicable*, so PBMS creates no envelope and never calls G2P Bridge |
 
 ### The currency is configured, not compiled in
 
@@ -307,7 +307,7 @@ read as the programme's own amount.
 | | Where | What it means | Who uses it |
 |---|---|---|---|
 | **Programme amount** | Programme page, *Refugee programme (RPCMS)* | The budget for the whole programme — every household, every cycle | RPCMS only. PBMS has no field for it |
-| **Amount per household** | **Cycles & entitlements** tab, *Entitlement rule* | What one eligible household is entitled to in a cycle | Written to the PBMS entitlement rule `<code>-ENT` and to the programme benefit code's `max_quantity` |
+| **Amount per household** | PBMS's **Entitlement Rules** tab, *Amount* of the programme's one rule | What one eligible household (or each eligible person, when the rule has a multiplier) is entitled to in a cycle | PBMS applies it directly; the programme page shows it read-only |
 
 The *Budget* block on the programme page then tracks the two against each other:
 
@@ -320,13 +320,13 @@ The *Budget* block on the programme page then tracks the two against each other:
 Two guards, deliberately different in strength:
 
 * **Blocked:** an amount per household larger than the whole programme amount.
-* **Warned, not blocked:** an assignment that would take the programme over its
-  amount. It is recorded, with a warning naming the figures. Whether OPM allows a
-  programme to be over-committed is a policy question that is still open, and RPCMS
-  makes no payment either way.
+* **Shown, not blocked:** entitlements that take the programme over its amount.
+  They are recorded, and the programme's *Budget* block says it is over. Whether
+  OPM allows a programme to be over-committed is a policy question that is still
+  open, and RPCMS makes no payment either way.
 
-Changing the amount per household and pressing **Assign entitlements** again
-replaces the amounts in that cycle; it never duplicates them.
+Changing the amount and making a new version of the cycle's list replaces the
+amounts in that cycle; it never duplicates them.
 
 ### The AMP record: where the money comes from, and where it went
 
@@ -530,10 +530,12 @@ Household Composition section and the saved household record does.
 `PRG-2026-010`, description *Pagirinya Food Support*, status *Active*, Base Registry
 **Refugee Household** — the *Refugee programme (RPCMS)* block appears. Dates, benefit
 *Food (in kind)*, **programme amount** `3000000` (the budget for the whole programme),
-target location *Pagirinya*. Save. Then open **Cycles & entitlements** and set
-**amount per household** to `120000` — that is the entitlement rule PBMS applies to each
-eligible household. Point at the **Next** banner, the *Budget* block on the first tab,
-and the generated default rule *household size > 4*.
+target location *Pagirinya*. Save. Then, with the pencil, open PBMS's **Entitlement
+Rules** tab and set the rule's **Amount** to `120000` — the amount PBMS gives each
+eligible household. Point at the **Next step** line, the *Budget* block, and the
+**Eligibility Rules** tab: rule 1 *households assigned to this programme* (locked) and
+the default rule 2 *Household size at least 5* — open it: household field, comparison,
+value, effect, and the SQL query PBMS's registry adapter runs.
 
 **2 · Register a partner (3 min) — registry.** NGO Partners › ⋮ More › Intake Forms ›
 `ngo_partner_intake`. Organisation *Kiryandongo Community Aid* → Next. Registration:
@@ -566,19 +568,22 @@ guard: pick a programme whose target area does not cover Pagirinya — neither h
 is listed. To show the full-address rule: try to save a household at Pagirinya with no
 block — the form refuses it.
 
-**7 · Eligibility (2 min) — PBMS.** The programme › **Run eligibility** → **Refresh
-results** after a few seconds: *Household results* shows each household, eligible or not,
-with ✓/✗ per rule. Edit the rule to *greater than 2* (Eligibility rules tab), run again —
-no duplicates. Set it back, run, then **Approve eligibility**.
+**7 · Eligibility (2 min) — PBMS.** **Enrolment Cycles** › **Create New Cycle** for
+`PRG-2026-010` → **View** → Create New Version. Within a minute the programme's
+*Household results* tab shows each household, eligible or not, with ✓/✗ per rule.
+Edit rule 2's value to *3* (Eligibility Rules tab), make a new version — no
+duplicates. Set it back, make a new version, then approve it in **Approvals**.
 
-**8–9 · Cycle and entitlements (2 min) — PBMS.** *Cycles & entitlements* › Add a line:
-name `2026-11`, start and end → Save → **Activate** → **Assign entitlements** →
-**Refresh**. The eligible household gets UGX 120,000; the other gets nothing. "RPCMS
-records entitlements. It does not pay: a refugee disbursement list cannot be approved."
+**8–9 · Cycle and entitlements (2 min) — PBMS.** **Disbursement Cycles** › **Create New
+Cycle**: schedule date 1 Nov 2026, cycle end 30 Nov 2026 → it reads *Awaiting approval*.
+**View** → Create New Version; once PBMS has computed it, approve it in **Approvals** —
+the cycle is now *Open for distribution*. The eligible household gets UGX 120,000; the
+other gets nothing. "RPCMS records entitlements. It does not pay: the approved list
+never gets a payment envelope."
 
 **10 · Distribution: verify, distribute, receipt (3 min) — PBMS + eSignet.**
 Needs `./run.sh esignet` (once, before the audience arrives) and `./run.sh scanner` in a
-terminal of its own, next to the browser. In the active cycle press
+terminal of its own, next to the browser. In the cycle that is *Open for distribution* press
 **Distribution**: one row per person who receives a share — the head, for a programme for
 the whole household (*Who receives it* on the programme); every eligible member for a
 group (children, adults…), each with their share. For a child, **Collected by** is an
@@ -938,15 +943,16 @@ Over HTTP it is `/rpcms-assignment/*` in the staff API's `/docs`: `overview`,
 * **The budget is RPCMS's own.** PBMS has no field for a programme total, so the
   *programme amount*, *assigned so far* and *remaining* live in the addon. Only
   entitlements still `assigned` count — one superseded by a later run does not.
-* **Over-commitment warns, it never blocks.** Assigning more than the programme amount
-  is recorded with a warning: whether a programme may be over-committed is OPM policy and
+* **Over-commitment shows, it never blocks.** Entitlements beyond the programme amount
+  are recorded and the *Budget* block says so: whether a programme may be over-committed is OPM policy and
   is not settled, and RPCMS pays nothing either way. The one guard that does block is a
   per-household amount larger than the whole programme amount.
-* **PBMS's own Entitlement Rules tab is hidden for refugee programmes**, as its Eligibility
-  Rules tab already was. Editing the raw rule there left it disagreeing with the amount on
-  screen, and PBMS then computed the stale figure. The addon rewrites the rule from the
-  amount per household, and re-asserts it on every **Assign entitlements**.
-* **Rule fields:** household size, children, female members, male members.
+* **PBMS's own rule tabs are the one place for rules and the amount** (18 Dec 2026).
+  Until then the addon kept its own copy and rewrote PBMS's rules from it, and the two
+  drifted. Now the programme page only reads them. For a refugee programme the addon
+  keeps rule 1 locked, makes every other rule narrow it (no *Union*), and allows one
+  entitlement rule whose multiplier is a recipients field or empty.
+* **Rule fields:** household size, children, female members, male members, members aged 60+.
 * **Base Registry offers only *Refugee Household*.** Upstream PBMS also ships farmer,
   household and disability registers; they were removed from this fork, with their
   models, views and Registry Models menus. Nothing in RPCMS could use them, and a

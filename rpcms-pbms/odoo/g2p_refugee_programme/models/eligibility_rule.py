@@ -5,12 +5,13 @@ from .rpcms_db import RULE_FIELDS, RULE_OPERATORS, rule_text
 
 
 class G2PRefugeeEligibilityRule(models.Model):
-    """One eligibility rule, the way a programme officer states it.
+    """RETIRED 18 Dec 2026: officers now edit PBMS's own eligibility rules in
+    the programme's Eligibility Rules tab, as on OpenG2P's play PBMS.
 
-    PBMS's own rule (g2p.eligibility.rule.definition) is a raw domain string
-    with no on/off switch. These are compiled into it whenever they change:
-    rule 1 is always the programme scope, each ENABLED rule follows as
-    INTERSECT. A disabled rule is simply not sent.
+    These were RPCMS's simplified rules, compiled into PBMS rules whenever they
+    changed. The compiled PBMS rules stay and are now edited directly. The
+    model stays, with no screen and no hooks, only so Odoo keeps its table and
+    the rows already in it (removing a model drops its table on upgrade).
     """
 
     _name = "g2p.refugee.eligibility.rule"
@@ -40,20 +41,3 @@ class G2PRefugeeEligibilityRule(models.Model):
 
     def as_dict(self):
         return [{"field": r.field, "operator": r.operator, "value": r.value} for r in self]
-
-    @api.model_create_multi
-    def create(self, vals_list):
-        recs = super().create(vals_list)
-        recs.program_id._rpcms_rules_changed()
-        return recs
-
-    def write(self, vals):
-        res = super().write(vals)
-        self.program_id._rpcms_rules_changed()
-        return res
-
-    def unlink(self):
-        programs = self.program_id
-        res = super().unlink()
-        programs._rpcms_rules_changed()
-        return res

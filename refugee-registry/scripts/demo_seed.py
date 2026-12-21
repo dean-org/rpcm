@@ -5,8 +5,8 @@
 
 Runs inside the registry image (the extension's models and the mocked
 ProGres / URSB / NGO Bureau connectors are installed there) and drives PBMS
-through its own back-office actions over JSON-RPC - the same buttons a
-programme officer presses in PBMS.
+over JSON-RPC through the same standard steps a programme officer takes in
+PBMS: the rule tabs, Enrolment Cycles, Disbursement Cycles and Approvals.
 
 ALL PEOPLE AND ORGANISATIONS ARE FICTIONAL. It only inserts what is missing:
 a record that already exists - including one typed in by hand - is left as is.
@@ -16,10 +16,11 @@ a record that already exists - including one typed in by hand - is left as is.
     PRT-318742  Nile Hope Uganda           compliant, pending     -> validate live
     PRT-988001  Yumbe Livelihoods Trust    not compliant          -> reject live
   PBMS programmes (addon g2p_refugee_programme)
-    PRG-2026-001  Bidibidi Cash for Food 2026     complete: eligibility approved,
-                                                  cycle 2026-11 active, entitlements
+    PRG-2026-001  Bidibidi Cash for Food 2026     complete: enrolment list approved,
+                                                  November 2026 disbursement cycle
+                                                  approved, open for distribution
     PRG-2026-002  Adjumani Shelter Support 2026   no partner yet, 6 households,
-                                                  ready for Run eligibility
+                                                  ready for Enrolment Cycles
     PRG-2026-003  Bidibidi School Support 2026    3 PRG-2026-001 households too
     PRG-2026-004  Bidibidi Elderly Support 2026   2 PRG-2026-001 households too
     PRG-2026-005  Yumbe Emergency Food 2026       empty: cash for food again, so
@@ -573,6 +574,43 @@ def seed_amp_record(spec, pid=None):
     return amp
 
 
+def seed_eligibility_rules(pid, code, rules):
+    """A new programme's own rules, in PBMS's Eligibility Rules tab.
+
+    PBMS gave the programme rule 1 (the households assigned to it, locked) and
+    a default rule 2 (household size at least 5). A programme with its own
+    rules replaces the default with them, each narrowing rule 1 (INTERSECT),
+    as an officer would in the tab: a household field, a comparison and a
+    number, from which PBMS writes the domain and the rule's plain name
+    (18 Dec 2026). Only done when the programme is created: a re-seed never
+    touches rules an officer may have changed since.
+    """
+    Rule = "g2p.eligibility.rule.definition"
+    default = odoo(Rule, "search", [["program_id", "=", pid], ["mnemonic", "=", f"{code}-SIZE"]])
+    if default:
+        odoo(Rule, "unlink", default)
+    for n, (field, op, value, note) in enumerate(rules, start=2):
+        odoo(Rule, "create", {
+            "program_id": pid, "mnemonic": f"{code}-R{n}", "rule_number": n,
+            "target_registry": "refugee_household", "set_operator": "INTERSECT",
+            "rpcms_field": field, "rpcms_operator": op, "rpcms_value": value})
+        say(code, f"eligibility rule {n}: {note}")
+
+
+def seed_amount(pid, code, amount):
+    """The amount each household receives: the quantity of the programme's
+    entitlement rule (PBMS's Entitlement Rules tab). PBMS creates that rule at
+    0; the seed fills it in once and never overwrites an amount already set."""
+    Ent = "g2p.entitlement.rule.definition"
+    rule = odoo(Ent, "search_read", [["program_id", "=", pid]],
+                fields=["quantity"], order="id", limit=1)
+    if not rule:
+        raise RuntimeError(f"PBMS made no entitlement rule for {code}")
+    if not rule[0]["quantity"]:
+        odoo(Ent, "write", [rule[0]["id"]], {"quantity": float(amount)})
+        say(code, f"amount {amount:,} per household (entitlement rule)")
+
+
 def seed_programme(spec):
     code = spec["code"]
     locs = {l["code"]: l["id"] for l in odoo("g2p.refugee.location", "search_read", [], fields=["code"])}
@@ -580,7 +618,6 @@ def seed_programme(spec):
     amp_id = seed_amp_record(spec, found[0] if found else None)
     vals = {"description": spec["description"], "rpcms_start_date": spec["start"],
             "rpcms_end_date": spec["end"], "rpcms_benefit_type": spec["benefit_type"],
-            "rpcms_benefit_amount": float(spec["amount"]),
             "rpcms_amp_record_id": amp_id,
             "rpcms_total_amount": float(spec["total"]),
             "rpcms_target_location_ids": [(6, 0, [locs[c] for c in spec["targets"]])]}
@@ -594,14 +631,15 @@ def seed_programme(spec):
             odoo("g2p.program.definition", "write", [pid], vals)
         say("programme", code, "exists")
     else:
-        rules = [(0, 0, {"field": f, "operator": op, "value": v, "note": note})
-                 for f, op, v, note in spec.get("rules", [])]
         pid = odoo("g2p.program.definition", "create", {
             "program_mnemonic": code, "target_registry": "refugee_household",
             "program_status": "ACTIVE", "beneficiary_list": "latest_always",
             "enrollment_frequency": "OnDemand", "disbursement_frequency": "OnDemand",
-            **({"rpcms_rule_ids": rules} if rules else {}), **vals})
+            **vals})
         say("programme", code, "created in PBMS")
+        if spec.get("rules"):
+            seed_eligibility_rules(pid, code, spec["rules"])
+    seed_amount(pid, code, spec["amount"])
     linked = odoo("g2p.agency.program.benefit.codes", "search_read",
                   [["program_id", "=", pid]], fields=["agency_mnemonic"])
     already = {l["agency_mnemonic"] for l in linked}
@@ -623,54 +661,104 @@ def seed_programme(spec):
     return pid
 
 
-def complete_programme(pid, code):
-    prog = lambda f: odoo("g2p.program.definition", "read", [pid], fields=f)[0]  # noqa: E731
-    if not prog(["rpcms_result_ids"])["rpcms_result_ids"]:
-        odoo("g2p.program.definition", "action_rpcms_run_eligibility", [pid])
-        say(code, "eligibility sent to PBMS")
+LISTS = "g2p.beneficiary.list"
+LIST_FIELDS = ["workflow_approval_status", "eligibility_process_status", "rpcms_collected"]
 
-        def done():
-            lists = odoo("g2p.beneficiary.list", "search_read",
-                         [["program_id", "=", pid], ["list_stage", "=", "enrollment"]],
-                         fields=["eligibility_process_status"], order="id desc", limit=1)
-            return lists and lists[0]["eligibility_process_status"] == "complete"
-        wait_until(done, "PBMS eligibility")
-        odoo("g2p.program.definition", "action_rpcms_refresh_results", [pid])
-    approved = odoo("g2p.beneficiary.list", "search_count",
+
+def latest_list(domain):
+    got = odoo(LISTS, "search_read", domain, fields=LIST_FIELDS, order="id desc", limit=1)
+    return got[0] if got else None
+
+
+def approve_when_ready(list_id, what):
+    """Wait for PBMS's worker to finish the list and for RPCMS to read it back
+    (a cron, every minute), then approve it in PBMS's Approvals, stage by
+    stage, as the approver would."""
+    def ready():
+        lst = odoo(LISTS, "read", [list_id], fields=LIST_FIELDS)[0]
+        if lst["eligibility_process_status"] == "failed":
+            raise RuntimeError(f"PBMS failed to compute the {what}")
+        return lst["eligibility_process_status"] == "complete" and lst["rpcms_collected"]
+    wait_until(ready, f"PBMS to compute the {what}")
+    for _ in range(5):
+        status = odoo(LISTS, "read", [list_id], fields=LIST_FIELDS)[0]["workflow_approval_status"]
+        if status != "PENDING":
+            break
+        odoo(LISTS, "action_approve_stage", [list_id], reason="Seeded: OPM approval")
+    if status != "APPROVED":
+        raise RuntimeError(f"the {what} ended {status}, not APPROVED")
+
+
+def run_wizard(model, pid, vals):
+    """PBMS's Create New Cycle dialog, opened from the programme."""
+    ctx = {"default_program_id": pid}
+    wid = odoo(model, "create", {"program_id": pid, **vals}, context=ctx)
+    odoo(model, "action_confirm", [wid], context=ctx)
+
+
+def complete_programme(pid, code):
+    """Take a programme to "open for distribution" the way an officer does on
+    play.openg2p.org: Enrolment Cycles > Create New Cycle > a list (PBMS checks
+    eligibility) > Approvals; then Disbursement Cycles > Create New Cycle > a
+    list (PBMS computes entitlements) > Approvals. Safe to re-run: each step is
+    skipped once done."""
+    enrolled = odoo(LISTS, "search_count",
                     [["program_id", "=", pid], ["list_stage", "=", "enrollment"],
                      ["workflow_approval_status", "=", "APPROVED"]])
-    if not approved:
-        odoo("g2p.program.definition", "action_rpcms_approve_eligibility", [pid])
-    p = prog(["rpcms_eligible_count", "rpcms_result_count"])
-    say(code, f"eligibility approved: {p['rpcms_eligible_count']} of {p['rpcms_result_count']}")
+    if not enrolled:
+        Cycle = "g2p.enrollment.cycle"
+        latest = lambda: odoo(Cycle, "search_read", [["program_id", "=", pid]],  # noqa: E731
+                              fields=["cycle_name", "cycle_approved"], order="id desc", limit=1)
+        cycle = latest()
+        if not cycle or cycle[0]["cycle_approved"]:
+            run_wizard("g2p.enrollment.cycle.create.wizard", pid, {})
+            cycle = latest()
+            say(code, f"enrolment {cycle[0]['cycle_name']} created")
+        cycle = cycle[0]
+        lst = latest_list([["enrollment_cycle_id", "=", cycle["id"]]])
+        if not lst or lst["workflow_approval_status"] == "REJECTED":
+            lid = odoo(LISTS, "create", {"enrollment_cycle_id": cycle["id"],
+                                         "list_stage": "enrollment"})
+            say(code, "enrolment list sent to PBMS")
+        else:
+            lid = lst["id"]
+        approve_when_ready(lid, "enrolment list")
+    p = odoo("g2p.program.definition", "read", [pid],
+             fields=["rpcms_eligible_count", "rpcms_result_count"])[0]
+    say(code, f"enrolment approved: {p['rpcms_eligible_count']} of "
+        f"{p['rpcms_result_count']} households eligible")
 
-    cycles = odoo("g2p.disbursement.cycle", "search_read", [["program_id", "=", pid]],
-                  fields=["rpcms_name", "rpcms_state", "rpcms_entitlement_count"])
-    cycle = next((c for c in cycles if c["rpcms_name"] == "2026-11"), None)
+    Cycle = "g2p.disbursement.cycle"
+    find = lambda: odoo(Cycle, "search_read",  # noqa: E731
+                        [["program_id", "=", pid], ["disbursement_schedule_date", "=", "2026-11-01"]],
+                        fields=["cycle_name", "rpcms_state"], limit=1)
+    cycle = find()
     if not cycle:
-        cid = odoo("g2p.disbursement.cycle", "create", {
-            "program_id": pid, "rpcms_name": "2026-11",
-            "disbursement_schedule_date": "2026-11-01", "rpcms_end_date": "2026-11-30"})
-        cycle = {"id": cid, "rpcms_state": "draft", "rpcms_entitlement_count": 0}
-        say(code, "cycle 2026-11 created")
+        run_wizard("g2p.disbursement.cycle.create.wizard", pid,
+                   {"disbursement_schedule_date": "2026-11-01", "rpcms_end_date": "2026-11-30"})
+        cycle = find()
+        say(code, f"disbursement {cycle[0]['cycle_name']} created (1 to 30 Nov 2026)")
+    cycle = cycle[0]
     if cycle["rpcms_state"] == "draft":
-        odoo("g2p.disbursement.cycle", "action_rpcms_activate", [cycle["id"]])
-    if not cycle["rpcms_entitlement_count"]:
-        odoo("g2p.disbursement.cycle", "action_rpcms_assign", [cycle["id"]])
-
-        def assigned():
-            odoo("g2p.disbursement.cycle", "action_rpcms_refresh", [cycle["id"]])
-            return odoo("g2p.disbursement.cycle", "read", [cycle["id"]],
-                        fields=["rpcms_entitlement_count"])[0]["rpcms_entitlement_count"]
-        wait_until(assigned, "PBMS entitlements")
+        lst = latest_list([["disbursement_cycle_id", "=", cycle["id"]]])
+        if not lst or lst["workflow_approval_status"] == "REJECTED":
+            lid = odoo(LISTS, "create", {"disbursement_cycle_id": cycle["id"],
+                                         "list_stage": "disbursement",
+                                         "disbursement_schedule_date": "2026-11-01"})
+            say(code, "disbursement list sent to PBMS")
+        else:
+            lid = lst["id"]
+        approve_when_ready(lid, "disbursement list")
     # Ask PBMS for the currency rather than printing UGX: it is configurable
     # there (PBMS > Master Data > RPCMS Settings) and a seed that hard-coded it
     # would caption Kenyan figures as Ugandan.
-    c = odoo("g2p.disbursement.cycle", "read", [cycle["id"]],
-             fields=["rpcms_entitlement_count", "rpcms_entitlement_total",
-                     "rpcms_currency"])[0]
-    say(code, f"cycle 2026-11 active: {c['rpcms_entitlement_count']} entitlements, "
-        f"{c['rpcms_currency']} {c['rpcms_entitlement_total']:,.0f}")
+    c = odoo(Cycle, "read", [cycle["id"]],
+             fields=["cycle_name", "rpcms_state", "rpcms_entitlement_count",
+                     "rpcms_entitlement_total", "rpcms_currency"])[0]
+    if c["rpcms_state"] != "active":
+        raise RuntimeError(f"{code} {c['cycle_name']} is {c['rpcms_state']}, not open for distribution")
+    say(code, f"{c['cycle_name']} open for distribution: {c['rpcms_entitlement_count']} "
+        f"entitlements, {c['rpcms_currency']} {c['rpcms_entitlement_total']:,.0f}")
 
 
 async def main():

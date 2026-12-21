@@ -144,7 +144,7 @@
         <filter name="to_distribute" string="To distribute"
                 domain="[('distributed', '=', False), ('entitlement_id.state', '=', 'assigned')]"/>
         <filter name="distributed" string="Distributed" domain="[('distributed', '=', True)]"/>
-        <filter name="active_cycles" string="Active cycles"
+        <filter name="active_cycles" string="Open cycles"
                 domain="[('cycle_id.rpcms_state', '=', 'active')]"/>
         <group expand="0" string="Group by">
           <filter name="group_household" string="Household" context="{'group_by': 'household_ref'}"/>
@@ -162,8 +162,8 @@
     <field name="context">{'create': False, 'search_default_to_distribute': 1, 'search_default_active_cycles': 1}</field>
     <field name="help" type="html">
       <p class="o_view_nocontent_smiling_face">Nobody to distribute to yet</p>
-      <p>Assign entitlements in an active cycle. Each person who receives a share then
-        appears here: verify them through eSignet, hand the aid over, mark it distributed
+      <p>Approve a disbursement cycle's list (Disbursement Cycles, then Approvals). Each
+        person who receives a share then appears here: verify them through eSignet, hand the aid over, mark it distributed
         and print the receipt.</p>
     </field>
   </record>

@@ -3,3 +3,11 @@ from . import test_amp_shares
 from . import test_distribution
 from . import test_cycle_overlap
 from . import test_entitlement_form
+from . import test_play_look
+from . import test_programme_form
+from . import test_defaults_once
+from . import test_household_results
+from . import test_disbursement_flow
+from . import test_pbms_settings
+from . import test_plain_rules
+from . import test_menu_order

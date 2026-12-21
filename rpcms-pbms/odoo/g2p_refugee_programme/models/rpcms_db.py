@@ -16,6 +16,7 @@ Connection strings come from the environment (docker-compose.pbms.yaml):
   RPCMS_BGTASK_DSN       postgresql://pbms_user:...@pbms-postgres:5432/pbms_bgtask
 """
 
+import ast
 import contextlib
 import json
 import os
@@ -244,12 +245,10 @@ _ENROLLED = ("exists (select 1 from g2p_rpcms_programme_enrolments e "
 
 def programme_households(code):
     return rows("RPCMS_REGISTRY_DSN",
-                "select h.internal_record_id, h.functional_record_id, h.household_size, "
-                "h.number_of_children, h.number_of_female_members, "
-                "h.number_of_male_members, h.number_of_elderly_members, "
-                "h.number_of_adult_members, "
-                "coalesce(h.geo_lowest_level_value_id, h.zone) as location_code, "
-                "h.registered_by_partner from g2p_register_refugee_households h "
+                # Every column: officers' rules may use any field of the household.
+                "select h.*, "
+                "coalesce(h.geo_lowest_level_value_id, h.zone) as location_code "
+                "from g2p_register_refugee_households h "
                 f"where {_ENROLLED} and h.record_status = 'ACTIVE' "
                 "order by h.functional_record_id", (code,))
 
@@ -321,14 +320,170 @@ def rule_text(field, operator, value):
     return f"{label} {dict(RULE_OPERATORS).get(operator, operator)} {value}"
 
 
-def explain(rule, household):
-    """Explain one rule for one household. PBMS decides; this says why."""
-    actual = household.get(rule["field"])
-    passed = actual is not None and _OPS[rule["operator"]](actual, int(rule["value"]))
-    return {"text": rule_text(rule["field"], rule["operator"], rule["value"]),
-            "actual": actual, "passed": bool(passed)}
+# Officers write PBMS's own eligibility rules (Odoo domains) since 18 Dec 2026.
+# The Household results tab explains them per household with the small
+# evaluator below. PBMS decides who is eligible; this only says why, so a field
+# it cannot read makes a rule UNKNOWN (None), never a guessed pass or fail.
+def _leaf_holds(leaf, row):
+    field, op, value = leaf
+    if field not in row or row[field] is None:
+        return None
+    actual = row[field]
+    op = op.lower()
+    try:
+        if op in ("=", "=="):
+            return actual == value
+        if op in ("!=", "<>"):
+            return actual != value
+        if op == ">":
+            return actual > value
+        if op == ">=":
+            return actual >= value
+        if op == "<":
+            return actual < value
+        if op == "<=":
+            return actual <= value
+        if op == "in":
+            return actual in (value or [])
+        if op == "not in":
+            return actual not in (value or [])
+        if op in ("like", "ilike", "not like", "not ilike"):
+            hit = (str(value).lower() in str(actual).lower() if op.endswith("ilike")
+                   else str(value) in str(actual))
+            return not hit if op.startswith("not") else hit
+    except TypeError:
+        return None
+    return None
+
+
+def _and(a, b):
+    if a is False or b is False:
+        return False
+    return None if a is None or b is None else True
+
+
+def _or(a, b):
+    if a is True or b is True:
+        return True
+    return None if a is None or b is None else False
+
+
+def domain_holds(domain, row):
+    """True / False / None (cannot tell) for an Odoo domain over one row.
+
+    Prefix notation as Odoo writes it: '&' and '|' take the next two terms,
+    '!' the next one, and terms side by side are ANDed.
+    """
+    terms = ast.literal_eval(domain) if isinstance(domain, str) else list(domain or [])
+    pos = 0
+
+    def term():
+        nonlocal pos
+        t = terms[pos]
+        pos += 1
+        if t == "&":
+            return _and(term(), term())
+        if t == "|":
+            return _or(term(), term())
+        if t == "!":
+            v = term()
+            return None if v is None else not v
+        if isinstance(t, (list, tuple)) and len(t) == 3:
+            return _leaf_holds(t, row)
+        return True  # (1, '=', 1) and the like: always true
+
+    result = True
+    while pos < len(terms):
+        result = _and(result, term())
+    return result
+
+
+def domain_fields(domain):
+    terms = ast.literal_eval(domain) if isinstance(domain, str) else list(domain or [])
+    return [t[0] for t in terms if isinstance(t, (list, tuple)) and len(t) == 3]
+
+
+def explain_rule(rule, row):
+    """{'text', 'actual', 'passed'} for one PBMS rule and one household."""
+    shown = [f for f in domain_fields(rule["domain"]) if f != "enrolled_in"]
+    return {"text": rule.get("description") or rule.get("mnemonic") or rule["domain"],
+            # Under the field's own label, as the rule names it.
+            "actual": ", ".join(f"{dict(RULE_FIELDS).get(f, f)} is {row.get(f)}"
+                                for f in dict.fromkeys(shown)),
+            "passed": domain_holds(rule["domain"], row)}
 
 
 def domain_for(field, operator, value):
     lit = repr(value) if isinstance(value, (int, float)) else repr(str(value))
     return f"[({field!r}, {operator!r}, {lit})]"
+
+
+# An eligibility rule as an officer states it (18 Dec 2026): one household
+# count, a comparison and a number, as main's rule builder had them. Read back
+# from PBMS's domain, so rules written before (or by the demo seed) show too.
+def parse_condition(domain):
+    """(field, operator, value) for a one-condition rule on a household count,
+    or None for anything else (rule 1, several conditions, not a domain)."""
+    try:
+        leaves = ast.literal_eval(domain or "")
+    except (ValueError, SyntaxError):
+        return None
+    if not isinstance(leaves, (list, tuple)) or len(leaves) != 1:
+        return None
+    leaf = leaves[0]
+    if not isinstance(leaf, (list, tuple)) or len(leaf) != 3:
+        return None
+    field, op, value = leaf
+    if field not in dict(RULE_FIELDS) or op not in dict(RULE_OPERATORS) \
+            or isinstance(value, bool) or not isinstance(value, (int, float)) \
+            or value != int(value):
+        return None
+    return field, op, int(value)
+
+
+# The query the registry adapter runs for ONE rule, shown beside it as play's
+# PBMS does. Our PBMS has no such view, so it is written here, in the shape
+# the adapter's SQLAlchemy produces (models/register_refugee_household.py in
+# the registry adapters): enrolled_in is an EXISTS on the enrolment rows.
+HOUSEHOLDS = '"g2p_register_refugee_households"'
+ENROLMENTS = '"g2p_rpcms_programme_enrolments"'
+_SQL_OPS = {"=": "=", "!=": "!=", ">": ">", ">=": ">=", "<": "<", "<=": "<=",
+            "in": "IN", "not in": "NOT IN", "like": "LIKE", "ilike": "ILIKE"}
+
+
+def _sql_literal(value):
+    if isinstance(value, bool):
+        return "TRUE" if value else "FALSE"
+    if isinstance(value, (int, float)):
+        return str(value)
+    if isinstance(value, (list, tuple)):
+        return "(" + ", ".join(_sql_literal(v) for v in value) + ")"
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def _sql_leaf(field, op, value):
+    if field == "enrolled_in":
+        codes = value if isinstance(value, (list, tuple)) else [value]
+        found = (f"EXISTS (SELECT 1 FROM {ENROLMENTS} WHERE "
+                 f"{ENROLMENTS}.internal_record_id = {HOUSEHOLDS}.internal_record_id AND "
+                 f"{ENROLMENTS}.status = 'ACTIVE' AND "
+                 f"{ENROLMENTS}.programme_code IN {_sql_literal(list(codes))})")
+        return ("NOT " + found) if op in ("!=", "not in") else found
+    column = f'{HOUSEHOLDS}."{field}"'
+    if (value is None or value is False) and op in ("=", "!="):
+        return f"{column} IS {'NOT ' if op == '!=' else ''}NULL"
+    return f"{column} {_SQL_OPS[op]} {_sql_literal(value)}"
+
+
+def rule_sql(domain):
+    """The SELECT for one rule's domain; None if it is not a plain AND of
+    conditions (the officer then sees no query rather than a wrong one)."""
+    try:
+        leaves = ast.literal_eval(domain or "[]")
+        clauses = [_sql_leaf(*leaf) for leaf in leaves if leaf != "&"]
+    except (ValueError, SyntaxError, TypeError, KeyError):
+        return None
+    sql = f"SELECT {HOUSEHOLDS}.internal_record_id FROM {HOUSEHOLDS}"
+    if clauses:
+        sql += " WHERE " + " AND ".join(f"({c})" for c in clauses)
+    return sql

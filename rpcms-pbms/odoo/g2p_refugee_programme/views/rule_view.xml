@@ -1,0 +1,152 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+  <!-- PBMS's rule forms, in words an officer uses (18 Dec 2026).
+
+       Eligibility: a household field, a comparison and a number, and whether
+       a household must match or is left out, as main's rule builder had
+       them. The rule's name, PBMS's domain and the SQL query beside it are
+       written from that. Rule 1 (the programme's own households) shows its
+       query and nothing to edit.
+
+       Entitlement: the amount and who receives it. PBMS's code, benefit code,
+       registry and multiplier are filled for the officer.
+
+       Only refugee programmes are changed: the PBMS fields stay on the form,
+       hidden by rpcms_is_refugee, so other registries see PBMS's form. -->
+  <record id="view_rpcms_eligibility_rule_form" model="ir.ui.view">
+    <field name="name">g2p.eligibility.rule.definition.rpcms.form</field>
+    <field name="model">g2p.eligibility.rule.definition</field>
+    <field name="inherit_id" ref="g2p_pbms.view_g2p_eligibility_rule_definition_form"/>
+    <field name="arch" type="xml">
+      <xpath expr="//field[@name='rule_number']" position="before">
+        <field name="rpcms_is_refugee" invisible="1"/>
+        <field name="rpcms_scope" invisible="1"/>
+        <field name="program_id" invisible="1"/>
+        <field name="pbms_domain" invisible="1"/>
+      </xpath>
+      <xpath expr="//field[@name='rule_number']" position="attributes">
+        <attribute name="readonly">rule_number == 1 or rpcms_scope</attribute>
+      </xpath>
+      <xpath expr="//field[@name='mnemonic']" position="attributes">
+        <attribute name="invisible">rpcms_is_refugee</attribute>
+      </xpath>
+      <xpath expr="//field[@name='description']" position="attributes">
+        <attribute name="readonly">rpcms_is_refugee</attribute>
+        <attribute name="help">Written from the condition below.</attribute>
+      </xpath>
+      <xpath expr="//field[@name='target_registry']" position="attributes">
+        <attribute name="readonly">rpcms_is_refugee</attribute>
+      </xpath>
+      <xpath expr="//field[@name='set_operator']" position="attributes">
+        <attribute name="invisible">rpcms_is_refugee</attribute>
+      </xpath>
+      <xpath expr="//field[@name='set_operator']" position="after">
+        <field name="rpcms_field" invisible="not rpcms_is_refugee or rpcms_scope"
+               required="rpcms_is_refugee and not rpcms_scope"/>
+        <field name="rpcms_operator" invisible="not rpcms_is_refugee or rpcms_scope"
+               required="rpcms_is_refugee and not rpcms_scope"/>
+        <field name="rpcms_value" invisible="not rpcms_is_refugee or rpcms_scope"/>
+        <field name="rpcms_effect" invisible="not rpcms_is_refugee or rpcms_scope"
+               required="rpcms_is_refugee and not rpcms_scope"/>
+      </xpath>
+      <xpath expr="//sheet/group" position="after">
+        <div class="alert alert-info" role="status" invisible="not rpcms_scope">
+          Rule 1 keeps this programme to the households assigned to it on the registry.
+          Every other rule narrows it. It cannot be changed.
+        </div>
+        <group invisible="not rpcms_is_refugee">
+          <field name="rpcms_sql_query" readonly="1" class="font-monospace text-muted"/>
+        </group>
+      </xpath>
+    </field>
+  </record>
+
+  <!-- The programme's Eligibility Rules tab: the rule by name and its effect.
+       PBMS's code, registry and set operator are a column away (optional). -->
+  <record id="view_rpcms_eligibility_rule_tree" model="ir.ui.view">
+    <field name="name">g2p.eligibility.rule.definition.rpcms.tree</field>
+    <field name="model">g2p.eligibility.rule.definition</field>
+    <field name="inherit_id" ref="g2p_pbms.view_g2p_eligibility_rule_definition_tree"/>
+    <field name="arch" type="xml">
+      <xpath expr="//field[@name='mnemonic']" position="attributes">
+        <attribute name="optional">hide</attribute>
+      </xpath>
+      <xpath expr="//field[@name='target_registry']" position="attributes">
+        <attribute name="optional">hide</attribute>
+      </xpath>
+      <xpath expr="//field[@name='set_operator']" position="attributes">
+        <attribute name="optional">hide</attribute>
+      </xpath>
+      <xpath expr="//field[@name='description']" position="after">
+        <field name="rpcms_effect"/>
+      </xpath>
+    </field>
+  </record>
+
+  <record id="view_rpcms_entitlement_rule_form" model="ir.ui.view">
+    <field name="name">g2p.entitlement.rule.definition.rpcms.form</field>
+    <field name="model">g2p.entitlement.rule.definition</field>
+    <field name="inherit_id" ref="g2p_pbms.view_g2p_entitlement_rule_definition_form"/>
+    <field name="arch" type="xml">
+      <xpath expr="//field[@name='mnemonic']" position="before">
+        <field name="rpcms_is_refugee" invisible="1"/>
+        <field name="program_id" invisible="1"/>
+        <field name="pbms_domain" invisible="1"/>
+      </xpath>
+      <xpath expr="//field[@name='mnemonic']" position="attributes">
+        <attribute name="invisible">rpcms_is_refugee</attribute>
+      </xpath>
+      <xpath expr="//field[@name='description']" position="attributes">
+        <attribute name="invisible">rpcms_is_refugee</attribute>
+      </xpath>
+      <xpath expr="//field[@name='target_registry']" position="attributes">
+        <attribute name="invisible">rpcms_is_refugee</attribute>
+      </xpath>
+      <xpath expr="//field[@name='benefit_code_id']" position="attributes">
+        <attribute name="invisible">rpcms_is_refugee</attribute>
+      </xpath>
+      <xpath expr="//field[@name='quantity']" position="attributes">
+        <attribute name="string">Amount</attribute>
+      </xpath>
+      <xpath expr="//field[@name='multiplier']" position="attributes">
+        <attribute name="invisible">rpcms_is_refugee</attribute>
+      </xpath>
+      <xpath expr="//field[@name='measurement_unit']" position="attributes">
+        <attribute name="invisible">rpcms_is_refugee</attribute>
+      </xpath>
+      <xpath expr="//field[@name='quantity']" position="after">
+        <field name="rpcms_recipient" invisible="not rpcms_is_refugee"
+               required="rpcms_is_refugee"/>
+      </xpath>
+    </field>
+  </record>
+
+  <record id="view_rpcms_entitlement_rule_tree" model="ir.ui.view">
+    <field name="name">g2p.entitlement.rule.definition.rpcms.tree</field>
+    <field name="model">g2p.entitlement.rule.definition</field>
+    <field name="inherit_id" ref="g2p_pbms.view_g2p_entitlement_rule_definition_tree"/>
+    <field name="arch" type="xml">
+      <xpath expr="//field[@name='mnemonic']" position="attributes">
+        <attribute name="optional">hide</attribute>
+      </xpath>
+      <xpath expr="//field[@name='benefit_code_id']" position="attributes">
+        <attribute name="optional">hide</attribute>
+      </xpath>
+      <xpath expr="//field[@name='target_registry']" position="attributes">
+        <attribute name="optional">hide</attribute>
+      </xpath>
+      <xpath expr="//field[@name='quantity']" position="attributes">
+        <attribute name="string">Amount</attribute>
+      </xpath>
+      <xpath expr="//field[@name='measurement_unit']" position="attributes">
+        <attribute name="optional">hide</attribute>
+      </xpath>
+      <xpath expr="//field[@name='multiplier']" position="attributes">
+        <attribute name="optional">hide</attribute>
+      </xpath>
+      <xpath expr="//field[@name='quantity']" position="after">
+        <field name="rpcms_recipient"/>
+      </xpath>
+    </field>
+  </record>
+</odoo>

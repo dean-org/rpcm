@@ -426,7 +426,11 @@ def wipe_pbms(programme_ids):
             break
         ids = odoo(model, "search", domain)
         if ids:
-            odoo(model, "unlink", ids)
+            # Rule 1 of a refugee programme is locked against officers (18 Dec
+            # 2026); a reset removes it as RPCMS itself does.
+            ctx = {"context": {"rpcms_internal": True}} \
+                if model == "g2p.eligibility.rule.definition" else {}
+            odoo(model, "unlink", ids, **ctx)
             removed += len(ids)
     if programme_ids:
         odoo("g2p.program.definition", "unlink", programme_ids)

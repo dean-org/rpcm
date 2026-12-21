@@ -1,8 +1,8 @@
 # ruff: noqa: B018
 {
     "name": "RPCMS Refugee Programmes",
-    "version": "17.0.1.0.4",
-    "summary": "Refugee programmes on PBMS: targeting, rule builder, partner gate, cycles, results",
+    "version": "17.0.1.0.6",
+    "summary": "Refugee programmes on PBMS: targeting, rule guards, partner gate, cycles, results",
     "description": """
 Refugee programmes for RPCMS (Uganda OPM), on the refugee_household register.
 
@@ -12,12 +12,14 @@ Refugee programmes for RPCMS (Uganda OPM), on the refugee_household register.
 * Programme: dates, benefit type, the AMP record that funds it and the share of
   it allocated to this programme, and target locations; the amount per household is the entitlement rule, and the
   programme shows what is assigned and what is left of the budget
-* Eligibility rule builder (field / comparison / value, enable / disable),
-  compiled into PBMS eligibility rules, always scoped to the programme
+* Eligibility and entitlement rules are PBMS's own tabs (since 18 Dec 2026);
+  rule 1, the households assigned to the programme, is locked and every other
+  rule narrows it; one entitlement rule per programme
 * Partner link gate: only partners the RPCMS registry has VALIDATED, that are
   compliant and hold a current permit, can be put on a programme (a signed MoU
   is no longer required - see MOU_REQUIRED in models/rpcms_db.py)
-* Disbursement cycles: Draft -> Active -> Closed
+* Disbursement cycles: a cycle end; Awaiting approval -> Open for distribution
+  (once PBMS's Approvals approve its list; it never pays) -> Closed
 * Per-household eligibility results with the reason for each rule, and the
   entitlements PBMS computed per cycle
 * Who receives it: the whole household (one amount, the head collects) or a
@@ -34,7 +36,9 @@ programmes are never meant to be approved for disbursement.
 """,
     "category": "G2P",
     "license": "LGPL-3",
-    "depends": ["g2p_pbms", "g2p_registry_type_addon", "g2p_beneficiary_authentication"],
+    # muk_web_theme: the look of OpenG2P's play PBMS (apps bar, colours), 18 Dec 2026.
+    "depends": ["g2p_pbms", "g2p_registry_type_addon", "g2p_beneficiary_authentication",
+                "muk_web_theme"],
     "external_dependencies": {"python": ["psycopg2"]},
     "data": [
         "security/ir.model.access.csv",
@@ -44,11 +48,13 @@ programmes are never meant to be approved for disbursement.
         "report/distribution_receipt.xml",
         "wizards/link_partner_wizard_view.xml",
         "wizards/settings_wizard_view.xml",
+        "wizards/disbursement_cycle_wizard_view.xml",
         "views/amp_record_view.xml",
         "views/location_view.xml",
         "views/result_view.xml",
         "views/distribution_view.xml",
         "views/program_view.xml",
+        "views/rule_view.xml",
         "views/disbursement_cycle_view.xml",
         "views/menu.xml",
         "data/cron.xml",
