@@ -118,6 +118,7 @@ See **[docs/DEMO_GUIDE.md](docs/DEMO_GUIDE.md)** for the full flow and a demo sc
 ```bash
 ./run.sh            # platform, Master Data, registry, real PBMS + RPCMS addon, mocks
 ./run.sh demo-seed  # demo dataset (idempotent, never overwrites existing records)
+./run.sh superset   # local reporting dashboard (optional)
 ```
 
 | URL | What |
@@ -130,6 +131,35 @@ See **[docs/DEMO_GUIDE.md](docs/DEMO_GUIDE.md)** for the full flow and a demo sc
 
 `./run.sh stop` stops everything. `./run.sh status` lists the URLs. All targets and
 ports are in [docs/DEMO_GUIDE.md](docs/DEMO_GUIDE.md).
+
+## Superset reporting demo
+
+Run `./run.sh superset` after starting Registry and PBMS. The first run pulls
+Apache Superset and creates its local metadata database. Sign in as `admin`
+using `RPCMS_SUPERSET_ADMIN_PASSWORD` in the credentials file printed by the
+setup command. Open the [RPCMS National Dashboard](http://localhost:8088/superset/dashboard/rpcms-national-dashboard/).
+
+- **Registry overview** shows active households, active partners with compliant
+  and validated registrations, households with a survey date, and pending change requests from the demo ODK PMT connector.
+- **ODK and PMT** shows approved survey dates and the latest `PMT_POC_V1` score
+  by settlement. Score coverage is the share of active registered households
+  with a computed score.
+- **Settlement charts** show active households, survey counts and PMT score counts.
+  Run `./run.sh superset` to refresh settlement names after Master Data changes.
+- **PBMS** shows entitlements by programme and status, and the funding amounts
+  tracked in PBMS AMP records. Entitlement amounts represent assigned benefits
+  according to their status.
+
+For a demo, submit a survey for an existing test household, approve the change
+request, and refresh the dashboard after score computation. The dashboard
+queries aggregate PostgreSQL views through a read-only account. It uses all
+current local records. Cash-for-food target coverage, duplicate aid avoided,
+longitudinal outcome comparisons, and live AMP and NIMES submissions from the
+mockup and fit-gap are outside this first version.
+
+Superset binds to localhost. Its dashboard and account settings persist across
+`./run.sh stop` and `./run.sh superset`. The local instance uses SQLite for
+Superset metadata and separate PostgreSQL databases for reporting.
 
 ## Deploy
 

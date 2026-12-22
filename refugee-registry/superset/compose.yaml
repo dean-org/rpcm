@@ -1,0 +1,23 @@
+name: rpcms-reporting
+services:
+  superset:
+    image: rpcms-superset:6.1.0
+    build: .
+    env_file: "${RPCMS_REPORTING_ENV}"
+    environment:
+      SUPERSET_CONFIG_PATH: /opt/rpcms/superset_config.py
+    ports:
+      - "127.0.0.1:8088:8088"
+    volumes:
+      - metadata:/app/superset_home
+      - ./:/opt/rpcms:ro
+    networks:
+      - platform
+
+networks:
+  platform:
+    external: true
+    name: "${RPCMS_REPORTING_NETWORK}"
+
+volumes:
+  metadata:
