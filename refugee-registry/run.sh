@@ -392,6 +392,8 @@ assignment() {
 }
 
 UI_BUILD="$HERE/.ui-build"
+NOTIFICATION_TGZ_GONE="https://github.com/OpenG2P/notifications/raw/refs/heads/develop/client/openg2p-notification-0.1.0.tgz"
+NOTIFICATION_TGZ_PINNED="https://github.com/OpenG2P/notifications/raw/01c678abac3d4d8ede40e00645f1ba73246f741b/client/openg2p-notification-0.1.0.tgz"
 
 staff_ui() {
   # The staff portal UI with the RPCMS import screens.
@@ -402,8 +404,9 @@ staff_ui() {
   # files are laid on top, so the platform checkout is never written to. Only
   # ONE upstream file is replaced (the register intake menu) - see ui/README.md.
   #
-  # package.json and package-lock.json are untouched by the overlay, so Docker
-  # reuses the cached `npm ci` layer and only the Next build runs again.
+  # package.json and package-lock.json are not overlaid - only one URL in them
+  # is repinned (below), the same on every build - so Docker reuses the cached
+  # `npm ci` layer and only the Next build runs again.
   [ -d "$PLATFORM_DIR/ui/staff-ui" ] || {
     echo "no platform UI at $PLATFORM_DIR/ui/staff-ui" >&2; return 2; }
 
@@ -412,6 +415,16 @@ staff_ui() {
   tar -C "$PLATFORM_DIR/ui/staff-ui" --exclude=node_modules --exclude=.next \
     -cf - . | tar -C "$UI_BUILD" -xf -
   tar -C "$HERE/ui" --exclude=README.md -cf - . | tar -C "$UI_BUILD" -xf -
+
+  # The platform pins @openg2p/notification to a file on the notifications
+  # repo's develop BRANCH, which upstream deleted on 17 Nov 2026 (a97bb2f, the
+  # client is now a release asset) - so `npm ci` failed with a 404 (22 Dec
+  # 2026). Point the COPY at the last commit that had it, 01c678ab: the same
+  # bytes, so the lockfile's sha512 still matches and nothing else changes.
+  # The 1.0.0 release asset is a newer, different package. Only the build
+  # context is edited; the platform checkout is not.
+  sed -i "s#$NOTIFICATION_TGZ_GONE#$NOTIFICATION_TGZ_PINNED#g" \
+    "$UI_BUILD/package.json" "$UI_BUILD/package-lock.json"
 
   echo "==> building refugee-registry-staff-ui:local (the Next build takes a few minutes)"
   docker compose -f "$HERE/docker-compose.yaml" --profile ui build staff-ui

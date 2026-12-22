@@ -88,6 +88,17 @@ platform's own `ImportModal`; the RPCMS entries simply sit above it.
 `ImportModal`, but that is the admin screen for managing those configuration
 rows, not a way in to importing. It is deliberately untouched.)
 
+## One dependency is repinned at build time
+
+The platform pins `@openg2p/notification` to
+`github.com/OpenG2P/notifications/raw/refs/heads/develop/client/openg2p-notification-0.1.0.tgz`.
+Upstream deleted that file on 17 Nov 2026, when the client became a release
+asset, so `npm ci` failed with a 404. `../run.sh ui` rewrites that one URL in
+the build context's `package.json` and `package-lock.json` to the same file at
+commit `01c678ab`. The bytes are identical and the lockfile's sha512 still
+matches. Upstream's `1.0.0` release is a newer, different package. When the
+platform moves its own pin, the `sed` matches nothing and can be removed.
+
 ## Labels
 
 Every string goes through `t.has(key) ? t(key) : 'English'`. The staff UI reads
