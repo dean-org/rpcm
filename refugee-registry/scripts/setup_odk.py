@@ -25,7 +25,20 @@ TOKEN_URL = "http://127.0.0.1:18080/realms/staff/protocol/openid-connect/token"
 FORM = "rpcms_pmt_poc"
 PROJECT = "RPCM PMT Demo"
 SENDER = "rpcms-odk-pmt-test"
+DEMO_POLL_SECONDS = 10
+# Connector 1.0.0 hardcodes its Beat tick at 60 seconds. Override the
+# schedule of the existing native task while keeping the connector's worker.
+WORKER_BOOTSTRAP = """
+from openg2p_connector_service.worker import celery_app
+
+celery_app.conf.beat_schedule["poll-all-connectors"]["schedule"] = 5
+celery_app.worker_main([
+    "worker", "--beat", "--loglevel=info", "--concurrency=1",
+    "--schedule=/tmp/rpcms-native-connector-beat",
+])
+"""
 IMAGE = "openg2p/registry-connector-api:1.0.0"
+BROKER = "rpcms-native-connector-redis"
 CONTAINERS = ("rpcms-native-connector-api", "rpcms-native-connector-worker")
 CENTRAL_COMPOSE = ("docker", "compose", "--project-directory", str(CENTRAL), "-p", "rpcms-odk-central")
 
@@ -254,16 +267,29 @@ def registry_setup(container):
              "-v", f"template_document_id={document_id}")
 
 
-def connector_env(postgres_container, redis_container):
+def start_broker():
+    # The connector uses host networking for Central's localhost certificate.
+    # A dedicated loopback port survives platform Docker address changes.
+    existing = inspect(BROKER)
+    if not existing:
+        command("docker", "run", "-d", "--name", BROKER, "--restart", "unless-stopped",
+                "-p", "127.0.0.1:16379:6379", "-v", f"{BROKER}:/data",
+                "redis:7-alpine", "redis-server", "--appendonly", "yes", capture=True)
+    elif not existing["State"]["Running"]:
+        command("docker", "start", BROKER, capture=True)
+    for _ in range(20):
+        if subprocess.run(["docker", "exec", BROKER, "redis-cli", "ping"],
+                          capture_output=True, text=True).stdout.strip() == "PONG":
+            return
+        time.sleep(1)
+    raise RuntimeError(f"Connector Redis failed to start. Check docker logs {BROKER}")
+
+
+def connector_env(postgres_container):
     path = CONNECTOR / "deploy.env"
     config = env_file(path) if path.exists() else {}
     config.setdefault("CONNECTOR_DB_PASSWORD", secrets.token_hex(24))
-    redis = inspect(redis_container)
-    networks = redis["NetworkSettings"]["Networks"] if redis else {}
-    broker_ip = next((network["IPAddress"] for network in networks.values() if network["IPAddress"]), None)
-    if not broker_ip:
-        raise RuntimeError(f"Redis container {redis_container} needs to be running")
-    broker = f"redis://{broker_ip}:6379/8"
+    broker = "redis://127.0.0.1:16379/8"
     config.update(CONNECTOR_APP_HOST="127.0.0.1", CONNECTOR_APP_PORT="8050",
                   CONNECTOR_DB_DRIVER="postgresql+asyncpg", CONNECTOR_DB_HOSTNAME="127.0.0.1",
                   CONNECTOR_DB_PORT="15432", CONNECTOR_DB_USERNAME="rpcms_connector",
@@ -289,8 +315,9 @@ def connector_start(name, config, *role):
         old_env = dict(item.split("=", 1) for item in existing["Config"]["Env"])
         cert_matches = any(mount["Source"] == ca and mount["Destination"] == "/run/central-ca.pem"
                            for mount in existing["Mounts"])
-        if existing["Config"]["Image"] == IMAGE and cert_matches and all(
-                old_env.get(key) == value for key, value in config.items()):
+        if (existing["Config"]["Image"] == IMAGE and
+                existing["Config"]["Cmd"] == list(role) and cert_matches and all(
+                    old_env.get(key) == value for key, value in config.items())):
             if not existing["State"]["Running"]:
                 command("docker", "start", name, capture=True)
             return
@@ -300,7 +327,26 @@ def connector_start(name, config, *role):
             "-v", f"{ca}:/run/central-ca.pem:ro", IMAGE, *role, capture=True)
 
 
-def start(postgres_container, redis_container):
+def verify_poll(connector):
+    if not connector["enabled"] or connector["paused"]:
+        raise RuntimeError("PMT connector is disabled or paused. Check GET /connectors.")
+    interval = json.loads(connector["source_config_json"]).get("poll_interval_seconds")
+    if interval != DEMO_POLL_SECONDS:
+        print("  Custom polling interval. Check GET /connectors for the next poll.")
+        return
+    for _ in range(25):
+        current = request(f"{CONNECTOR_URL}/connectors/{connector['connector_id']}", timeout=5)
+        if current["last_poll_at"] != connector["last_poll_at"]:
+            if current["last_poll_status"] == "SUCCESS":
+                print(f"  ODK poll succeeded. Submissions fetched: {current['last_poll_fetched']}")
+                return
+            if current["last_poll_error"]:
+                raise RuntimeError("ODK poll failed. Check last_poll_error in GET /connectors.")
+        time.sleep(2)
+    raise RuntimeError(f"No successful ODK poll within 50 seconds. Check docker logs {CONTAINERS[1]}")
+
+
+def start(postgres_container):
     CONNECTOR.mkdir(parents=True, exist_ok=True)
     print("==> starting ODK Central", flush=True)
     tls = central_start()
@@ -308,24 +354,32 @@ def start(postgres_container, redis_container):
     print("==> preparing Registry PMT ingestion and starting the official connector", flush=True)
     sender_setup()
     registry_setup(postgres_container)
-    config = connector_env(postgres_container, redis_container)
+    start_broker()
+    config = connector_env(postgres_container)
     connector_start(CONTAINERS[0], config, "api")
     wait_for(CONNECTOR_URL + "/health/ready")
     connectors = request(CONNECTOR_URL + "/connectors")
-    if not any(item["data_model_mnemonic"] == "ODK_PMT_UPDATE" and
-               json.loads(item.get("source_config_json") or "{}").get("project_id") == project_id and
-               json.loads(item.get("source_config_json") or "{}").get("form_id") == FORM for item in connectors):
+    for item in connectors:
+        source = json.loads(item.get("source_config_json") or "{}")
+        if (item["data_model_mnemonic"] == "ODK_PMT_UPDATE" and
+                source.get("project_id") == project_id and source.get("form_id") == FORM):
+            if item.get("g2p_sender_id") == SENDER and source.get("poll_interval_seconds") == 60:
+                source["poll_interval_seconds"] = DEMO_POLL_SECONDS
+                item = request(f"{CONNECTOR_URL}/connectors/{item['connector_id']}", "PATCH",
+                               payload={"source_config_json": json.dumps(source)})
+            break
+    else:
         credentials = central_viewer(project_id, tls)
-        request(CONNECTOR_URL + "/connectors", "POST", payload={
+        item = request(CONNECTOR_URL + "/connectors", "POST", payload={
             "name": "RPCM PMT Survey", "platform": "odk", "transport_type": "odk_central",
             "auth_type": "odk_session", "data_model_mnemonic": "ODK_PMT_UPDATE",
             "g2p_sender_id": SENDER, "g2p_register_mnemonic": "RefugeeHousehold",
             "source_config_json": json.dumps({"base_url": ODK_URL, "project_id": project_id,
-                                              "form_id": FORM, "poll_interval_seconds": 60}),
+                                              "form_id": FORM, "poll_interval_seconds": DEMO_POLL_SECONDS}),
             "auth_secret_json": json.dumps(credentials),
         })
-    connector_start(CONTAINERS[1], config, "worker-beat", "--concurrency=1",
-                    "--schedule=/tmp/rpcms-native-connector-beat")
+    connector_start(CONTAINERS[1], config, "python", "-c", WORKER_BOOTSTRAP)
+    verify_poll(item)
     print(f"  PMT survey     {ODK_URL}/projects/{project_id}/forms/{FORM}/submissions")
     print(f"  ODK login      {STATE / 'rpcms-odk-central-admin.txt'}")
     print(f"  Connector API  {CONNECTOR_URL}/docs")
@@ -402,7 +456,7 @@ def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("start", "stop", "submissions"))
     parser.add_argument("--postgres", default="func-gate-rp-postgres-1")
-    parser.add_argument("--redis", default="func-gate-rp-redis-1")
+    parser.add_argument("--redis", help=argparse.SUPPRESS)  # Compatible with older run.sh versions.
     # reset-demo's own flags, passed through by run.sh (scripts/reset_demo.py
     # ALIASES): --yes clears, --orphans leaves ODK alone.
     parser.add_argument("--yes", "-y", "--force", action="store_true")
@@ -411,7 +465,7 @@ def parse_args(argv=None):
 
 
 def stop():
-    for name in reversed(CONTAINERS):
+    for name in reversed((BROKER, *CONTAINERS)):
         container = inspect(name)
         if container and container["State"]["Running"]:
             command("docker", "stop", name, capture=True)
@@ -424,7 +478,7 @@ if __name__ == "__main__":
     args = parse_args()
     try:
         if args.action == "start":
-            start(args.postgres, args.redis)
+            start(args.postgres)
         elif args.action == "stop":
             stop()
         elif not args.orphans:

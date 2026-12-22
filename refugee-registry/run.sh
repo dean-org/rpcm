@@ -5,6 +5,7 @@
 #   ./run.sh stop             stop everything (data kept)
 #   ./run.sh status           what is running, and the URLs
 #   ./run.sh pbms             start only the real PBMS stack
+#   ./run.sh superset         set up and start the local reporting dashboard
 #   ./run.sh odk              start or repair ODK and its connector for the running Registry
 #   ./run.sh seed             re-apply the register metadata (forms, sections)
 #   ./run.sh seed-master-data re-apply locations + code lists (idempotent)
@@ -45,10 +46,6 @@ MD="$HERE/refugee-extension/src/openg2p_registry_refugee_extension/meta_data/reg
 psql_() { docker exec "$PG" psql -U postgres "$@"; }
 
 platform_up() {
-  if docker ps --format '{{.Names}}' | grep -q "^${PG}$"; then
-    echo "==> platform stack already running"
-    return
-  fi
   [ -f "$GATE" ] || {
     echo "No platform stack at $PLATFORM_DIR" >&2
     echo "Run ./setup.sh in the project root first (or set PLATFORM_DIR)." >&2
@@ -68,7 +65,7 @@ platform_up() {
       sleep 2
     done
     echo "    postgres did not come up: docker logs $PG" >&2
-    return
+    return 1
   fi
 
   echo "==> creating the OpenG2P platform stack (a few minutes, first run only)"
@@ -399,6 +396,8 @@ assignment() {
 }
 
 UI_BUILD="$HERE/.ui-build"
+NOTIFICATION_TGZ_GONE="https://github.com/OpenG2P/notifications/raw/refs/heads/develop/client/openg2p-notification-0.1.0.tgz"
+NOTIFICATION_TGZ_PINNED="https://github.com/OpenG2P/notifications/raw/01c678abac3d4d8ede40e00645f1ba73246f741b/client/openg2p-notification-0.1.0.tgz"
 
 staff_ui() {
   # The staff portal UI with the RPCMS import screens.
@@ -406,11 +405,12 @@ staff_ui() {
   # The platform's UI is built from source in this stack, so the screens can be
   # real screens rather than a page bolted on beside it. refugee-registry/ui is
   # an OVERLAY: the platform UI is copied into a scratch build context and our
-  # files are laid on top, so the platform checkout is never written to. Only
-  # ONE upstream file is replaced (the register intake menu) - see ui/README.md.
+  # files are laid on top, so the platform checkout is never written to. Five
+  # upstream files are replaced - see ui/README.md.
   #
-  # package.json and package-lock.json are untouched by the overlay, so Docker
-  # reuses the cached `npm ci` layer and only the Next build runs again.
+  # package.json and package-lock.json are not overlaid - only one URL in them
+  # is repinned (below), the same on every build - so Docker reuses the cached
+  # `npm ci` layer and only the Next build runs again.
   [ -d "$PLATFORM_DIR/ui/staff-ui" ] || {
     echo "no platform UI at $PLATFORM_DIR/ui/staff-ui" >&2; return 2; }
 
@@ -419,6 +419,16 @@ staff_ui() {
   tar -C "$PLATFORM_DIR/ui/staff-ui" --exclude=node_modules --exclude=.next \
     -cf - . | tar -C "$UI_BUILD" -xf -
   tar -C "$HERE/ui" --exclude=README.md -cf - . | tar -C "$UI_BUILD" -xf -
+
+  # The platform pins @openg2p/notification to a file on the notifications
+  # repo's develop BRANCH, which upstream deleted on 17 Nov 2026 (a97bb2f, the
+  # client is now a release asset) - so `npm ci` failed with a 404 (22 Dec
+  # 2026). Point the COPY at the last commit that had it, 01c678ab: the same
+  # bytes, so the lockfile's sha512 still matches and nothing else changes.
+  # The 1.0.0 release asset is a newer, different package. Only the build
+  # context is edited; the platform checkout is not.
+  sed -i "s#$NOTIFICATION_TGZ_GONE#$NOTIFICATION_TGZ_PINNED#g" \
+    "$UI_BUILD/package.json" "$UI_BUILD/package-lock.json"
 
   echo "==> building refugee-registry-staff-ui:local (the Next build takes a few minutes)"
   docker compose -f "$HERE/docker-compose.yaml" --profile ui build staff-ui
@@ -625,6 +635,10 @@ odk() {
   python3 "$HERE/scripts/setup_odk.py" "$1" --postgres "$PG" --redis "$PLATFORM_PROJECT-redis-1"
 }
 
+superset() {
+  python3 "$HERE/scripts/setup_superset.py" "$1" --postgres "$PG"
+}
+
 run_tests() {
   # Run the suite INSIDE the registry image. The extension depends on
   # openg2p-fastapi-common 1.2.1 and openg2p-registry-core, neither of which is
@@ -651,7 +665,7 @@ run_tests() {
 
 status() {
   echo
-  docker ps --format '{{.Names}}\t{{.Status}}' | grep -E 'refugee-|func-gate|rpcms-odk|rpcms-native-connector' | sort | sed 's/^/  /' || true
+  docker ps --format '{{.Names}}\t{{.Status}}' | grep -E 'refugee-|func-gate|rpcms-odk|rpcms-native-connector|rpcms-reporting' | sort | sed 's/^/  /' || true
   # WHICH UI is on :3000 is the difference between having the RPCMS import
   # screens and not having them. Say it plainly: when the platform's own UI
   # holds the port, "Import from file" offers nothing and it looks like the
@@ -674,6 +688,7 @@ status() {
   PBMS staff API http://localhost:18070/docs
   ODK Central    https://localhost:18443
   ODK Connector http://localhost:8050/docs
+  Superset      http://localhost:8088     start with ./run.sh superset
   MOCK ProGres   http://localhost:18101/docs
   MOCK URSB      http://localhost:18102/docs
   MOCK NGO Bur.  http://localhost:18103/docs
@@ -694,7 +709,8 @@ MSG
 
 case "${1:-start}" in
   start)  start ;;
-  stop)   odk stop
+  stop)   superset stop
+          odk stop
           docker compose -f "$ESIGNET_COMPOSE" stop 2>/dev/null || true
           docker compose -f "$HERE/docker-compose.yaml" --profile ui stop
           docker compose -f "$PBMS_COMPOSE" stop
@@ -702,6 +718,7 @@ case "${1:-start}" in
           echo "stopped (data kept)" ;;
   pbms)   pbms_up; pbms_addon ;;
   odk)    odk start ;;
+  superset) superset start ;;
   seed)   seed; seed_admin_user
           # The staff API caches register metadata (tabs, sections) in-process:
           # without a restart a changed form keeps serving the old one.
@@ -723,5 +740,5 @@ case "${1:-start}" in
   esignet-stop) docker compose -f "$ESIGNET_COMPOSE" stop; echo "eSignet stopped (data kept)" ;;
   esignet-check) shift; esignet_check "$@" ;;
   scanner) scanner ;;
-  *) echo "usage: $0 [start|stop|status|pbms|odk|seed|seed-master-data|demo-seed|reset-demo [--yes]|test|ui|import ...|assign ...|esignet|scanner|esignet-stop|esignet-check [ID [who-is-at-the-scanner]]]" >&2; exit 1 ;;
+  *) echo "usage: $0 [start|stop|status|pbms|odk|superset|seed|seed-master-data|demo-seed|reset-demo [--yes]|test|ui|import ...|assign ...|esignet|scanner|esignet-stop|esignet-check [ID [who-is-at-the-scanner]]]" >&2; exit 1 ;;
 esac

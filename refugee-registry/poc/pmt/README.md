@@ -21,11 +21,13 @@ run `./run.sh demo-seed` once or register a fictional household before testing.
 
 To repeat the demo on the same household, change at least one of the four contributing answers so Registry queues a fresh score on approval.
 
-Central keeps submissions in its own PostgreSQL database. The official connector uses a Central project viewer and reads the OData submissions feed. The scheduled poll can take up to two minutes to pick up a new submission. The local Connector API is available at [localhost:8050/docs](http://localhost:8050/docs). Use **GET /connectors** to see the latest poll result or **GET /runs** to see the submission and Registry correlation ID.
+Central keeps submissions in its own PostgreSQL database. The official connector uses a Central project viewer and reads the OData submissions feed. For the local demo, Celery Beat checks for due connectors every 5 seconds and the PMT connector polls Central about every 10–15 seconds under normal conditions. The local Connector API is available at [localhost:8050/docs](http://localhost:8050/docs). Use **GET /connectors** to see the latest poll result or **GET /runs** to see the submission and Registry correlation ID.
 
 The local setup keeps credentials under `~/.local/share` (or
-`$XDG_DATA_HOME`). It refreshes the connector's Redis address when the
-platform network changes. PostgreSQL keeps the connector's configuration and
+`$XDG_DATA_HOME`). The connector uses dedicated Redis on loopback port 16379.
+After a Docker restart, run `./run.sh odk` with Registry running. Setup checks
+for a successful scheduled poll at the default demo interval. Zero fetched
+means the poll succeeded and there were no new submissions. PostgreSQL keeps the connector's configuration and
 poll position across restarts. The [XLSForm](rpcms-pmt-survey.xlsx) defines the
 survey questions.
 
