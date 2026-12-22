@@ -10,7 +10,7 @@ import subprocess
 import sys
 import time
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
 
@@ -219,13 +219,21 @@ print(key.public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo).decode()
             payload={"notes": "Local RPCM PMT demo setup"})
 
 
+# The PMT mapping template, counted only while its uploaded file is still
+# there. A setting that points at a removed document (reset-demo did that until
+# 21 Dec 2026) is treated as missing, so the template is uploaded again and the
+# seed points the setting at the new file.
+TEMPLATE_QUERY = """
+    SELECT t.template_document_id FROM incoming_templates t
+    JOIN data_models m USING (data_model_id)
+    JOIN g2p_register_definitions r USING (register_id)
+    JOIN g2p_registry_documents d ON d.document_id = t.template_document_id
+    WHERE m.data_model_mnemonic = 'ODK_PMT_UPDATE' AND r.register_mnemonic = 'RefugeeHousehold';
+"""
+
+
 def registry_setup(container):
-    existing_template = postgres(container, "refugee_registry", """
-        SELECT t.template_document_id FROM incoming_templates t
-        JOIN data_models m USING (data_model_id)
-        JOIN g2p_register_definitions r USING (register_id)
-        WHERE m.data_model_mnemonic = 'ODK_PMT_UPDATE' AND r.register_mnemonic = 'RefugeeHousehold';
-    """)
+    existing_template = postgres(container, "refugee_registry", TEMPLATE_QUERY)
     document_id = ""
     if not existing_template:
         token = staff_token("registry-staff-portal",
@@ -323,6 +331,85 @@ def start(postgres_container, redis_container):
     print(f"  Connector API  {CONNECTOR_URL}/docs")
 
 
+def submission_path(project_id, form_id, instance_id):
+    return (f"/projects/{project_id}/forms/{quote(form_id, safe='')}"
+            f"/submissions/{quote(instance_id, safe='')}")
+
+
+def clear_submissions(api, go):
+    """[(project, form, count)] of the submissions still in Central, in every
+    project and form; with `go`, each is moved to Central's trash.
+
+    The trash is what Central's own Delete uses: a submission stays restorable
+    there until Central purges it. The connector keeps its checkpoint, so an
+    old survey is never sent to the registry again. `api(path, method)` calls
+    Central's /v1 API.
+    """
+    found = []
+    for project in api("/projects"):
+        for form in api(f"/projects/{project['id']}/forms"):
+            form_id = form["xmlFormId"]
+            submissions = api(f"/projects/{project['id']}/forms/{quote(form_id, safe='')}"
+                              f"/submissions")
+            if not submissions:
+                continue
+            if go:
+                for submission in submissions:
+                    api(submission_path(project["id"], form_id, submission["instanceId"]),
+                        "DELETE")
+            found.append((project["name"], form_id, len(submissions)))
+    return found
+
+
+def submissions(go):
+    """reset-demo's ODK step: list, or with `go` clear, Central's submissions.
+
+    Runs on the host, because reset_demo.py runs in a registry container that
+    cannot reach Central. Leaves Central alone if it is not running.
+    """
+    print("\nODK Central (survey submissions)")
+    nginx = inspect("rpcms-odk-central-nginx-1")
+    ca = CONNECTOR / "central-ca.pem"
+    admin = STATE / "rpcms-odk-central-admin.txt"
+    if not (nginx and nginx["State"]["Running"] and ca.exists() and admin.exists()):
+        print("  ODK Central is not running here: its submissions were left alone.")
+        return
+    tls = ssl.create_default_context(cafile=str(ca))
+    config = env_file(admin)
+    token = request(ODK_URL + "/v1/sessions", "POST", tls=tls,
+                    payload={"email": config["EMAIL"], "password": config["PASSWORD"]})["token"]
+    try:
+        found = clear_submissions(
+            lambda path, method="GET": request(ODK_URL + "/v1" + path, method,
+                                               token=token, tls=tls), go)
+    finally:
+        request(ODK_URL + "/v1/sessions/current", "DELETE", token=token, tls=tls)
+    if not found:
+        print("  nothing to remove")
+        return
+    for project, form, count in found:
+        print(f"  {count:>6}  {project} / {form}")
+    total = sum(count for *_, count in found)
+    if go:
+        print(f"  {total} submission(s) moved to Central's trash (restorable there until "
+              "Central purges it). The connector will not send them again.")
+    else:
+        print(f"  {total} submission(s) would be moved to Central's trash by "
+              "./run.sh reset-demo --yes")
+
+
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("start", "stop", "submissions"))
+    parser.add_argument("--postgres", default="func-gate-rp-postgres-1")
+    parser.add_argument("--redis", default="func-gate-rp-redis-1")
+    # reset-demo's own flags, passed through by run.sh (scripts/reset_demo.py
+    # ALIASES): --yes clears, --orphans leaves ODK alone.
+    parser.add_argument("--yes", "-y", "--force", action="store_true")
+    parser.add_argument("--orphans", "--orphan", "--orphaned", action="store_true")
+    return parser.parse_args(argv)
+
+
 def stop():
     for name in reversed(CONTAINERS):
         container = inspect(name)
@@ -334,13 +421,14 @@ def stop():
 
 if __name__ == "__main__":
     os.umask(0o077)
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("start", "stop"))
-    parser.add_argument("--postgres", default="func-gate-rp-postgres-1")
-    parser.add_argument("--redis", default="func-gate-rp-redis-1")
-    args = parser.parse_args()
+    args = parse_args()
     try:
-        start(args.postgres, args.redis) if args.action == "start" else stop()
+        if args.action == "start":
+            start(args.postgres, args.redis)
+        elif args.action == "stop":
+            stop()
+        elif not args.orphans:
+            submissions(args.yes)
     except (RuntimeError, URLError, subprocess.CalledProcessError, TimeoutError, KeyError) as error:
         # CalledProcessError may include environment arguments. Report its command only.
         message = f"{error.cmd[0]} failed with exit code {error.returncode}" if isinstance(

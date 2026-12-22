@@ -10,7 +10,7 @@
 #   ./run.sh seed-master-data re-apply locations + code lists (idempotent)
 #   ./run.sh demo-seed        load the demo dataset (idempotent, non-destructive)
 #   ./run.sh reset-demo       show what a reset would remove (changes nothing)
-#   ./run.sh reset-demo --yes remove the demo data and start over
+#   ./run.sh reset-demo --yes remove the demo data (and ODK's submissions) and start over
 #   ./run.sh reset-demo --orphans [--yes]   clear only stale approval tasks
 #   ./run.sh test             run the test suite inside the registry image
 #   ./run.sh import ...       bulk household import from a CSV
@@ -345,6 +345,10 @@ reset_demo() {
   # the forms, the approval policies, Master Data and the logins.
   # Without --yes it only reports what it would remove.
   in_registry /s/reset_demo.py "$@"
+  # Then ODK Central's survey submissions (moved to Central's trash). Here on
+  # the host: the container above cannot reach Central. reset_demo.py has
+  # already refused any unknown flag; --orphans leaves ODK alone.
+  python3 "$HERE/scripts/setup_odk.py" submissions "$@"
 }
 
 in_registry() {

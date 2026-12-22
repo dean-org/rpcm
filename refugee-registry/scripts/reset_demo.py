@@ -24,6 +24,9 @@ REMOVED
              reference counter put back to where a fresh system starts).
              Programmes on other registers are left alone
   bg-task    the rows PBMS's worker wrote for those lists
+  ODK        every survey submission in ODK Central, moved to Central's trash
+             (run.sh runs that step on the host: `setup_odk.py submissions`,
+             since this container cannot reach Central)
 
 A full reset ends with a SWEEP: every table in the registry database that is
 not on the KEPT list below is counted, and anything still holding rows is
@@ -32,6 +35,7 @@ away instead of surfacing as "old data" on a screen three demos later.
 
 KEPT, so the system still works afterwards
   the registers and their forms (definitions, sections, schemas, tabs)
+  the data-exchange templates and their files (the ODK survey mapping)
   the AWE approval policies
   Master Data: locations and the code lists
   Keycloak users, including admin / admin
@@ -138,6 +142,34 @@ SHARED = (
     "awe_req_events",
 )
 
+# Rows a reset KEEPS inside a table it otherwise empties: {table: condition}.
+# g2p_registry_documents holds the households' uploads AND the data-exchange
+# templates' files; the templates' settings (incoming_templates,
+# outgoing_templates) are kept, so their files must be too. Until 21 Dec 2026
+# the reset removed them and every ODK survey then failed with "Template
+# document not found".
+KEEP_ROWS = {
+    "g2p_registry_documents":
+        "document_id in (select template_document_id from incoming_templates "
+        "union select template_document_id from outgoing_templates)",
+}
+
+
+def _removable(name):
+    keep = KEEP_ROWS.get(name)
+    return f" where not ({keep})" if keep else ""
+
+
+def delete_sql(name):
+    """Empty `name`, except the rows KEEP_ROWS keeps."""
+    return f'delete from "{name}"' + _removable(name)
+
+
+def count_sql(name):
+    """How many rows of `name` a reset would remove."""
+    return f'select count(*) from "{name}"' + _removable(name)
+
+
 # The sweep's allow-list: the tables that are MEANT to still hold rows after a
 # reset. Everything else in the registry database must come out empty.
 #   definitions   the registers, their forms, sections, schemas and UI tabs
@@ -206,7 +238,7 @@ async def tables_with_rows(conn, names):
     for name in names:
         exists = await conn.fetchval("select to_regclass($1)", f"public.{name}")
         if exists:
-            out.append((name, await conn.fetchval(f'select count(*) from "{name}"')))
+            out.append((name, await conn.fetchval(count_sql(name))))
     return out
 
 
@@ -238,7 +270,7 @@ async def leftovers(conn):
     for name in names:
         if name in KEPT_TABLES:
             continue
-        rows = await conn.fetchval(f'select count(*) from "{name}"')
+        rows = await conn.fetchval(count_sql(name))
         if rows:
             out.append((name, rows))
     return out
@@ -353,7 +385,7 @@ async def wipe_sql(dsn, tables, label, before=None):
         for name in tables:
             if not await conn.fetchval("select to_regclass($1)", f"public.{name}"):
                 continue
-            status = await conn.execute(f'delete from "{name}"')
+            status = await conn.execute(delete_sql(name))
             total += int(status.rsplit(" ", 1)[-1] or 0)
         print(f"  {label}: {total} row(s) removed")
     finally:
@@ -531,7 +563,8 @@ async def main():
         print(f"  {v:>6}  {k}")
 
     print("\nKEPT: the registers and their forms, the approval policies, Master Data "
-          "(locations and code lists), Keycloak logins, PBMS's copy of the locations.")
+          "(locations and code lists), Keycloak logins, PBMS's copy of the locations, "
+          "the ODK survey mapping.")
 
     if not go:
         print("\nThis was a DRY RUN - nothing was changed.")
