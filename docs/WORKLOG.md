@@ -3833,3 +3833,56 @@ top menu its own sequence, PBMS's included; ties had fallen back to creation
 order). Test `test_menu_order.py` RED → GREEN; PBMS addons 145/145.
 Applied to the live stack (user asked): `./run.sh pbms` rc 0, menu order confirmed
 in the database, login 200.
+
+## 2026-12-21 — The ODK survey mapping survives reset-demo
+
+*(Made on `abhay_develop` as d7bfa5e; brought to `develop` on 22 Dec 2026, which had the same bug.)*
+
+**Symptom.** An ODK PMT survey for HH-2026-000001 was accepted by the
+registry (matched to the household) but never became a change request:
+transformation failed five times with "Template document not found for
+document_id c5cbcdb2-…".
+
+**Cause.** The registry converts each survey with the mapping template
+`poc/pmt/odk-household-update.json.j2`, stored as an uploaded document (a row
+in `g2p_registry_documents`) that `incoming_templates` points at. reset-demo
+emptied `g2p_registry_documents` (household uploads live there) but kept
+`incoming_templates`, so after every reset the setting pointed at nothing.
+`./run.sh odk` did not repair it: it only checked that the setting existed.
+
+**Fix.**
+- `scripts/reset_demo.py`: `KEEP_ROWS` keeps the documents that
+  `incoming_templates` / `outgoing_templates` point at; the wipe, the dry-run
+  count and the closing sweep all use the same filter (`delete_sql`,
+  `count_sql`).
+- `scripts/setup_odk.py`: `TEMPLATE_QUERY` counts the template only while its
+  document row exists, so a missing file is uploaded again.
+- `seed/odk_pmt.sql`: the `incoming_templates` insert now updates
+  `template_document_id` on conflict, so the setting follows the new upload.
+
+Tests: `refugee-extension/tests/test_odk_template_survives_reset.py` (6, run
+the real SQL on SQLite; RED then GREEN); registry 414 passed, 7 skipped.
+
+**Applied to the running stack (with the user's go-ahead).** `./run.sh odk`
+uploaded the template again; `incoming_templates` now points at
+`2bd1c2e4-…` (`odk-household-update.json.j2`, bucket `templates`). The
+survey that failed before the repair stays FAILED (its five attempts were
+used) and has to be submitted again in ODK.
+
+Also seen: a second ODK project, "RPCMS Update RH" (form `rpcms_pmt_poc_1`),
+was added by hand on 18 Dec. The connector only reads "RPCM PMT Demo" /
+`rpcms_pmt_poc`, so submissions there never reach the registry.
+
+**reset-demo clears ODK's submissions too (same day, on the user's request).**
+`setup_odk.py submissions [--yes]` lists every submission still in ODK Central,
+in every project and form, or moves them to Central's trash (Central's own
+Delete, `DELETE /v1/projects/:id/forms/:form/submissions/:instanceId`,
+restorable until Central purges it). `run.sh reset-demo` runs it on the host
+after `reset_demo.py` (whose container cannot reach Central), with the same
+flags; `--orphans` leaves ODK alone, and a stopped Central is left alone with a
+note. The connector keeps its checkpoint, so nothing old is sent again.
+Tests: `test_odk_reset_submissions.py` (10, against an in-memory Central; RED
+then GREEN). Live dry run: "2 RPCM PMT Demo / rpcms_pmt_poc, 2 RPCMS Update RH
+/ rpcms_pmt_poc_1 — 4 submission(s) would be moved"; `--orphans` printed no
+ODK section; the registry part no longer counts the kept template document.
+Not run with `--yes` on the live stack.

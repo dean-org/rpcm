@@ -188,7 +188,7 @@ is what you type into. A form whose sections do not exist renders empty.
 | `./run.sh pbms` | `pbms_up; pbms_addon` | PBMS only |
 | `./run.sh seed-master-data` | `seed_master_data` | Master Data only |
 | `./run.sh demo-seed` | `in_registry /s/demo_seed.py` | Demo dataset (11 §Scripts) |
-| `./run.sh reset-demo [--yes \| --orphans]` | `in_registry /s/reset_demo.py` | Dry run by default. A full reset ends with a **sweep**: every table in the registry DB outside its KEPT list is counted, and anything still holding rows is printed as a warning — so a reset that misses a table is visible at once instead of surfacing as stale rows on a screen days later |
+| `./run.sh reset-demo [--yes \| --orphans]` | `in_registry /s/reset_demo.py`, then `scripts/setup_odk.py submissions` on the host | Dry run by default. A full reset also moves every ODK Central submission to Central's trash (`--orphans` leaves ODK alone) and keeps the ODK survey mapping template. A full reset ends with a **sweep**: every table in the registry DB outside its KEPT list is counted, and anything still holding rows is printed as a warning — so a reset that misses a table is visible at once instead of surfacing as stale rows on a screen days later |
 | `./run.sh test` | `run_tests` | Registry test suite inside the staff-api image, source mounted read-only |
 | `./run.sh import …` | `bulk_import` | The CSV import CLI (05 Trace F) |
 | `./run.sh assign …` | `assignment` | Enrol registered households in programmes — several each, never the same benefit twice — and withdraw them with a reason; the partners serving each follow from its zone (05 Trace G). `overview`, `partners`, `locations`, `programmes`, `pool`, `to-programme`, `enrolled`, `withdraw`, `history` |

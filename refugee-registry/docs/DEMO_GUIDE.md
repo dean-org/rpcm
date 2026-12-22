@@ -83,7 +83,7 @@ cd refugee-registry
 | `./run.sh import ...` | the CSV household import from the command line — `template`, `fields`, `upload`, `columns`, `auth`, `submit`, `show`, `lines`, `discard` |
 | `./run.sh assign ...` | enrolling registered households in programmes (a household may be in several, never the same benefit twice) — `overview`, `partners`, `locations`, `programmes`, `pool`, `to-programme`, `enrolled`, `withdraw`, `history` (the serving partners follow from the zone) |
 | `./run.sh reset-demo` | shows what a reset would remove — changes nothing |
-| `./run.sh reset-demo --yes` | removes the demo data so the demo can be run again from nothing |
+| `./run.sh reset-demo --yes` | removes the demo data so the demo can be run again from nothing, including the survey submissions in ODK Central (moved to Central's trash) |
 | `./run.sh reset-demo --orphans` | lists approval tasks whose record is gone; `--orphans --yes` removes them |
 
 ### Resetting

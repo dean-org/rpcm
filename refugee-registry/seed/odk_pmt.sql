@@ -34,7 +34,8 @@ INSERT INTO incoming_templates
     (template_id, register_id, data_model_id, template_document_id, jsonld_expansion_required, created_at)
 SELECT gen_random_uuid()::text, :'register_id', :'data_model_id', :'template_document_id', false, now()
 WHERE :'template_document_id' <> ''
-ON CONFLICT (data_model_id, register_id) DO NOTHING;
+ON CONFLICT (data_model_id, register_id) DO UPDATE SET template_document_id = EXCLUDED.template_document_id,
+                                                       updated_at = now();
 
 INSERT INTO g2p_register_score_definitions (score_definition_id, register_mnemonic, score_type, is_enabled)
 VALUES (gen_random_uuid()::text, 'RefugeeHousehold', 'PMT_POC_V1', true)
