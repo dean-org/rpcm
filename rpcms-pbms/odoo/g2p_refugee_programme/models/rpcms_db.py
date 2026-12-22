@@ -20,6 +20,7 @@ import ast
 import contextlib
 import json
 import os
+import re
 from datetime import date
 
 import psycopg2
@@ -99,6 +100,69 @@ def recipients(group, members):
     return [m for m in members if test(m)]
 
 
+# HOW A GROUP'S AMOUNT IS GIVEN (22 Dec 2026).
+#
+#   each   to each of them: PBMS multiplies the amount by the household's count
+#          of the group, and each person is a line of their own.
+#   once   once per household that has at least one of them: no multiplier, the
+#          entitlement rule's filter adds "count > 0", and the head collects.
+#
+# Nothing is stored for it: it is read back from PBMS's multiplier and filter
+# (entitlement_terms / read_entitlement_terms), so older rules read as "each".
+GIVEN_CHOICES = [("each", "To each of them"), ("once", "Once per household")]
+_GROUP_BY_COUNT = {v[1]: k for k, v in RECIPIENTS.items() if v[1]}
+
+
+def recipient_count_field(group, given="each"):
+    """The household count PBMS multiplies by, or None for one amount."""
+    return None if given == "once" else recipient_multiplier(group)
+
+
+def line_group(group, given="each"):
+    """Whose distribution lines to make: once per household, the head's."""
+    return "household" if given == "once" else (group or "household")
+
+
+def _leaves(domain):
+    try:
+        parsed = ast.literal_eval(domain or "[]")
+    except (ValueError, SyntaxError):
+        return None
+    if not isinstance(parsed, (list, tuple)) or not all(
+            isinstance(leaf, (list, tuple)) and len(leaf) == 3 for leaf in parsed):
+        return None   # operators or anything else: not ours to rewrite
+    return [tuple(leaf) for leaf in parsed]
+
+
+def _is_once_leaf(leaf):
+    return leaf[0] in _GROUP_BY_COUNT and leaf[1] == ">" and leaf[2] == 0
+
+
+def entitlement_terms(code, group, given, domain=None):
+    """(multiplier, pbms_domain) for a refugee entitlement rule.
+
+    The programme's own condition (enrolled in it) is kept, with any other
+    plain condition already on the rule; only the "count > 0" condition of
+    "once per household" is added or taken away."""
+    count = recipient_multiplier(group)
+    kept = [leaf for leaf in (_leaves(domain) or []) if not _is_once_leaf(leaf)]
+    if not any(leaf[0] == "enrolled_in" for leaf in kept):
+        kept.insert(0, ("enrolled_in", "=", code))
+    if count and given == "once":
+        kept.append((count, ">", 0))
+    return (count if given != "once" else None) or False, repr(kept)
+
+
+def read_entitlement_terms(multiplier, domain):
+    """(group, given) as an officer chose them, read from PBMS's fields."""
+    if multiplier in _GROUP_BY_COUNT:
+        return _GROUP_BY_COUNT[multiplier], "each"
+    for leaf in _leaves(domain) or []:
+        if _is_once_leaf(leaf):
+            return _GROUP_BY_COUNT[leaf[0]], "once"
+    return "household", "each"
+
+
 def may_collect_for(member):
     """A minor's share is collected by an adult of the household, who is the
     one authenticated: a small child cannot give a usable fingerprint."""
@@ -141,6 +205,49 @@ PBMS_BENEFIT_TYPE = {
     "WASH_SUPPORT": "SERVICE",
     "ELDERLY_SUPPORT": "CASH_DIGITAL",
 }
+
+
+# BENEFIT TYPES (22 Dec 2026): Master Data's ASSISTANCE_TYPE list is the one
+# place they live. PBMS › Master Data › Benefit types (benefit_type.py) reads
+# and writes it through these three, the same connection the programme and
+# partner lists are published with (program.rpcms_publish_to_master_data).
+BENEFIT_ATTRIBUTE = "ASSISTANCE_TYPE"
+
+
+def benefit_code_for(name):
+    """'Education Support' -> 'EDUCATION_SUPPORT': the code a type is stored by."""
+    return re.sub(r"[^A-Za-z0-9]+", "_", name or "").strip("_").upper()
+
+
+def md_benefit_types():
+    """[{code, name, sequence}] in Master Data's order."""
+    return [{"code": r["value_code"], "name": r["value_display"],
+             "sequence": r["sort_order"] or 0}
+            for r in rows("RPCMS_MASTER_DATA_DSN",
+                          "select value_code, value_display, sort_order "
+                          "from g2p_attribute_values where attribute_id = %s "
+                          "order by sort_order, value_code", (BENEFIT_ATTRIBUTE,))]
+
+
+def md_save_benefit_type(code, name, sequence):
+    """Add or rename one type in Master Data (the code never changes)."""
+    with connect("RPCMS_MASTER_DATA_DSN") as conn, conn.cursor() as cur:
+        cur.execute("update g2p_attribute_values set value_display = %s, sort_order = %s "
+                    "where attribute_id = %s and value_code = %s",
+                    (name, sequence, BENEFIT_ATTRIBUTE, code))
+        if not cur.rowcount:
+            cur.execute("insert into g2p_attribute_values (value_id, attribute_id, value_code, "
+                        "value_display, parent_value_id, sort_order) "
+                        "values (%s, %s, %s, %s, null, %s)",
+                        ("at-" + code.lower().replace("_", "-"), BENEFIT_ATTRIBUTE, code,
+                         name, sequence))
+
+
+def md_delete_benefit_type(code):
+    with connect("RPCMS_MASTER_DATA_DSN") as conn, conn.cursor() as cur:
+        cur.execute("delete from g2p_attribute_values where attribute_id = %s "
+                    "and value_code = %s", (BENEFIT_ATTRIBUTE, code))
+
 
 
 @contextlib.contextmanager

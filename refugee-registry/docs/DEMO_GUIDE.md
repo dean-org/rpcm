@@ -309,6 +309,27 @@ read as the programme's own amount.
 | **Programme amount** | Programme page, *Refugee programme (RPCMS)* | The budget for the whole programme — every household, every cycle | RPCMS only. PBMS has no field for it |
 | **Amount per household** | PBMS's **Entitlement Rules** tab, *Amount* of the programme's one rule | What one eligible household (or each eligible person, when the rule has a multiplier) is entitled to in a cycle | PBMS applies it directly; the programme page shows it read-only |
 
+**Who receives it, and how it is given** (22 Dec 2026). *Who receives it* is
+the household, or a group of its members: children, adults, the elderly. For a
+group the rule also asks **How it is given**:
+
+* *To each of them*: UGX 150,000 for each child, so a household with three
+  children is entitled to UGX 450,000, one line per child.
+* *Once per household*: UGX 150,000 for a household with at least one child,
+  however many it has; one line, collected by the head.
+
+Before this, *to each child* gave a three-child household 150,000 split three
+ways: PBMS caps every entitlement at its benefit code's maximum, and RPCMS had
+set that cap to the amount itself. The cap is gone (`./run.sh pbms` removes it
+from existing programmes). Once a programme has distributed aid, neither
+choice can change.
+
+**Benefit types are a list you edit** (22 Dec 2026): PBMS › *Master Data ›
+Benefit types*. Add one, rename it, or drag to reorder; delete one no programme
+uses. The code is made from the name and never changes once created, since
+programmes and the registry's same-benefit check hold it. It is saved to Master
+Data, which the programme's *Benefit type* dropdown already reads.
+
 The *Budget* block on the programme page then tracks the two against each other:
 
 * **Assigned so far** — every entitlement still `assigned`, across all cycles. An
@@ -451,6 +472,15 @@ Locations**, *Sync from Master Data*) for choosing target locations.
   the section could only ever be four labels above four empty boxes. It now
   appears on the saved household instead, filled in. Nobody types a household
   size in RPCMS.
+* **A rejected partner can be corrected and resubmitted** (22 Dec 2026). A
+  partner registration rejected for a wrong URSB or NGO Bureau number stays in
+  the submissions list as *Rejected*. The approval step can only approve or
+  reject, never send back. Open it and press **Correct and resubmit**: a new
+  draft opens with everything the partner typed copied over (not the check
+  results, which run again). Fix the number and submit it as usual. The
+  rejected submission is not changed. Pressing the button again while that
+  correction is still a draft or waiting for approval opens the same draft;
+  once a correction is approved, the button says so instead.
 * **Edits on :3000 now work at all.** Approving any change request requires a domain
   service per register; none existed, so every edit failed on approval. All seven
   registers have one now.

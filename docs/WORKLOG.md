@@ -3886,3 +3886,136 @@ then GREEN). Live dry run: "2 RPCM PMT Demo / rpcms_pmt_poc, 2 RPCMS Update RH
 / rpcms_pmt_poc_1 — 4 submission(s) would be moved"; `--orphans` printed no
 ODK section; the registry part no longer counts the kept template document.
 Not run with `--yes` on the live stack.
+
+## 2026-12-22 — Three fixes from the client's review (on `develop`)
+
+The user raised three problems; designs agreed in chat ("for first, 1 - B /
+2 - yes / 3 - as well", then "yeah go ahead on develop"). Done in the order 3, 2, 1B.
+
+**3. Who receives it, and how it is given.** *Symptom:* PRG-026-003 ran at
+150,000 *for each child*, and a household with three children got 3 × 50,000.
+*Cause:* PBMS's entitlement worker computes `min(amount × count,
+max_quantity)`, and RPCMS set each programme benefit code's `max_quantity` to
+the amount. *Fix* (`g2p_refugee_programme`, 17.0.1.0.7):
+- no cap. `rpcms_uncap_benefit_codes()`, run by `migrations/17.0.1.0.7`.
+- new **How it is given** (`rpcms_given`) beside *Who receives it* for a
+  group. *To each of them*: multiplier = the count, one line per person.
+  *Once per household*: no multiplier and a `(<count>, '>', 0)` leaf in the
+  rule's domain, so one amount for a household with at least one of them, one
+  line for the head.
+- Nothing new is stored on the rule. Both choices are read back from the
+  multiplier and the domain (`rpcms_db.entitlement_terms` /
+  `read_entitlement_terms`), so existing rules read as *to each*.
+- The programme stores `rpcms_given`. The budget note and the amount label
+  follow it. The beneficiary list (`recipient_count_field`) and the
+  distribution (`line_group`) use the same answer.
+- Neither choice can change once the programme has distributed aid.
+
+Tests: `test_recipient_modes.py` (12), plus a once-per-household case in
+`test_distribution.py`. RED (ImportError) then GREEN.
+
+**2. Benefit types screen.** New model `g2p.refugee.benefit.type`, menu
+PBMS › Master Data › Benefit types (admins). It is an editable list.
+- The code is made from the name and fixed once created.
+- Delete is refused while a programme uses the type.
+- Saved straight to Master Data's `g2p_attribute_values` (`ASSISTANCE_TYPE`),
+  the list the programme dropdown and the registry's same-benefit check
+  already read.
+- Opening the menu syncs from Master Data first.
+
+Tests: `test_benefit_types.py` (9). RED then GREEN. PBMS addons **166/166**.
+
+**1B. Correct and resubmit a rejected partner.** AWE 1.2.2 has no "send back".
+The registry extension gets the new `partner_correction/`:
+`POST /rpcms-partner-correction/{submission_id}` (`intakeSubmission:edit`).
+- It creates a new DRAFT on the partner form through the platform's intake
+  service. It copies organisation, contacts, URSB and NGO Bureau numbers and
+  the operating area, never `PARTNER_SERVER_OWNED`, and so the checks run
+  again.
+- It never finalizes the draft, and deletes it if a save fails.
+- It records the link in the new table `g2p_rpcms_partner_corrections` (in
+  reset-demo's list).
+- An open correction is reused. An approved one ends it.
+
+Staff UI: *Correct and resubmit* under the header of a rejected partner
+registration. This replaces the fifth upstream file,
+`IntakeFormSubmissionView.tsx`; the new files are `CorrectAndResubmit.tsx` and
+the pass-through `api/rpcms-partner-correction/[submissionId]/route.ts`.
+Tests: `test_partner_correction.py` (18), plus reset coverage. Registry
+**445 passed, 7 skipped**; rpcms-pbms 31 passed, 2 skipped. UI: `tsc` clean on
+the new files; ESLint finds only upstream's own 2 errors in the copied view,
+the same as on the untouched original.
+
+**Found: the staff UI image cannot be rebuilt from scratch.** `npm ci` fails
+with a 404. The platform's `package.json` pins
+`@openg2p/notification` to
+`github.com/OpenG2P/notifications/raw/refs/heads/develop/client/openg2p-notification-0.1.0.tgz`,
+which upstream has removed from every branch. Docker's cached `npm ci` layer
+is gone here too. `refugee-registry-staff-ui:local` (12 days old) is the last
+built image.
+
+*Fixed the same day.* The user noticed upstream's new `version-history.yml`
+workflow. Its comment says the client package is now a release asset
+(`client-package.yml`). Upstream deleted
+`client/openg2p-notification-0.1.0.tgz` from `develop` in `a97bb2f`
+(17 Nov 2026). The last commit that has it is `01c678ab`, and that file's
+sha512 is exactly the lockfile's `integrity`. The only release, `1.0.0`, is a
+newer, different package (different sha512, version 1.0.0), so we did not
+switch to it. `run.sh` `staff_ui` now rewrites that one URL in the BUILD
+CONTEXT's `package.json` and `package-lock.json` to the `01c678ab` raw URL
+(`NOTIFICATION_TGZ_GONE` / `NOTIFICATION_TGZ_PINNED`). The platform checkout
+is not touched.
+
+Nothing applied to the live stack, which was stopped.
+
+
+**Applied to the live stack (22 Dec 2026, user: "yeah go ahead and apply it on live").**
+- The first `./run.sh start` stopped at the PBMS upgrade with "Expected
+  singleton: g2p.benefit.codes(45, 46, 47)". `rpcms_uncap_benefit_codes()`
+  wrote several programme benefit codes in one `write()`, and PBMS's
+  `g2p.program.benefit.codes.write` reads `self.benefit_code_id`, so it takes
+  one record at a time. The upgrade is one transaction, so nothing changed.
+  The registry was down until the re-run.
+- Fix: write the codes one at a time. New test
+  `test_caps_on_several_programmes_are_removed_in_one_call`, RED (the same
+  error) then GREEN. PBMS addons 167/167.
+- Second `./run.sh start`: all five addons upgraded. `g2p_refugee_programme`
+  is at 17.0.1.0.7. "cap removed from 3 refugee programme benefit code(s)":
+  PRG-026-001 and PRG-026-003 (children, each) and PRG-206-002 (household) are
+  now at max 0.
+- Registry: `g2p_rpcms_partner_corrections` created (empty), and the route
+  appears in the OpenAPI document.
+- `./run.sh ui` built with the repinned package and started.
+- Checked from outside: the UI bundle has the button and the route. API and
+  UI route answer 401 without a session. PBMS has the *Master Data › Benefit
+  types* menu and the `rpcms_given` views.
+- Not clicked through: the staff sign-in is on `keycloak:8080`. Nothing was
+  created on the live data.
+
+### Merged main (dashboard + ODK polling), and a Correct-and-resubmit fix
+
+- `main` merged into develop with `--no-commit`: the Superset dashboard
+  (`./run.sh superset`, `refugee-registry/superset/`) and main's ODK polling
+  fix (the connector's own Redis on 127.0.0.1:16379, 10-second polls). One
+  conflict, at the end of `scripts/setup_odk.py`: kept develop's
+  `submissions` action (reset-demo) with main's `start(postgres)` and hidden
+  `--redis`. The dashboard's views were checked read-only against develop's
+  databases: every table and column exists, and the settlement lookup keys
+  match. Superset is not started on live yet.
+- The first live click of *Correct and resubmit* said the partner form was
+  "not configured". The service keyed the form's sections by
+  `section_mnemonic` (`ngo_organisation`) but named them by `section_id`
+  (`ngo_partner_organisation_section`). The unit tests' fake sections made
+  the same mistake. Now the sections are keyed by id, and the tests build
+  their sections from the seed file (RED with the live message, then GREEN;
+  suite 446 passed). Nothing was written by the failed click. The staff API
+  was rebuilt and restarted on live.
+- The second click failed on the UNIQUE index of the partner reference: the
+  rejected registration still held PRT-644899. The reference picker treated
+  a closed registration's reference as free but left it there; any new
+  registration with a rejected partner's URSB number failed the same way.
+  Ruled with the user: a REJECTED registration gives its reference up (only
+  that column is cleared), so the new one keeps "PRT + last six digits". A
+  registered partner or any registration that isn't rejected still blocks
+  it, and the reference grows as before. Tested with fakes and replayed on
+  a throwaway Postgres with the live table definitions; suite 448 passed.

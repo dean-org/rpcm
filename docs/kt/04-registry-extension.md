@@ -341,6 +341,19 @@ the location rule and the double-benefit rule.
 | `controller.py` | `RpcmsAssignmentController`, prefix `/rpcms-assignment`: `overview`, `partners`, `locations`, `households`, `programmes`, `history`, **`POST assign-programme`** `{programme_code, household_ids}`, **`POST withdraw-programme`** `{programme_code, household_ids, reason}`. Reads `@require_permissions({"register:view"})`, writes `{"register:view", "changeRequest:create"}` — there is no `register:edit` in the platform, and the middleware requires **all** listed permissions (`issubset`). `_or_error`: AssignmentError/ValueError→400, LookupError→404, ConnectionError→503 |
 | `__init__.py` | re-exports, including `EnrolmentStatus` and `G2PRpcmsProgrammeEnrolment` |
 
+## 10c. `partner_correction/` — correct and resubmit a rejected partner (22 Dec 2026)
+
+AWE offers approve, reject and abstain, never "send back", so a partner
+registration rejected for a wrong URSB or NGO Bureau number stayed REJECTED and
+never reached the register. This starts a **new draft** with what the partner
+typed copied over; the rejected submission is not changed.
+
+| File | Content |
+|---|---|
+| `models.py` | `G2PRpcmsPartnerCorrection` → `g2p_rpcms_partner_corrections` (`rejected_submission_id`, `new_submission_id`, `created_by`, `created_at`): which rejected submission each draft corrects. In reset-demo's `RPCMS_IMPORT` |
+| `service.py` | `SECTION_FIELDS` (organisation: name, country director, sectors, contact person and email; registration: URSB and NGO Bureau numbers; operating area: the geo pick) — **never** a `PARTNER_SERVER_OWNED` field (checked at import). `correction_records(row, internal_id)`, `refusal(submission)` (partner form, FINAL and REJECTED only), `open_correction(links)` (a PENDING one is reused; an APPROVED one ends it with `CorrectionError`). `RpcmsPartnerCorrectionService.correct(submission_id, created_by)`: creates the draft through the platform's intake service and saves the sections under one new `internal_record_id` — so the URSB and NGO Bureau checks run again — **never finalizes** it, deletes it again if a save fails, records the link; returns `{submission_id, application_reference, reused, corrects}`. Attachments are not copied |
+| `controller.py` | `RpcmsPartnerCorrectionController`, prefix `/rpcms-partner-correction`: **`POST /{submission_id}`**, `@require_permissions({"intakeSubmission:edit"})` (as the import). CorrectionError→400, LookupError→404, anything else (a check service down)→503 |
+
 ## 11. Who imports whom, inside the package
 
 ```

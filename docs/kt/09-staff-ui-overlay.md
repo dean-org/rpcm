@@ -29,8 +29,12 @@ docker compose --profile ui up -d staff-ui          → refugee-registry-staff-u
 ```
 
 * The platform checkout is **never written to**.
-* `package.json`/`package-lock.json` are untouched, so Docker reuses the cached
-  `npm ci` layer and only `npm run build` re-runs (about a minute).
+* `package.json`/`package-lock.json` are not overlaid, so Docker reuses the
+  cached `npm ci` layer and only `npm run build` re-runs (about a minute). One
+  URL in them is rewritten on every build (22 Dec 2026):
+  `@openg2p/notification`'s tarball was deleted from upstream's `develop`
+  branch, so it is pinned to the same file at commit `01c678ab` (same sha512).
+  See `ui/README.md`.
 * `.ui-build/` is generated (git-ignored). Never edit it.
 * The compose service `staff-ui` is behind **profile `ui`**: `./run.sh start`
   never *builds* it (that is `./run.sh ui`), but once the image exists
@@ -60,7 +64,7 @@ UI instead — and the *Import from file* entries vanished with no error anywher
 
 ## 3. What the overlay contains
 
-### 3.1 Four upstream files, replaced (copied at platform commit `1c042e2`)
+### 3.1 Five upstream files, replaced (copied at platform commit `1c042e2`)
 
 Every RPCMS line inside them is marked `RPCMS:`. These are **the only things to
 re-check when the platform UI is upgraded.**
@@ -72,6 +76,8 @@ re-check when the platform UI is upgraded.**
 | `src/features/register/hooks/useRegisterIntakeMenuItems.ts` | the register's **⋯** menu on `/register/<register>` | The same two entries inside the existing *Import from file* group, **plus** an *Assign households* group (one entry, *To a programme* — enrol and withdraw, since 8 Dec 2026) — a group of its own, because assignment is neither an import nor a submission. The empty *Import from verifiable credentials* group is left out, as in `AddNewDropdown.tsx` |
 
 | `src/app/api/register/get-export-queue-records/route.ts` (9 Dec 2026) | the register's export list (*Export* → the queue panel's **Download**) | Each completed export's `file_presigned_url` is replaced by `/api/rpcms-export-file/<export_id>`. The platform's link is signed for `http://minio:9000`, which only exists inside Docker, so **Download** failed in the browser for every export. The new route `src/app/api/rpcms-export-file/[exportId]/route.ts` (`requireAuth`; the link is looked up in the backend's `get_export_queue_records` for this user, never taken from the browser) streams the file from MinIO with a `register-export-<id>.<ext>` name; 404 in words if the export is not ready, expired or not the user's |
+
+| `src/features/intake-form/components/IntakeFormSubmissionView.tsx` (22 Dec 2026) | one intake submission, `/intake-form/<register>/submission/<id>` (and the same view under Approvals) | Under the header of a **rejected partner registration** (form `refugee_ngo_partner_intake`, FINAL, REJECTED, user may edit submissions) draws `<CorrectAndResubmit />`. One import and one block; the rest is upstream |
 
 *Import from file* is drawn by **two different components** — patching one left
 the feature missing from the other screen.
@@ -101,6 +107,8 @@ platform's `ImportModal`, which sends the file to `import_file_process_worker`
 | `src/features/rpcms-assign/components/FilterBar.tsx` | Location, ID search and the optional age range, with the note that a location matches the households in it and in every place inside it (it looks down only; every address reaches the zone) |
 | `src/features/rpcms-assign/components/HouseholdPicker.tsx` | The table with a checkbox per row: Household ID with the head's ProGres ID under it; *People* with *N aged 60+* when there are any; **Programmes** — every programme it is ACTIVE in, and a red note when enrolling it in the chosen one would give **the same benefit twice** (`clash`, from the server; the server refuses it again on submit); and (with `showServedBy`) the `ServedBy` cell — amber *No partner serves this location yet*, the one partner of the zone, or — when two partners are left in one zone from before the one-partner-per-zone rule (10 Dec 2026) — both names under a red *Two partners in one zone* clash note. *Select all* means **this page** and says so — a button that silently meant "all two thousand the filter matches" is the easiest way to enrol nine hundred households in the wrong programme |
 | `src/features/rpcms-assign/{api,types,labels}.ts` | As the import's, against `/api/rpcms-assign/*`. `api.ts` has `assignProgramme` and `withdrawProgramme(code, households, reason)`; `types.ts` carries `programmes: string[]`, `clash`, `number_of_elderly_members`, `already_enrolled`, `AssignResult.action` / `in_other_programmes` and `WithdrawResult` |
+| `src/features/rpcms-partner-correction/CorrectAndResubmit.tsx` | **Correct and resubmit** (22 Dec 2026): a line saying the registration was rejected and the button. POSTs to the route below, toasts *Correction started…* or *A correction is already open…*, and opens the draft at `/intake-form/<register>/submission/<new id>`, where the platform's own draft editing takes over |
+| `src/app/api/rpcms-partner-correction/[submissionId]/route.ts` | Pass-through, POST only, to `/rpcms-partner-correction/<id>`; the id must match `^[A-Za-z0-9-]+$` |
 | `README.md` | The overlay's own notes |
 
 ## 4. The authentication chain (why "AWE_BEARER_TOKEN_REQUIRED" can happen)

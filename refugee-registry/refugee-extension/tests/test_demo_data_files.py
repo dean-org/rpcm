@@ -169,6 +169,17 @@ def test_reset_covers_the_assignment_tables():
     assert not missing, f"reset_demo would leave these tables behind: {missing}"
 
 
+def test_reset_covers_the_partner_correction_links():
+    """Which rejected partner registration each correction draft corrects
+    (22 Dec 2026). The submissions on both ends are gone with the intake
+    tables, so a link left behind would point at nothing."""
+    from openg2p_registry_refugee_extension import partner_correction
+
+    reset = _reset_module()
+    table = partner_correction.G2PRpcmsPartnerCorrection.__tablename__
+    assert table in reset.RPCMS_IMPORT
+
+
 def test_reset_restarts_the_household_numbering_the_intake_hook_uses():
     """After a reset the next household is HH-<year>-000001 again (17 Dec
     2026: it carried on from the last number). reset_demo names the sequence

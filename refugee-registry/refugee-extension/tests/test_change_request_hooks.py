@@ -313,8 +313,13 @@ def test_an_unreachable_check_saves_no_partner(monkeypatch):
 
 
 class _Conn:
+    """Who holds each partner reference: {ref: [holder, ...]}, a holder being
+    'registered', 'rejected' or 'open'. A plain set means 'registered'."""
+
     def __init__(self, taken):
-        self.taken, self.asked = taken, []
+        if isinstance(taken, set):
+            taken = {ref: ["registered"] for ref in taken}
+        self.taken, self.asked, self.committed = taken, [], False
 
     async def __aenter__(self):
         return self
@@ -324,7 +329,16 @@ class _Conn:
 
     async def execute(self, stmt, params):
         self.asked.append((str(stmt), params))
-        return _Result([(1,)] if params["r"] in self.taken else [])
+        if str(stmt).lstrip().lower().startswith("update"):
+            self.taken.pop(params["r"], None)
+            return _Result([])
+        return _Result([(h, "x") for h in self.taken.get(params["r"], [])])
+
+    async def commit(self):
+        self.committed = True
+
+    def updates(self):
+        return [(sql, p) for sql, p in self.asked if sql.lstrip().lower().startswith("update")]
 
 
 def _engine(monkeypatch, taken):
@@ -344,8 +358,28 @@ def test_the_partner_reference_is_the_last_six_digits_when_free(monkeypatch):
 def test_a_partner_reference_already_taken_grows_until_it_is_free(monkeypatch):
     conn = _engine(monkeypatch, {"PRT-318742"})
     assert run(iv._free_partner_reference("80020009318742", "s-1")) == "PRT-9318742"
-    assert ds.SUBMISSION_STILL_OPEN in conn.asked[0][0]
     assert conn.asked[0][1]["sid"] == "s-1"         # its own earlier saves don't count
+    assert conn.updates() == []
+
+
+def test_a_reference_held_only_by_a_rejected_registration_is_taken_over(monkeypatch):
+    # Palabek, 22 Dec 2026: Correct and resubmit failed on the UNIQUE index
+    # because the rejected registration still held PRT-644899. A rejected
+    # partner was never registered, so its reference is released - only that
+    # column - and the new registration keeps "PRT + last six digits".
+    conn = _engine(monkeypatch, {"PRT-644899": ["rejected"]})
+    assert run(iv._free_partner_reference("80020006644899", "new-1")) == "PRT-644899"
+    [(sql, params)] = conn.updates()
+    assert "functional_record_id = null" in sql.lower() and "'REJECTED'" in sql
+    assert params["r"] == "PRT-644899"
+    assert conn.committed
+
+
+def test_a_reference_held_by_an_open_registration_is_not_taken_over(monkeypatch):
+    for holders in (["open"], ["rejected", "open"], ["rejected", "registered"]):
+        conn = _engine(monkeypatch, {"PRT-644899": list(holders)})
+        assert run(iv._free_partner_reference("80020006644899", "new-1")) == "PRT-6644899"
+        assert conn.updates() == [], holders
 
 
 def test_an_ingested_submission_no_longer_holds_its_ids():

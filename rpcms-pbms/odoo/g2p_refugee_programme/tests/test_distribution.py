@@ -163,6 +163,17 @@ class TestDistribution(TransactionCase):
         # The person at the scanner is the adult collecting, not the child.
         self.assertEqual(lines[0]._beneficiary_auth_subject(), "UGA-00000001")
 
+    def test_children_once_per_household_one_line_for_the_head(self):
+        """Once per household (22 Dec 2026): the household's one amount, whole,
+        collected by the head - not split between the children."""
+        self.env.cr.execute("update g2p_program_definition set rpcms_given = 'once' "
+                            "where id = %s", (self.program.id,))
+        self.program.invalidate_recordset()
+        line = self.lines(self.entitlement("children", amount=150000))
+        self.assertEqual(len(line), 1)
+        self.assertEqual(line.recipient_name, "Rachel Habimana")
+        self.assertEqual(line.amount, 150000)
+
     def test_adults_collect_their_own_share(self):
         lines = self.lines(self.entitlement("adults", amount=90000))
         self.assertEqual(len(lines), 3)

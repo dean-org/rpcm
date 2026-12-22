@@ -103,6 +103,9 @@ RPCMS_IMPORT = (
     # households are gone, and an enrolment left behind would be picked up by
     # PBMS's `enrolled_in` scope if an internal id were ever reused.
     "g2p_rpcms_programme_enrolments",
+    # Which rejected partner registration each correction draft corrects
+    # (22 Dec 2026). Both submissions go with the intake tables.
+    "g2p_rpcms_partner_corrections",
 )
 
 # Platform tables that hold RPCMS rows. Emptied whole: this registry serves

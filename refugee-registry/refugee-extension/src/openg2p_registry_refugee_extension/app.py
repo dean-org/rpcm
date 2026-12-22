@@ -67,6 +67,12 @@ from .bulk_import import (
     RpcmsHouseholdImportController,
 )
 
+from .partner_correction import (
+    G2PRpcmsPartnerCorrection,
+    RpcmsPartnerCorrectionController,
+    RpcmsPartnerCorrectionService,
+)
+
 from .register_domain.services.household_ids import SEQUENCE as HOUSEHOLD_SEQUENCE
 
 _logger = logging.getLogger(_config.logging_default_logger_name)
@@ -193,6 +199,11 @@ class Initializer(BaseInitializer):
         RpcmsAssignmentService()
         RpcmsAssignmentController().post_init()
 
+        # "Correct and resubmit" on a rejected partner registration (22 Dec
+        # 2026): a new draft with what the partner typed copied over.
+        RpcmsPartnerCorrectionService()
+        RpcmsPartnerCorrectionController().post_init()
+
     def migrate_database(self, args):
         async def migrate():
             _logger.info("Migrating RPCMS registry extension database")
@@ -246,6 +257,9 @@ class Initializer(BaseInitializer):
             # 4c. Programme enrolments (8 Dec 2026): a household may be in
             #     several programmes, so they are rows, not a column.
             await G2PRpcmsProgrammeEnrolment.create_migrate()
+            # 4d. Which rejected partner registration each correction draft
+            #     corrects (22 Dec 2026).
+            await G2PRpcmsPartnerCorrection.create_migrate()
 
             # 5. Columns added since the tables were first created.
             await _add_missing_columns([

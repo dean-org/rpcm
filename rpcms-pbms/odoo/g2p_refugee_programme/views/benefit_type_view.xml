@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<odoo>
+  <!-- PBMS › Master Data › Benefit types (22 Dec 2026). The list is Master
+       Data's ASSISTANCE_TYPE; every change is written there first. -->
+  <record id="view_rpcms_benefit_type_tree" model="ir.ui.view">
+    <field name="name">g2p.refugee.benefit.type.tree</field>
+    <field name="model">g2p.refugee.benefit.type</field>
+    <field name="arch" type="xml">
+      <tree editable="bottom" string="Benefit types">
+        <field name="sequence" widget="handle"/>
+        <field name="name"/>
+        <field name="code" readonly="id" placeholder="made from the name"/>
+      </tree>
+    </field>
+  </record>
+
+  <record id="action_rpcms_benefit_types" model="ir.actions.act_window">
+    <field name="name">Benefit types</field>
+    <field name="res_model">g2p.refugee.benefit.type</field>
+    <field name="view_mode">tree</field>
+    <field name="help" type="html">
+      <p class="o_view_nocontent_smiling_face">Add a benefit type</p>
+      <p>Benefit types are kept in Master Data. A programme picks one, and a
+         household never receives the same type twice at the same time.</p>
+    </field>
+  </record>
+
+  <!-- Opened through a server action so the list is refreshed from Master
+       Data first. -->
+  <record id="action_rpcms_benefit_types_open" model="ir.actions.server">
+    <field name="name">Benefit types</field>
+    <field name="model_id" ref="model_g2p_refugee_benefit_type"/>
+    <field name="state">code</field>
+    <field name="code">action = model.action_rpcms_open()</field>
+  </record>
+</odoo>

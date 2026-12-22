@@ -5,11 +5,10 @@ from odoo.exceptions import UserError, ValidationError
 
 from .currency import money
 from .rpcms_db import (
+    GIVEN_CHOICES,
     BENEFIT_TYPES,
     PBMS_BENEFIT_TYPE,
     RECIPIENT_CHOICES,
-    RECIPIENTS,
-    recipient_multiplier,
     connect,
     count_programme_households,
     domain_for,
@@ -71,8 +70,9 @@ class G2PProgramDefinition(models.Model):
     #                         AMP record it draws on    (programme page)
     #   rpcms_benefit_amount  what ONE household receives    (entitlement rule)
     #
-    # PBMS only knows the second: it becomes the entitlement rule's quantity and
-    # the programme benefit code's max_quantity. The first is RPCMS's own budget
+    # PBMS only knows the second: it is the entitlement rule's quantity (the
+    # programme benefit code has no cap since 22 Dec 2026, so "each child" is
+    # never cut back to one amount). The first is RPCMS's own budget
     # line — PBMS has no field for it — and is what the remaining amount is
     # measured against.
     rpcms_total_amount = fields.Float(
@@ -130,6 +130,12 @@ class G2PProgramDefinition(models.Model):
              "each person is authenticated and receives their share separately. A "
              "child's share is collected by an adult of the household, who is the "
              "one authenticated.")
+    # How a group's amount is given (22 Dec 2026): to each of them, or once per
+    # household that has any. Read from the entitlement rule; stored, like who
+    # receives it, so distribution reads it without the rule.
+    rpcms_given = fields.Selection(
+        GIVEN_CHOICES, string="How it is given", default="each",
+        compute="_compute_rpcms_recipient", store=True, readonly=True)
     rpcms_amount_basis = fields.Char("Amount is", compute="_compute_rpcms_amount_basis")
     rpcms_target_location_ids = fields.Many2many(
         "g2p.refugee.location", relation="g2p_refugee_program_location_rel",
@@ -197,7 +203,7 @@ class G2PProgramDefinition(models.Model):
             rec.rpcms_result_count = len(rec.rpcms_result_ids)
             rec.rpcms_eligible_count = len(rec.rpcms_result_ids.filtered("eligible"))
 
-    @api.depends("rpcms_recipient")
+    @api.depends("rpcms_recipient", "rpcms_given")
     def _compute_rpcms_amount_basis(self):
         for rec in self:
             rec.rpcms_amount_basis = rec._rpcms_per_label()
@@ -212,17 +218,40 @@ class G2PProgramDefinition(models.Model):
                 "male": ("male member", "male members"),
                 "elderly": ("member aged 60+", "members aged 60+"),
                 "everyone": ("member", "members")}[self.rpcms_recipient]
+        if self.rpcms_given == "once":
+            return (f"households with {unit[1]}" if plural else
+                    f"once per household with at least one {unit[0]} (the head collects)")
         return unit[1] if plural else f"per eligible {unit[0]} (each receives their own share)"
 
-    @api.depends("entitlement_rule_ids.multiplier")
+    @api.depends("entitlement_rule_ids.multiplier", "entitlement_rule_ids.pbms_domain")
     def _compute_rpcms_recipient(self):
-        by_field = {v[1]: k for k, v in RECIPIENTS.items() if v[1]}
         for rec in self:
             rule = rec.entitlement_rule_ids.sorted("id")[:1]
             if rule:
-                rec.rpcms_recipient = by_field.get(rule.multiplier or None, "household")
-            elif not rec.rpcms_recipient:
-                rec.rpcms_recipient = "household"
+                rec.rpcms_recipient = rule.rpcms_recipient or "household"
+                rec.rpcms_given = rule.rpcms_given or "each"
+            else:
+                rec.rpcms_recipient = rec.rpcms_recipient or "household"
+                rec.rpcms_given = rec.rpcms_given or "each"
+
+    @api.model
+    def rpcms_uncap_benefit_codes(self):
+        """No cap on a refugee programme's entitlement (22 Dec 2026).
+
+        PBMS gives min(amount x count, cap). The cap was the amount per
+        household, so "each child" was cut back to one amount and split. A
+        programme's budget is RPCMS's own (rpcms_total_amount), so the cap has
+        nothing to add. Returns how many caps were removed (the migration logs it).
+        """
+        capped = self.env["g2p.program.benefit.codes"].sudo().search([
+            ("program_id.target_registry", "=", "refugee_household"),
+            ("max_quantity", "!=", 0)])
+        # One at a time: PBMS's write() on a programme benefit code reads
+        # self.benefit_code_id, so several records at once raise "Expected
+        # singleton" (the live upgrade on 22 Dec 2026).
+        for code in capped:
+            code.write({"max_quantity": 0})
+        return len(capped)
 
     @api.depends("entitlement_rule_ids.quantity")
     def _compute_rpcms_from_rule(self):

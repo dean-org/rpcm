@@ -23,6 +23,9 @@
   <menuitem id="menu_rpcms_distribution" name="Distribution" parent="g2p_pbms.menu_g2p_root"
             action="action_rpcms_distribution" sequence="6"
             groups="g2p_pbms.group_program_super_administration,g2p_pbms.group_program_administration,g2p_pbms.group_disbursement_operation,g2p_pbms.group_disbursement_viewer,g2p_pbms.group_program_viewer"/>
+  <menuitem id="menu_rpcms_benefit_types" name="Benefit types" parent="g2p_pbms.menu_g2p_master_data"
+            action="action_rpcms_benefit_types_open" sequence="19"
+            groups="g2p_pbms.group_program_super_administration,g2p_pbms.group_program_administration"/>
   <menuitem id="menu_rpcms_locations" name="RPCMS Locations" parent="g2p_pbms.menu_g2p_master_data"
             action="action_rpcms_locations" sequence="20"
             groups="g2p_pbms.group_program_super_administration,g2p_pbms.group_program_administration"/>

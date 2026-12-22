@@ -117,6 +117,9 @@
       <xpath expr="//field[@name='quantity']" position="after">
         <field name="rpcms_recipient" invisible="not rpcms_is_refugee"
                required="rpcms_is_refugee"/>
+        <field name="rpcms_given" widget="radio"
+               invisible="not rpcms_is_refugee or rpcms_recipient in ('household', 'everyone')"
+               required="rpcms_is_refugee and rpcms_recipient not in ('household', 'everyone')"/>
       </xpath>
     </field>
   </record>
@@ -146,6 +149,7 @@
       </xpath>
       <xpath expr="//field[@name='quantity']" position="after">
         <field name="rpcms_recipient"/>
+        <field name="rpcms_given" optional="show"/>
       </xpath>
     </field>
   </record>

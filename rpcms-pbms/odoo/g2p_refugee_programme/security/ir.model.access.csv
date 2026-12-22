@@ -33,3 +33,6 @@ rpcms_dist_view,distribution viewer,model_g2p_refugee_distribution,g2p_pbms.grou
 rpcms_dist_disb,distribution disbursement viewer,model_g2p_refugee_distribution,g2p_pbms.group_disbursement_viewer,1,0,0,0
 rpcms_dist_disb_op,distribution disbursement operation,model_g2p_refugee_distribution,g2p_pbms.group_disbursement_operation,1,1,0,0
 rpcms_ent_disb_op,entitlement disbursement operation,model_g2p_refugee_entitlement,g2p_pbms.group_disbursement_operation,1,0,0,0
+rpcms_btype_super,benefit type super admin,model_g2p_refugee_benefit_type,g2p_pbms.group_program_super_administration,1,1,1,1
+rpcms_btype_admin,benefit type admin,model_g2p_refugee_benefit_type,g2p_pbms.group_program_administration,1,1,1,1
+rpcms_btype_view,benefit type viewer,model_g2p_refugee_benefit_type,g2p_pbms.group_program_viewer,1,0,0,0

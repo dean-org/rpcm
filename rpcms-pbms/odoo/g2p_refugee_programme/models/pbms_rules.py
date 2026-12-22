@@ -19,8 +19,11 @@ from odoo.exceptions import UserError, ValidationError
 
 from .currency import money
 from .rpcms_db import (
+    GIVEN_CHOICES,
     RECIPIENT_CHOICES,
     RECIPIENTS,
+    entitlement_terms,
+    read_entitlement_terms,
     RULE_FIELDS,
     RULE_OPERATORS,
     domain_for,
@@ -188,23 +191,40 @@ class G2PEntitlementRuleDefinition(models.Model):
     # household count it multiplies the amount by; it is set from this, so a
     # household with two children gets twice the amount, worked out by PBMS.
     rpcms_recipient = fields.Selection(
-        RECIPIENT_CHOICES, string="Who receives it", compute="_compute_rpcms_recipient",
-        inverse="_inverse_rpcms_recipient",
+        RECIPIENT_CHOICES, string="Who receives it", compute="_compute_rpcms_share",
+        inverse="_inverse_rpcms_share",
         help="The whole household (one amount, the head collects), or a group of people "
-             "in it: then the amount is per person, and PBMS multiplies it by how many "
-             "the household has.")
+             "in it.")
+    # How a group's amount is given (22 Dec 2026): to each of them, or once per
+    # household that has any. Read back from PBMS's multiplier and filter, like
+    # who receives it, so nothing new is stored (rpcms_db.entitlement_terms).
+    rpcms_given = fields.Selection(
+        GIVEN_CHOICES, string="How it is given", compute="_compute_rpcms_share",
+        inverse="_inverse_rpcms_share",
+        help="To each of them: the amount is per person, PBMS multiplies it by how many "
+             "the household has, and each person receives their own share. Once per "
+             "household: one amount for a household that has at least one of them, "
+             "collected by the head; a household with none gets nothing.")
 
-    @api.depends("multiplier")
-    def _compute_rpcms_recipient(self):
-        by_field = {v[1]: k for k, v in RECIPIENTS.items() if v[1]}
+    @api.depends("multiplier", "pbms_domain")
+    def _compute_rpcms_share(self):
         for rule in self:
-            rule.rpcms_recipient = by_field.get(rule.multiplier or None, "household")
+            rule.rpcms_recipient, rule.rpcms_given = read_entitlement_terms(
+                rule.multiplier or None, rule.pbms_domain)
 
-    def _inverse_rpcms_recipient(self):
+    def _inverse_rpcms_share(self):
         for rule in self:
-            multiplier = RECIPIENTS[rule.rpcms_recipient or "household"][1] or False
+            code = rule.program_id.program_mnemonic
+            multiplier, domain = entitlement_terms(
+                code, rule.rpcms_recipient or "household", rule.rpcms_given or "each",
+                rule.pbms_domain)
+            vals = {}
             if (rule.multiplier or False) != multiplier:
-                rule.multiplier = multiplier
+                vals["multiplier"] = multiplier
+            if rule.pbms_domain != domain:
+                vals["pbms_domain"] = domain
+            if vals:
+                rule.write(vals)
 
     @api.model
     def default_get(self, fields_list):
@@ -257,14 +277,21 @@ class G2PEntitlementRuleDefinition(models.Model):
                     total=money(self.env, total)))
 
     def write(self, vals):
-        if "multiplier" in vals:
-            Line = self.env["g2p.refugee.distribution"].sudo()
-            for rule in self.filtered("program_id.is_refugee_programme"):
-                if (rule.multiplier or False) != (vals["multiplier"] or False) and \
-                        Line.search_count([("program_id", "=", rule.program_id.id),
-                                           ("distributed", "=", True)]):
-                    raise ValidationError(_(
-                        "%(prog)s has already distributed aid, so who receives it can no "
-                        "longer change. Create a new programme instead.",
-                        prog=rule.program_id.program_mnemonic))
-        return super().write(vals)
+        """Who receives it, and how, cannot change once aid was handed out:
+        the lines already distributed were made for the old answer."""
+        watched = {"multiplier", "pbms_domain", "rpcms_recipient", "rpcms_given"}
+        refugee = self.filtered("program_id.is_refugee_programme") if watched & set(vals) \
+            else self.browse()
+        before = {r.id: (r.rpcms_recipient, r.rpcms_given) for r in refugee}
+        res = super().write(vals)
+        Line = self.env["g2p.refugee.distribution"].sudo()
+        for rule in refugee:
+            rule.invalidate_recordset(["rpcms_recipient", "rpcms_given"])
+            if (rule.rpcms_recipient, rule.rpcms_given) != before[rule.id] and \
+                    Line.search_count([("program_id", "=", rule.program_id.id),
+                                       ("distributed", "=", True)]):
+                raise ValidationError(_(
+                    "%(prog)s has already distributed aid, so who receives it can no "
+                    "longer change. Create a new programme instead.",
+                    prog=rule.program_id.program_mnemonic))
+        return res

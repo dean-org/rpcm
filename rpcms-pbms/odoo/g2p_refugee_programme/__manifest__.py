@@ -1,7 +1,7 @@
 # ruff: noqa: B018
 {
     "name": "RPCMS Refugee Programmes",
-    "version": "17.0.1.0.6",
+    "version": "17.0.1.0.7",
     "summary": "Refugee programmes on PBMS: targeting, rule guards, partner gate, cycles, results",
     "description": """
 Refugee programmes for RPCMS (Uganda OPM), on the refugee_household register.
@@ -51,6 +51,7 @@ programmes are never meant to be approved for disbursement.
         "wizards/disbursement_cycle_wizard_view.xml",
         "views/amp_record_view.xml",
         "views/location_view.xml",
+        "views/benefit_type_view.xml",
         "views/result_view.xml",
         "views/distribution_view.xml",
         "views/program_view.xml",

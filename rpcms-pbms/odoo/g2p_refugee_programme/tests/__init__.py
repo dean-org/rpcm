@@ -11,3 +11,5 @@ from . import test_disbursement_flow
 from . import test_pbms_settings
 from . import test_plain_rules
 from . import test_menu_order
+from . import test_recipient_modes
+from . import test_benefit_types

@@ -173,6 +173,7 @@
         <field name="rpcms_total_amount" optional="hide" sum="Total"/>
         <field name="rpcms_benefit_amount" optional="hide"/>
         <field name="rpcms_recipient" optional="hide"/>
+        <field name="rpcms_given" optional="hide"/>
         <field name="rpcms_amount_assigned" optional="hide"/>
         <field name="rpcms_amount_remaining" optional="hide"/>
       </xpath>

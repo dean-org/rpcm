@@ -5,7 +5,7 @@ from odoo import api, fields, models
 from odoo.exceptions import UserError
 
 from .rpcms_db import (domain_for, explain_rule, household_members, list_registrants,
-                       programme_households, recipient_multiplier)
+                       programme_households, recipient_count_field)
 
 _logger = logging.getLogger(__name__)
 
@@ -94,7 +94,7 @@ class G2PBeneficiaryList(models.Model):
         Result = self.env["g2p.refugee.eligibility.result"].sudo()
         existing = {r.household_ref: r for r in Result.search([("program_id", "=", program.id)])}
         now = fields.Datetime.now()
-        multiplier = recipient_multiplier(program.rpcms_recipient)
+        multiplier = recipient_count_field(program.rpcms_recipient, program.rpcms_given)
         for hh in programme_households(program.program_mnemonic):
             # Every household read here is assigned to the programme.
             hh = dict(hh, enrolled_in=program.program_mnemonic)

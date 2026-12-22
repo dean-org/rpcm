@@ -167,7 +167,13 @@ async def _free_partner_reference(ursb_no: str, submission_id) -> str:
     """PRT- and the last six digits of the URSB number, as always - unless
     another partner already has that reference (two URSB numbers can end the
     same way), then the shortest longer tail that is free, up to the whole
-    number. Before 17 Dec 2026 the clash surfaced as SYS-ERR at approval."""
+    number. Before 17 Dec 2026 the clash surfaced as SYS-ERR at approval.
+
+    A REJECTED registration gives its reference up: the partner was never
+    registered, and the new registration (Correct and resubmit, or typed in
+    again) keeps "PRT + last six digits". Only that column of the rejected row
+    is cleared. Until 22 Dec 2026 a rejected row's reference was treated as
+    free but left in place, so the UNIQUE index refused the new one."""
     from openg2p_fastapi_common.context import dbengine
     from sqlalchemy import text
 
@@ -175,14 +181,25 @@ async def _free_partner_reference(ursb_no: str, submission_id) -> str:
     candidates = [f"PRT-{digits[-n:]}" for n in range(6, len(digits) + 1)] or [f"PRT-{digits}"]
     async with dbengine.get().connect() as conn:
         for ref in candidates:
-            taken = (await conn.execute(text(
-                "select 1 from g2p_register_ngo_partners where functional_record_id = :r "
-                "union all select 1 from g2p_intake_form_ngo_partners f "
+            # Every row the UNIQUE indexes see - not only the open ones.
+            holders = (await conn.execute(text(
+                "select 'registered', null from g2p_register_ngo_partners "
+                "where functional_record_id = :r "
+                "union all select case when s.approval_status = 'REJECTED' then 'rejected' "
+                "else 'open' end, s.submission_id::text from g2p_intake_form_ngo_partners f "
                 "join g2p_intake_form_submissions s on s.submission_id = f.submission_id "
-                "where f.functional_record_id = :r and s.submission_id::text <> :sid "
-                f"and {SUBMISSION_STILL_OPEN} limit 1"),
-                {"r": ref, "sid": str(submission_id or "")})).first()
-            if not taken:
+                "where f.functional_record_id = :r and s.submission_id::text <> :sid"),
+                {"r": ref, "sid": str(submission_id or "")})).all()
+            if not holders:
+                return ref
+            if all(holder == "rejected" for holder, _ in holders):
+                await conn.execute(text(
+                    "update g2p_intake_form_ngo_partners f set functional_record_id = null "
+                    "from g2p_intake_form_submissions s "
+                    "where s.submission_id = f.submission_id and f.functional_record_id = :r "
+                    "and s.approval_status = 'REJECTED'"), {"r": ref})
+                await conn.commit()
+                _logger.info("partner reference %s released by a rejected registration", ref)
                 return ref
     return candidates[-1]  # the whole number: unique, as URSB numbers are
 

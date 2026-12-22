@@ -378,12 +378,13 @@ class G2PRefugeeEntitlementDistribution(models.Model):
         started distributing - gets none here (see _rpcms_held_elsewhere). The
         share stays what it would have been, so nobody's share grows.
         """
-        from .rpcms_db import default_collector, may_collect_for, recipients
+        from .rpcms_db import default_collector, line_group, may_collect_for, recipients
 
         self.ensure_one()
         if self.distribution_started:
             return
-        chosen = recipients(self.program_id.rpcms_recipient, members)
+        program = self.program_id
+        chosen = recipients(line_group(program.rpcms_recipient, program.rpcms_given), members)
         share = (self.amount or 0.0) / len(chosen) if chosen else 0.0
         held = self._rpcms_held_elsewhere([m["individual_progres_id"] for m in chosen])
         note = " ".join(f"{pid} already receives in {hh} this cycle."

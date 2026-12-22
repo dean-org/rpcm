@@ -26,12 +26,23 @@ that are already in the register to a programme (since 8 Dec 2026 nobody
 assigns a partner - the partners serving a household follow from its zone).
 Both collide with nothing upstream.
 
+## One dependency is repinned at build time
+
+The platform pins `@openg2p/notification` to
+`github.com/OpenG2P/notifications/raw/refs/heads/develop/client/openg2p-notification-0.1.0.tgz`.
+Upstream deleted that file on 17 Nov 2026, when the client became a release
+asset, so `npm ci` failed with a 404. `../run.sh ui` rewrites that one URL in
+the build context's `package.json` and `package-lock.json` to the same file at
+commit `01c678ab`. The bytes are identical and the lockfile's sha512 still
+matches. Upstream's `1.0.0` release is a newer, different package. When the
+platform moves its own pin, the `sed` matches nothing and can be removed.
+
 ## What is new, and what is patched
 
 Everything under `src/app/[locale]/rpcms-import/`, `src/app/api/rpcms-import/`
 and `src/features/rpcms-import/` is **new** and collides with nothing upstream.
 
-**Four upstream files are replaced**, and they are the only things to re-check
+**Five upstream files are replaced**, and they are the only things to re-check
 when the platform UI is updated. All are copied from registry-platform at
 `1c042e2`, and every RPCMS line in them is marked `RPCMS:`.
 
@@ -39,6 +50,21 @@ when the platform UI is updated. All are copied from registry-platform at
     src/features/register/hooks/useRegisterIntakeMenuItems.ts
     src/components/layout/Header.tsx          (since 25 Nov 2026)
     src/app/api/register/get-export-queue-records/route.ts   (since 9 Dec 2026)
+    src/features/intake-form/components/IntakeFormSubmissionView.tsx   (since 22 Dec 2026)
+
+`IntakeFormSubmissionView.tsx` draws **Correct and resubmit** under the header
+of a *rejected partner registration* (only the partner form, only REJECTED,
+only for a user who may edit submissions). The approval workflow can approve,
+reject or abstain but never send back, so a partner rejected for a wrong URSB
+or NGO Bureau number was a dead end. The button asks the registry for a NEW
+draft with everything the partner typed copied over - or the correction
+already open, if there is one - and opens it for editing; the rejected
+submission is not changed. The replaced file differs from upstream by one
+import and one block. The button is the **new** file
+`src/features/rpcms-partner-correction/CorrectAndResubmit.tsx`, and its
+pass-through is the **new** route
+`src/app/api/rpcms-partner-correction/[submissionId]/route.ts` (POST only,
+one submission id). The backend is `refugee-extension/.../partner_correction/`.
 
 `get-export-queue-records/route.ts` fixes the register's **Export → Download**.
 The platform signs each export's download link for MinIO's in-network address

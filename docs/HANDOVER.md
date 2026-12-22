@@ -443,6 +443,16 @@ Still not done from the audit, because each needs another upstream file replaced
 blank labels ("Programme:") for unassigned households in card view; and
 US-format dates on date inputs.
 
+**Three fixes from the client's review** (22 Dec 2026, on `develop`):
+*Who receives it* gains **How it is given** for a group of members, either
+*to each of them* or *once per household*. PBMS's cap, which had split
+*150,000 to each child* across the children, is removed (migration
+`17.0.1.0.7`). **Benefit types** are a list admins edit at PBMS › Master Data ›
+Benefit types, saved to Master Data's `ASSISTANCE_TYPE`. A **rejected partner
+registration** has a *Correct and resubmit* button that opens a new draft with
+the partner's details copied over; this is the **fifth** replaced upstream UI file,
+`IntakeFormSubmissionView.tsx`. See WORKLOG 22 Dec 2026.
+
 ### Not built / open questions
 
 * **Household members hold per-person data** (name, sex, age, relationship),
