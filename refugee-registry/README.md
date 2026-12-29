@@ -118,19 +118,43 @@ See **[docs/DEMO_GUIDE.md](docs/DEMO_GUIDE.md)** for the full flow and a demo sc
 ```bash
 ./run.sh            # platform, Master Data, registry, real PBMS + RPCMS addon, mocks
 ./run.sh demo-seed  # demo dataset (idempotent, never overwrites existing records)
-./run.sh superset   # local reporting dashboard (optional)
+./run.sh superset   # start the local reporting dashboard by itself
 ```
 
 | URL | What |
 |---|---|
+| http://localhost:18116/en | Staff Portal — opens the local RPCMS applications |
 | http://localhost:3000 | Registry UI — log in `admin` / `admin` |
-| http://localhost:18069/web | **PBMS** (Odoo) — `admin` / `admin`; programmes under **Programs** |
+| http://localhost:8069/web | **PBMS** (Odoo) — `admin` / `admin`; programmes under **Programs** |
 | http://localhost:18082/docs | Registry staff API |
 | http://localhost:18070/docs | PBMS staff API |
 | http://localhost:18101-18104/docs | The four mocks |
 
 `./run.sh stop` stops everything. `./run.sh status` lists the URLs. All targets and
 ports are in [docs/DEMO_GUIDE.md](docs/DEMO_GUIDE.md).
+
+## Staff Portal
+
+Open the local [Staff Portal](http://localhost:18116/en) and sign in as the
+Registry admin. Click a tile to open Identity & Access Management, Registry,
+PBMS, ODK Central, AWE, Superset, or the Registry Connector. The services use
+their own access controls. For tile or role changes, sign out and sign in again
+so the portal gets a fresh token.
+
+`bash run.sh` starts the portal, IAM Admin UI and Superset with the rest of
+the stack. On an already running stack, `bash run.sh portal` starts the
+portal and IAM Admin UI, and `bash run.sh superset` starts Superset separately.
+
+## AWE Admin UI
+
+`bash run.sh` starts the official OpenG2P AWE Admin UI. On an already running
+Registry stack, use `bash run.sh awe` to start the UI by itself.
+
+Open [AWE Policies](http://localhost:18115/policies) and sign in as the local
+Registry admin. To change the household approver, open
+`registry.change_request.refugeehousehold`, create a draft version, update the
+approver in **OPM review**, then activate that version. New requests use the
+active version. The UI uses the same local Keycloak hostname as Registry.
 
 ## Superset reporting demo
 
@@ -141,14 +165,12 @@ setup command. Open the [RPCMS National Dashboard](http://localhost:8088/superse
 
 - **Registry overview** shows active households, active partners with compliant
   and validated registrations, households with a survey date, and pending change requests from the demo ODK PMT connector.
-- **ODK and PMT** shows approved survey dates and the latest `PMT_POC_V1` score
-  by settlement. Score coverage is the share of active registered households
-  with a computed score.
-- **Settlement charts** show active households, survey counts and PMT score counts.
-  Run `./run.sh superset` to refresh settlement names after Master Data changes.
-- **PBMS** shows entitlements by programme and status, and the funding amounts
-  tracked in PBMS AMP records. Entitlement amounts represent assigned benefits
-  according to their status.
+- **Average PMT by settlement** compares Baseline, Midline and Endline.
+- **Overall Average PMT Score** shows surveyed and scored household counts and the
+  average of scores linked to the latest approved survey per household and round.
+- **PMT scores by settlement** shows the active household count and average PMT
+  for each round. A dash means no linked score is available. Run `./run.sh superset` to refresh
+  settlement names after Master Data changes.
 
 For a demo, submit a survey for an existing test household, approve the change
 request, and refresh the dashboard after score computation. The dashboard
@@ -163,12 +185,8 @@ Superset metadata and separate PostgreSQL databases for reporting.
 
 ## Deploy
 
-```bash
-helm repo add openg2p https://openg2p.github.io/openg2p-helm
-helm dependency build ./helm/openg2p-refugee-registry
-helm install refugee-registry ./helm/openg2p-refugee-registry \
-  --set global.registryHostname=refugee-registry.example.org
-```
+Use the [Kubernetes deployment guide](../deploy/README.md) for the OpenG2P
+Commons prerequisites, image build, Helm checks, provisioning and smoke tests.
 
 ## External systems — MOCK except PBMS
 

@@ -131,11 +131,11 @@ link off the backend page and fetch that exact URL — its hash changes whenever
 the sources change.
 
 ```bash
-curl -s -c jar -X POST http://localhost:18069/web/session/authenticate \
+curl -s -c jar -X POST http://localhost:8069/web/session/authenticate \
      -H 'content-type: application/json' \
      -d '{"jsonrpc":"2.0","params":{"db":"pbms","login":"admin","password":"admin"}}' -o /dev/null
-curl -s -b jar http://localhost:18069/web | grep -oE 'href="[^"]*\.css[^"]*"'
-curl -s -b jar "http://localhost:18069/web/assets/<hash>/web.assets_web.min.css" | grep -o "<your rule>"
+curl -s -b jar http://localhost:8069/web | grep -oE 'href="[^"]*\.css[^"]*"'
+curl -s -b jar "http://localhost:8069/web/assets/<hash>/web.assets_web.min.css" | grep -o "<your rule>"
 rm -f jar        # it holds a live session - do not leave it lying around
 ```
 

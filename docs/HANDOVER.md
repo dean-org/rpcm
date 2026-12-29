@@ -98,7 +98,7 @@ screens. There is no separate RPCMS application (there was one, on :18200; it
 was retired — see §5).
 
 ```
-   REGISTRY  :3000                                PBMS (Odoo)  :18069
+   REGISTRY  :3000                                PBMS (Odoo)  :8069
    ─────────────────────────                      ──────────────────────────
    2 Register NGO partner   (intake form)         1 Create programme
    3 Validate NGO           (approve submission)  5 Link partner       (gated)
@@ -140,7 +140,7 @@ cd refugee-registry
 | URL | |
 |---|---|
 | http://localhost:3000 | Registry staff UI — `admin` / `admin` |
-| http://localhost:18069/web | PBMS (Odoo) — `admin` / `admin`, menu **Programs** |
+| http://localhost:8069/web | PBMS (Odoo) — `admin` / `admin`, menu **Programs** |
 | :18082 / :18070 | registry and PBMS staff APIs (`/docs`) |
 | :18101–18104 | the four mocks |
 | :15432 / :15433 | Postgres: registry+MasterData+AWE / PBMS |

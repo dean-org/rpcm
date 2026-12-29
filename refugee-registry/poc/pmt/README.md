@@ -14,8 +14,14 @@ Use `./run.sh odk` to start just the ODK components against a running Registry.
 Use `./run.sh stop` to stop the stack and keep the data. On a new machine,
 run `./run.sh demo-seed` once or register a fictional household before testing.
 
+### Compare survey rounds in Superset
+
+Run `bash run.sh odk` and `bash run.sh superset` from `refugee-registry`. Existing published forms are preserved. For an older form, review any existing draft first, then upload `poc/pmt/rpcms-pmt-survey.xlsx` (version 2026122301) as a new version of the same form in Central and publish it.
+
+Repeat the steps below for Baseline, Midline and Endline using the same household ID and the appropriate survey date. Refresh **RPCMS National Dashboard** after each score completes. Each round counts the latest approved submission per active household. Only PMT scores linked to those approvals contribute to the average. An unchanged submission can lack a new score. N/A means no linked scores. Historical Follow-up submissions remain stored and are excluded from the comparison. The households included may differ across rounds.
+
 1. Open the survey URL printed by `run.sh`, sign in with `rpcms-admin@example.test` and the password in `~/.local/share/rpcms-odk-central-admin.txt`. The local HTTPS certificate is self-signed. Choose **New Submission**.
-2. Open an existing test household in Registry. Copy its **Household ID** from **Identity** into **Registry household reference** in ODK. For newly registered households this looks like `HH-2026-000001`. An existing household can still have a reference such as `RPCMS-PMT-DEMO-003`. Choose **Follow-up**, set the survey date, and answer **Assistance only**, **No** for an income source, **2** children in school, and **Yes** for savings group membership. Submit and confirm that the row is saved in Central.
+2. Open an existing test household in Registry. Copy its **Household ID** from **Identity** into **Registry household reference** in ODK. For newly registered households this looks like `HH-2026-000001`. An existing household can still have a reference such as `RPCMS-PMT-DEMO-003`. Choose **Baseline**, set the survey date, and answer **Assistance only**, **No** for an income source, **2** children in school, and **Yes** for savings group membership. Submit and confirm that the row is saved in Central.
 3. After the next poll, the worker log shows **Registry accepted payload** with a correlation ID. Allow about a minute for the Gen 2 background jobs. Refresh the same household in Registry, open its **Change Request** card, and review the pending update under **New & Old Values**.
 4. In **Approvals**, click **Approve**. Refresh the household after score computation. **PMT Survey Inputs** shows the approved answers and **Computation Scores** shows `PMT_POC_V1 = 60` (40 + 30 − 10 + 0).
 
@@ -66,7 +72,7 @@ reads these paths from the Partner API envelope.
 | Partner and signature | `$.body.header.sender_id` and `$.body.header.signature` |
 | Partner payload | `$.body.message.payload` |
 | Target household identifier | `$.body.message.payload.household_progres_id`, matched against the **Household ID** (`functional_record_id`) |
-| Target section | `refugee_household_pmt_section` when `$.body.message.payload.survey_round` is `BASELINE` or `FOLLOW_UP` |
+| Target section | `refugee_household_pmt_section` when `$.body.message.payload.survey_round` is `BASELINE`, `MIDLINE` or `ENDLINE` |
 | Transformation | [odk-household-update.json.j2](odk-household-update.json.j2), with JSON-LD expansion disabled and `OdkPmtSurveyEnricher` as the payload enricher |
 
 The published ODK form keeps the XML field name `household_progres_id` so

@@ -49,7 +49,7 @@ Each step happens in the product that owns it, on that product's own screens.
 
 | Step | What | System | Screen | Code that runs | Table that changes |
 |---|---|---|---|---|---|
-| 1 | Create a programme | PBMS | Odoo :18069 › Programs | `g2p_refugee_programme/models/program.py` `create()` → `_rpcms_provision()` | `g2p_program_definition` (pbms) + Master Data attributes |
+| 1 | Create a programme | PBMS | Odoo :8069 › Programs | `g2p_refugee_programme/models/program.py` `create()` → `_rpcms_provision()` | `g2p_program_definition` (pbms) + Master Data attributes |
 | 2 | Register an NGO partner | Registry | :3000 › NGO partner register › Create new submission › *Register an NGO partner* | `intake_validation.py` → URSB + NGO Bureau mocks | `g2p_intake_form_ngo_partners` |
 | 3 | Validate the partner | Registry | :3000 › Tasks (approve) | AWE → webhook → celery ingest → `G2PRegisterDomainServiceNGOPartner.post_ingest` | `g2p_register_ngo_partners.validation_status` |
 | 4 | Sign the MoU (demo) | Registry | :3000 › partner record › change request | `pre_approve` / `post_approve` in `domain_services.py` | `g2p_register_ngo_partners.mou_status` |

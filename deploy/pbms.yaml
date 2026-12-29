@@ -1,0 +1,17 @@
+global:
+  keycloakBaseUrl: 'https://keycloak.{{ .Values.global.rpcmsDomain }}'
+  g2pPbmsBgTaskHostname: 'pbms-bg-task.{{ .Values.global.rpcmsDomain }}'
+  registers:
+    farmer: {connectionString: ''}
+    household: {connectionString: ''}
+    disability: {connectionString: ''}
+    refugee_household: {connectionString: ''}
+pbms:
+  hostname: 'pbms.{{ .Values.global.rpcmsDomain }}'
+  celeryWorkers: &adapter
+    envVars:
+      REGISTRY_ADAPTERS_REFUGEE_HOUSEHOLD_CONNECTION_STRING: null
+    envVarsFrom:
+      REGISTRY_ADAPTERS_REFUGEE_HOUSEHOLD_CONNECTION_STRING:
+        secretKeyRef: {name: rpcms-connections, key: registry-dsn}
+  staffPortalApi: *adapter

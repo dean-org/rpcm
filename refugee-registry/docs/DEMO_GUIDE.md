@@ -14,7 +14,7 @@ There is no separate RPCMS application. Each step happens in the OpenG2P
 system that owns it, on that system's own screens:
 
 ```
-   OpenG2P REGISTRY  (staff UI :3000)                 OpenG2P PBMS  (Odoo :18069)
+   OpenG2P REGISTRY  (staff UI :3000)                 OpenG2P PBMS  (Odoo :8069)
    ─────────────────────────────────                  ───────────────────────────
    2 Register NGO partner   intake form               0 Record AMP commitment
    3 Validate NGO           approve the submission    1 Create programme (draws on it)
@@ -149,7 +149,7 @@ grep -q '^127.0.0.1[[:space:]]\+keycloak$' /etc/hosts || echo '127.0.0.1 keycloa
 | Port | Service | Notes |
 |---|---|---|
 | **3000** | **Registry staff UI** | `admin` / `admin` — steps 2, 3, 4, 6 |
-| **18069** | **PBMS (Odoo)** | `/web`, `admin` / `admin` — steps 1, 5, 7, 8, 9 under **Programs** |
+| **8069** | **PBMS (Odoo)** | `/web`, `admin` / `admin` — steps 1, 5, 7, 8, 9 under **Programs** |
 | 18082 | Registry staff API | `/docs` |
 | 18083 | Registry partner API | `/docs` |
 | 18070 | PBMS staff API | `/docs` |
@@ -468,7 +468,7 @@ Locations**, *Sync from Master Data*) for choosing target locations.
 ./run.sh demo-seed  # safe to repeat
 ```
 
-Open two tabs, both `admin` / `admin`: **http://localhost:18069/web** (PBMS) and
+Open two tabs, both `admin` / `admin`: **http://localhost:8069/web** (PBMS) and
 **http://localhost:3000** (registry).
 
 What the seed gives you:

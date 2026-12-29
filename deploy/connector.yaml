@@ -1,0 +1,9 @@
+global:
+  partnerApiService: refugee-registry-partner-api
+postgresCheckerInit:
+  image: jbergknoff/postgresql-client:latest
+# Keep connector management endpoints internal.
+istio:
+  enabled: false
+  virtualservice:
+    enabled: false

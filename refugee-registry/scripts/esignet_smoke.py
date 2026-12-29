@@ -45,7 +45,7 @@ SBI = os.environ.get("SBI_URL", "http://rpcmstest-scanner-check:4501")
 BIMS = os.environ.get("BIMS_URL", "http://refugee-mock-bims:8000")
 MODALITY = os.environ.get("MODALITY", "Finger")
 API = UI + "/v1/esignet"
-REDIRECT = "http://localhost:18069/g2p_beneficiary_auth/callback"
+REDIRECT = "http://localhost:8069/g2p_beneficiary_auth/callback"
 
 jar = http.cookiejar.CookieJar()
 opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
@@ -133,7 +133,7 @@ def main() -> int:
         "clientId": client_id, "clientName": "RPCMS smoke test", "publicKey": jwk,
         "relyingPartyId": "rpcms", "userClaims": ["individual_id"],
         "authContextRefs": ["mosip:idp:acr:biometrics"],
-        "logoUri": "http://localhost:18069/web/static/img/logo.png",
+        "logoUri": "http://localhost:8069/web/static/img/logo.png",
         "redirectUris": [REDIRECT], "grantTypes": ["authorization_code"],
         "clientAuthMethods": ["private_key_jwt"],
         "additionalConfig": {"userinfo_response_type": "JWS", "purpose": {"type": "verify"},

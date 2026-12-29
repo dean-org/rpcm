@@ -1,0 +1,5 @@
+# IAM resolves staff roles through its own API on the platform network.
+services:
+  iam-staff-portal-api:
+    environment:
+      IAM_STAFF_AUTH_PROVIDER_API_URL: http://127.0.0.1:8000

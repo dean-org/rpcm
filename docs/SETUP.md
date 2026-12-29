@@ -50,7 +50,7 @@ sudo usermod -aG docker $USER
 
 ### Ports that must be free
 
-`3000`, `8080`, `15432`, `15433`, `18069`, `18070`, `18080`–`18083`,
+`3000`, `8080`, `15432`, `15433`, `8069`, `18070`, `18080`–`18083`,
 `18090`–`18093`, `18101`–`18104`
 
 Only for `./run.sh esignet` (biometric authentication at distribution):
@@ -127,7 +127,7 @@ All of it is fictional. It is safe to run again: it never overwrites a record.
 | Open | Address | Login |
 |---|---|---|
 | Registry | http://localhost:3000 | `admin` / `admin` |
-| PBMS (Odoo) | http://localhost:18069/web | `admin` / `admin` |
+| PBMS (Odoo) | http://localhost:8069/web | `admin` / `admin` |
 | Registry staff API | http://localhost:18082/docs | |
 | PBMS staff API | http://localhost:18070/docs | |
 | Mock ProGres v4 | http://localhost:18101/docs | |
@@ -250,7 +250,7 @@ More: [docs/kt/12-debugging-playbook.md](kt/12-debugging-playbook.md).
 ## 7. How it fits together
 
 ```
- Registry :3000                              PBMS (Odoo) :18069
+ Registry :3000                              PBMS (Odoo) :8069
  partners, households, assignment            programmes, eligibility,
         │                                    cycles, entitlements
         │   ◄── PBMS reads households ──────────────┤

@@ -7,6 +7,8 @@
 #   ./run.sh pbms             start only the real PBMS stack
 #   ./run.sh superset         set up and start the local reporting dashboard
 #   ./run.sh odk              start or repair ODK and its connector for the running Registry
+#   ./run.sh awe              start the AWE Admin UI
+#   ./run.sh portal           start the OpenG2P Staff Portal
 #   ./run.sh seed             re-apply the register metadata (forms, sections)
 #   ./run.sh seed-master-data re-apply locations + code lists (idempotent)
 #   ./run.sh demo-seed        load the demo dataset (idempotent, non-destructive)
@@ -56,9 +58,14 @@ platform_up() {
   # DESTROY the volumes: the refugee registry database (partners, households,
   # the ledger), Keycloak's users and all of Master Data. That is only
   # acceptable the very first time, when there is nothing to lose.
-  if docker ps -a --format '{{.Names}}' | grep -q "^${PG}$"; then
+  if docker container inspect "$PG" >/dev/null 2>&1; then
     echo "==> starting the existing platform stack (all data kept)"
-    docker compose -p "$PLATFORM_PROJECT" -f "$GATE" start
+    # RPCMS supplies its own Registry containers in a separate Compose project.
+    # Starting the whole gate makes Compose require its absent staff-api for staff-ui.
+    docker compose -p "$PLATFORM_PROJECT" -f "$GATE" start \
+      postgres redis minio keycloak master-data-api id-generator awe \
+      pm-staff-api pm-partner-api consent-manager-api consent-manager-partner-api \
+      iam-staff-portal-api
     echo "    waiting for postgres"
     for _ in $(seq 1 60); do
       docker exec "$PG" pg_isready -U postgres >/dev/null 2>&1 && return
@@ -136,12 +143,13 @@ build_image() {
 }
 
 pbms_up() {
-  echo "==> the real OpenG2P PBMS (Odoo :18069, staff API :18070)"
+  echo "==> the real OpenG2P PBMS (Odoo :8069, staff API :18070)"
   for svc in pbms-odoo pbms-staff-api pbms-celery-worker; do
     build_image "$PBMS_COMPOSE" "$svc"
   done
   if docker ps -a --format '{{.Names}}' | grep -q '^refugee-pbms-odoo$' \
      && ! docker ps --format '{{.Names}}' | grep -q '^refugee-pbms-odoo$' \
+     && docker inspect -f '{{(index (index .HostConfig.PortBindings "8069/tcp") 0).HostPort}}' refugee-pbms-odoo | grep -qx 8069 \
      && ! pbms_stale; then
     # Stopped, not gone, and the images have not changed: start it. `up
     # --force-recreate` would be fine for the data (named volumes survive), but
@@ -154,7 +162,7 @@ pbms_up() {
   fi
   echo "    waiting for Odoo (first start bootstraps the database: a few minutes)"
   for _ in $(seq 1 90); do
-    [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 4 http://localhost:18069/web/login)" = "200" ] && break
+    [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 4 http://localhost:8069/web/login)" = "200" ] && break
     sleep 4
   done
 }
@@ -175,7 +183,7 @@ pbms_addon() {
   python3 - <<'PY'
 import json, urllib.request
 def rpc(service, method, *args):
-    req = urllib.request.Request("http://localhost:18069/jsonrpc", json.dumps(
+    req = urllib.request.Request("http://localhost:8069/jsonrpc", json.dumps(
         {"jsonrpc": "2.0", "method": "call", "id": 1,
          "params": {"service": service, "method": method, "args": list(args)}}).encode(),
         {"content-type": "application/json"})
@@ -196,6 +204,16 @@ for name in ("pbms_theme_extension", "g2p_registry_type_addon",
     ex("ir.module.module", "button_immediate_upgrade" if mod["state"] == "installed"
        else "button_immediate_install", [mod["id"]])
     print(f"    {name}: {'upgraded' if mod['state'] == 'installed' else 'installed'}")
+# Migrate only the old local defaults. The eSignet XML uses noupdate.
+old_url = "http://localhost:18069"
+new_url = "http://localhost:8069"
+if ex("ir.config_parameter", "get_param", "web.base.url") == old_url:
+    ex("ir.config_parameter", "set_param", "web.base.url", new_url)
+callback = "/g2p_beneficiary_auth/callback"
+provider = "g2p.beneficiary.auth.provider"
+ids = ex(provider, "search", [["redirect_uri", "=", old_url + callback]])
+if ids:
+    ex(provider, "write", ids, {"redirect_uri": new_url + callback})
 # A fresh Odoo gives `admin` the Odoo settings but NO PBMS role, so on a new
 # machine the sync below was refused and the whole start stopped here. These
 # roles imply every viewer / editor / approver group under them.
@@ -260,7 +278,7 @@ esignet_up() {
   python3 - <<'PY'
 import json, urllib.request
 def rpc(service, method, *args):
-    req = urllib.request.Request("http://localhost:18069/jsonrpc", json.dumps(
+    req = urllib.request.Request("http://localhost:8069/jsonrpc", json.dumps(
         {"jsonrpc": "2.0", "method": "call", "id": 1,
          "params": {"service": service, "method": method, "args": list(args)}}).encode(),
         {"content-type": "application/json"})
@@ -395,7 +413,7 @@ UI_BUILD="$HERE/.ui-build"
 NOTIFICATION_TGZ_GONE="https://github.com/OpenG2P/notifications/raw/refs/heads/develop/client/openg2p-notification-0.1.0.tgz"
 NOTIFICATION_TGZ_PINNED="https://github.com/OpenG2P/notifications/raw/01c678abac3d4d8ede40e00645f1ba73246f741b/client/openg2p-notification-0.1.0.tgz"
 
-staff_ui() {
+prepare_staff_ui() {
   # The staff portal UI with the RPCMS import screens.
   #
   # The platform's UI is built from source in this stack, so the screens can be
@@ -426,6 +444,10 @@ staff_ui() {
   sed -i "s#$NOTIFICATION_TGZ_GONE#$NOTIFICATION_TGZ_PINNED#g" \
     "$UI_BUILD/package.json" "$UI_BUILD/package-lock.json"
 
+}
+
+staff_ui() {
+  prepare_staff_ui
   echo "==> building refugee-registry-staff-ui:local (the Next build takes a few minutes)"
   docker compose -f "$HERE/docker-compose.yaml" --profile ui build staff-ui
 
@@ -608,15 +630,26 @@ start() {
     docker compose -p "$PLATFORM_PROJECT" -f "$GATE" stop staff-ui >/dev/null 2>&1 || true
     docker compose -f "$HERE/docker-compose.yaml" --profile ui up -d staff-ui >/dev/null
     docker restart refugee-registry-staff-ui >/dev/null 2>&1 || true
-  else
+  elif docker container inspect "${PLATFORM_PROJECT}-staff-ui-1" >/dev/null 2>&1; then
     echo "==> the platform's staff UI on port 3000 (./run.sh ui builds the RPCMS one)"
-    docker compose -p "$PLATFORM_PROJECT" -f "$GATE" restart staff-ui >/dev/null 2>&1 || true
+    docker compose -p "$PLATFORM_PROJECT" -f "$GATE" restart --no-deps staff-ui
+  else
+    staff_ui
   fi
-  # ODK is the LAST step and optional for everything above it. Under `set -e`
+  if ! awe_ui; then
+    echo "  ! AWE Admin UI did not start. Retry with: ./run.sh awe"
+  fi
+  # ODK runs after the Registry and PBMS and is optional. Under `set -e`
   # a failure here used to end start() before status(), so the list of ports
   # never printed even though the registry and PBMS were up (17 Dec 2026).
   local odk_ok=1
   odk start || odk_ok=0
+  if ! superset start; then
+    echo "  ! Superset did not start. Retry with: ./run.sh superset"
+  fi
+  if ! portal_up; then
+    echo "  ! Staff Portal did not start. Retry with: ./run.sh portal"
+  fi
   status
   if [ "$odk_ok" = 0 ]; then
     echo
@@ -625,6 +658,29 @@ start() {
   fi
   echo
   echo "  Load the demo dataset with:  ./run.sh demo-seed"
+}
+
+awe_ui() {
+  echo "==> configuring and starting the AWE Admin UI"
+  python3 "$HERE/scripts/setup_awe_ui.py" || return 1
+  docker compose -f "$HERE/docker-compose.yaml" up -d --no-deps awe-ui || return 1
+  curl --fail --silent --show-error --retry 8 --retry-all-errors --retry-delay 1 \
+    --max-time 3 http://localhost:18115/v1/awe/health >/dev/null || return 1
+  echo "AWE Admin UI    http://localhost:18115/policies"
+}
+
+portal_up() {
+  echo "==> configuring and starting the OpenG2P Staff Portal"
+  docker compose -p "$PLATFORM_PROJECT" -f "$GATE" -f "$HERE/docker-compose.iam.yaml" \
+    up -d --no-deps --wait --wait-timeout 90 iam-staff-portal-api || return 1
+  python3 "$HERE/scripts/setup_staff_portal.py" "$PG" || return 1
+  docker compose -f "$HERE/docker-compose.yaml" up -d --no-deps staff-portal iam-staff-ui || return 1
+  curl --fail --silent --show-error --retry 8 --retry-all-errors --retry-delay 1 \
+    --max-time 3 http://localhost:18116/en >/dev/null || return 1
+  curl --fail --silent --show-error --retry 8 --retry-all-errors --retry-delay 1 \
+    --max-time 3 http://localhost:8035/en >/dev/null || return 1
+  echo "Staff Portal    http://localhost:18116/en"
+  echo "IAM Admin UI    http://localhost:8035/en"
 }
 
 odk() {
@@ -677,14 +733,17 @@ status() {
   fi
   cat <<'URLS'
 
+  Staff Portal   http://localhost:18116/en
+  IAM Admin UI   http://localhost:8035/en
   Registry UI    http://localhost:3000      admin / admin
   Staff API      http://localhost:18082/docs
   Partner API    http://localhost:18083/docs
-  PBMS (Odoo)    http://localhost:18069/web  admin / admin   programmes: PBMS › Programs
+  AWE Admin UI   http://localhost:18115/policies
+  PBMS (Odoo)    http://localhost:8069/web  admin / admin   programmes: PBMS › Programs
   PBMS staff API http://localhost:18070/docs
   ODK Central    https://localhost:18443
   ODK Connector http://localhost:8050/docs
-  Superset      http://localhost:8088     start with ./run.sh superset
+  Superset      http://localhost:8088
   MOCK ProGres   http://localhost:18101/docs
   MOCK URSB      http://localhost:18102/docs
   MOCK NGO Bur.  http://localhost:18103/docs
@@ -705,15 +764,18 @@ MSG
 
 case "${1:-start}" in
   start)  start ;;
+  prepare-ui) prepare_staff_ui ;;
   stop)   superset stop
           odk stop
           docker compose -f "$ESIGNET_COMPOSE" stop 2>/dev/null || true
-          docker compose -f "$HERE/docker-compose.yaml" --profile ui stop
+          docker compose -f "$HERE/docker-compose.yaml" --profile ui --profile awe --profile portal stop
           docker compose -f "$PBMS_COMPOSE" stop
           docker compose -p "$PLATFORM_PROJECT" -f "$GATE" stop 2>/dev/null || true
           echo "stopped (data kept)" ;;
   pbms)   pbms_up; pbms_addon ;;
   odk)    odk start ;;
+  awe)    awe_ui ;;
+  portal) portal_up ;;
   superset) superset start ;;
   seed)   seed; seed_admin_user
           # The staff API caches register metadata (tabs, sections) in-process:
@@ -736,5 +798,5 @@ case "${1:-start}" in
   esignet-stop) docker compose -f "$ESIGNET_COMPOSE" stop; echo "eSignet stopped (data kept)" ;;
   esignet-check) shift; esignet_check "$@" ;;
   scanner) scanner ;;
-  *) echo "usage: $0 [start|stop|status|pbms|odk|superset|seed|seed-master-data|demo-seed|reset-demo [--yes]|test|ui|import ...|assign ...|esignet|scanner|esignet-stop|esignet-check [ID [who-is-at-the-scanner]]]" >&2; exit 1 ;;
+  *) echo "usage: $0 [start|stop|status|pbms|odk|awe|portal|superset|seed|seed-master-data|demo-seed|reset-demo [--yes]|test|ui|import ...|assign ...|esignet|scanner|esignet-stop|esignet-check [ID [who-is-at-the-scanner]]]" >&2; exit 1 ;;
 esac

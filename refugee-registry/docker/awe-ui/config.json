@@ -1,0 +1,7 @@
+{
+  "keycloak": {
+    "url": "http://keycloak:8080",
+    "realm": "staff",
+    "clientId": "rpcms-awe-admin-ui"
+  }
+}

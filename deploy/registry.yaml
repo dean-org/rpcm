@@ -1,0 +1,46 @@
+# Shared DNS zone is supplied by the release script.
+global:
+  registryHostname: 'registry.{{ .Values.global.rpcmsDomain }}'
+  keycloakBaseUrl: 'https://keycloak.{{ .Values.global.rpcmsDomain }}'
+  minioHost: 'minio-api.{{ .Values.global.rpcmsDomain }}'
+  aweHostname: 'awe.{{ .Values.global.rpcmsDomain }}'
+  idGeneratorHostname: 'idgenerator-{{ .Release.Name }}.{{ .Values.global.rpcmsDomain }}'
+  notificationApiHostname: 'novu-api.{{ .Values.global.rpcmsDomain }}'
+  notificationWsHostname: 'novu-ws.{{ .Values.global.rpcmsDomain }}'
+  partnerSignatureValidationEnabled: true
+  consentEnforcementEnabled: true
+registry:
+  idgenerator:
+    postgres-init:
+      image: {tag: "1.2.0"}
+  sanity:
+    enabled: false
+  keycloak-init:
+    realms:
+      staff:
+        users: []
+  staffUi:
+    iamPublicUrl: 'https://staff-iam.{{ .Values.global.rpcmsDomain }}'
+    envVars:
+      COOKIE_DOMAIN: '.{{ .Values.global.rpcmsDomain }}'
+  staffApi:
+    envVarsFrom:
+      REFUGEE_PBMS_DB_DSN:
+        secretKeyRef: {name: rpcms-connections, key: pbms-dsn}
+    envVars: &connectors
+      REFUGEE_PROGRES_CONNECTOR: http
+      REFUGEE_PROGRES_BASE_URL: 'https://progres.{{ .Values.global.rpcmsDomain }}'
+      REFUGEE_URSB_CONNECTOR: http
+      REFUGEE_URSB_BASE_URL: 'https://ursb.{{ .Values.global.rpcmsDomain }}'
+      REFUGEE_NGO_BUREAU_CONNECTOR: http
+      REFUGEE_NGO_BUREAU_BASE_URL: 'https://ngo-bureau.{{ .Values.global.rpcmsDomain }}'
+      REFUGEE_UGPASS_CONNECTOR: http
+      REFUGEE_UGPASS_BASE_URL: 'https://ugpass.{{ .Values.global.rpcmsDomain }}'
+      REFUGEE_AMP_CONNECTOR: http
+      REFUGEE_AMP_BASE_URL: 'https://amp.{{ .Values.global.rpcmsDomain }}'
+      REFUGEE_NIMES_CONNECTOR: http
+      REFUGEE_NIMES_BASE_URL: 'https://nimes.{{ .Values.global.rpcmsDomain }}'
+  celeryWorker:
+    envVars: *connectors
+  partnerApi:
+    envVars: *connectors

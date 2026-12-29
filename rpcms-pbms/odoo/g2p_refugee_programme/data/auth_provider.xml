@@ -19,7 +19,7 @@
       <field name="reference_claim">auth_reference</field>
       <field name="prompt">login</field>
       <field name="validity_minutes">30</field>
-      <field name="redirect_uri">http://localhost:18069/g2p_beneficiary_auth/callback</field>
+      <field name="redirect_uri">http://localhost:8069/g2p_beneficiary_auth/callback</field>
     </record>
   </data>
 </odoo>

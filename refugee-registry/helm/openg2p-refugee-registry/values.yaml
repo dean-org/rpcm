@@ -11,27 +11,49 @@ registry:
     image:
       repository: openg2p/openg2p-refugee-registry-staff-api
       tag: "0.1.0"
-    extraEnvVars:
-      - name: REGISTRY_EXTENSION_MODULE
-        value: openg2p_registry_refugee_extension
+    envVars:
+      REGISTRY_EXTENSION_MODULE: openg2p_registry_refugee_extension
 
   partnerApi:
     image:
       repository: openg2p/openg2p-refugee-registry-partner-api
       tag: "0.1.0"
-    extraEnvVars:
-      - name: REGISTRY_EXTENSION_MODULE
-        value: openg2p_registry_refugee_extension
+    envVars:
+      REGISTRY_EXTENSION_MODULE: openg2p_registry_refugee_extension
 
-  celery:
-    image:
+  celeryWorker:
+    image: &celeryImage
       repository: openg2p/openg2p-refugee-registry-celery
       tag: "0.1.0"
-    extraEnvVars:
-      - name: REGISTRY_EXTENSION_MODULE
-        value: openg2p_registry_refugee_extension
+    envVars:
+      REGISTRY_EXTENSION_MODULE: openg2p_registry_refugee_extension
+
+      CELERY_APP: openg2p_registry_refugee_extension.ingestion_pipeline.worker.celery_app
+      REGISTRY_CELERY_WORKERS_AWE_ENABLED: '{{ .Values.global.aweEnabled }}'
+      REGISTRY_CELERY_WORKERS_AWE_BASE_URL: '{{ tpl .Values.global.aweBaseUrl $ }}'
+      REGISTRY_CELERY_WORKERS_AWE_DEFAULT_CALLBACK_URL: '{{ tpl .Values.global.aweDefaultCallbackUrl $ }}'
+      REGISTRY_CELERY_WORKERS_AWE_CALLBACK_SECRET_ID: '{{ tpl .Values.global.aweCallbackSecretId $ }}'
+      RPCMS_AWE_TOKEN_URL: '{{ tpl .Values.global.keycloakIssuerUrl $ }}/protocol/openid-connect/token'
+      RPCMS_AWE_CLIENT_ID: '{{ tpl .Values.global.authClientId $ }}'
+    envVarsFrom:
+      RPCMS_AWE_CLIENT_SECRET:
+        secretKeyRef:
+          name: '{{ tpl .Values.global.authClientSecret $ }}'
+          key: '{{ .Values.global.authClientSecretKey }}'
+
+  celeryBeat:
+    image: *celeryImage
+    envVars:
+      REGISTRY_EXTENSION_MODULE: openg2p_registry_refugee_extension
+      CELERY_APP: openg2p_registry_refugee_extension.ingestion_pipeline.beat.celery_app
+      REGISTRY_CELERY_BEAT_INGEST_DATA_BEAT_PRODUCER_FREQUENCY: "20"
+      REGISTRY_CELERY_BEAT_INGEST_DATA_CLASSIFICATION_BEAT_PRODUCER_FREQUENCY: "20"
+
+  iamRegister:
+    applicationDescription: Refugee Registry
 
   dbSeed:
+    loadTemplates: false
     image:
       repository: openg2p/openg2p-refugee-registry-db-seed
       tag: "0.1.0"

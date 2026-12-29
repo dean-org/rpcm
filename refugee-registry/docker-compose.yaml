@@ -22,6 +22,45 @@ x-registry-env: &registry-env
   REGISTRY_EXTENSION_MODULE: openg2p_registry_refugee_extension
 
 services:
+  iam-staff-ui:
+    image: openg2p/iam-staff-ui:1.4.2
+    profiles: [portal]
+    restart: unless-stopped
+    networks: [platform]
+    environment:
+      BACKEND_API_URL: http://iam-staff-portal-api:8000
+      MASTERDATA_API_URL: http://master-data-api:8000
+      LOGIN_PROVIDER_ID: "1"
+      APPLICATION_MNEMONIC: iam-staff-ui
+      COOKIE_DOMAIN: localhost
+      PAGE_SIZE: "10"
+    ports:
+      - "127.0.0.1:8035:3000"
+
+  staff-portal:
+    image: openg2p/openg2p-staff-portal-ui:0.0.0-develop.54
+    profiles: [portal]
+    restart: unless-stopped
+    networks: [platform]
+    environment:
+      IAM_URL: http://iam-staff-portal-api:8000
+      LOGIN_PROVIDER_ID: "1"
+      COOKIE_DOMAIN: localhost
+    ports:
+      - "127.0.0.1:18116:3000"
+
+  awe-ui:
+    profiles: [awe]
+    image: openg2p/openg2p-awe-ui:1.2.2
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--spider", "http://127.0.0.1:8080/"]
+    networks: [platform]
+    ports:
+      - "127.0.0.1:18115:8080"
+    volumes:
+      - ./docker/awe-ui/config.json:/usr/share/nginx/html/config.json:ro
+
   # ----------------------------------------------------------- the registry
   staff-api:
     image: refugee-registry-staff-api:local

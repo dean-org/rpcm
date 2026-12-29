@@ -2,6 +2,7 @@ name: rpcms-reporting
 services:
   superset:
     image: rpcms-superset:6.1.0
+    restart: unless-stopped
     build: .
     env_file: "${RPCMS_REPORTING_ENV}"
     environment:

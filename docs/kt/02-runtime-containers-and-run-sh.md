@@ -58,7 +58,7 @@ network, by service name.
 | `refugee-pbms-postgres` | `postgres:16-alpine` | **15433** | Databases `pbms` (Odoo) and `pbms_bgtask` (worker). Init script `docker/pbms/init-db.sql` creates role `pbms_user` |
 | `refugee-pbms-redis` | `redis:7-alpine` | internal | PBMS celery broker |
 | `refugee-pbms-odoo-init` | `busybox:1.36` | — | One-shot: `chown 101:101` on the Odoo volume. Exits 0 — that is normal |
-| `refugee-pbms-odoo` | `refugee-pbms-odoo:local` ← `rpcms-pbms/docker/odoo/Dockerfile` | **18069** | PBMS back office (Odoo 17) **with our four addons** |
+| `refugee-pbms-odoo` | `refugee-pbms-odoo:local` ← `rpcms-pbms/docker/odoo/Dockerfile` | **8069** | PBMS back office (Odoo 17) **with our four addons** |
 | `refugee-pbms-staff-api` | `refugee-pbms-staff-api:local` ← `rpcms-pbms/docker/staff-portal-api/Dockerfile` | 18070 | PBMS bg-task API, **with our registry adapter installed** |
 | `refugee-pbms-celery-worker` | `refugee-pbms-celery:local` ← `rpcms-pbms/docker/celery/Dockerfile` | — | Evaluates eligibility and entitlements **against the registry database**, via our adapter |
 | `refugee-pbms-celery-beat` | same image | — | Polls the Odoo table `g2p_beneficiary_list` every 5 s for queued work |
@@ -157,7 +157,7 @@ SQL folder).
 | 2 | `db_up` | `CREATE DATABASE refugee_registry OWNER registry_user` if missing; `CREATE EXTENSION pg_trgm` (backs the search index) | |
 | 3 | `seed_master_data` | Copies `seed/master_data.sql` into the Postgres container and runs it as `master_data_user` against `master_data`. Idempotent upsert of locations and the `SECTOR` / `ASSISTANCE_TYPE` code lists | Prints the location count |
 | 4 | build loop | Builds `staff-api`, `partner-api`, `celery`, `mock-progres` **one at a time** (parallel builds exhaust the network on this machine) | |
-| 5 | `pbms_up` | Builds the three PBMS images; starts the PBMS project. If a container's image is older than the one just built (`pbms_stale`), it is **recreated** — otherwise an addon edit is built but never loaded. Waits up to 6 min for `:18069/web/login` | `docker logs refugee-pbms-odoo` |
+| 5 | `pbms_up` | Builds the three PBMS images; starts the PBMS project. If a container's image is older than the one just built (`pbms_stale`), it is **recreated** — otherwise an addon edit is built but never loaded. Waits up to 6 min for `:8069/web/login` | `docker logs refugee-pbms-odoo` |
 | 6 | `pbms_addon` | Over Odoo JSON-RPC as `admin/admin`: `update_list`, then install-or-upgrade **`g2p_registry_type_addon` → `g2p_registry_addon` → `g2p_refugee_programme`** in that order; gives `admin` the PBMS roles (a fresh Odoo gives it none); then calls `g2p.refugee.location.rpcms_sync_from_master_data` and `g2p.program.definition.rpcms_publish_to_master_data` | "PBMS: addon X is not in the image" ⇒ rebuild `refugee-pbms-odoo` |
 | 7 | compose up | `docker compose -f docker-compose.yaml up -d` (not the `ui` profile) | |
 | 8 | wait | Polls `:18082/docs` for up to 3 min — the staff API **migrates on start** | `docker logs refugee-registry-staff-api` |
@@ -205,7 +205,7 @@ drivers and its connectors are all installed in that image.
 |---|---|
 | http://localhost:3000 | Registry staff UI — `admin` / `admin` (needs `127.0.0.1 keycloak` in `/etc/hosts`) |
 | http://localhost:18082/docs | Registry staff API (OpenAPI) |
-| http://localhost:18069/web | PBMS Odoo — `admin` / `admin`, menu **Programs** |
+| http://localhost:8069/web | PBMS Odoo — `admin` / `admin`, menu **Programs** |
 | http://localhost:18070/docs | PBMS staff API |
 | http://localhost:18101–18104/docs | the four mocks |
 | `psql -h localhost -p 15432 -U postgres` | Platform Postgres (gate password `functest123`) |

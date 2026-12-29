@@ -6,17 +6,20 @@ from superset import db
 from superset.extensions import appbuilder
 
 
-def data_source(name, host, database_name):
+def data_source(name, uri_variable, host, database_name):
     from superset.models.core import Database
 
     database = db.session.query(Database).filter_by(database_name=name).one_or_none()
     if database is None:
         database = Database(database_name=name)
         db.session.add(database)
-    password = os.environ["RPCMS_REPORTING_PASSWORD"]
-    database.set_sqlalchemy_uri(
-        f"postgresql+psycopg2://rpcms_reporting:{password}@{host}:5432/{database_name}"
-    )
+    uri = os.environ.get(uri_variable)
+    if not uri:
+        if os.environ.get("RPCMS_SUPERSET_METADATA_URI"):
+            raise RuntimeError(f"Missing reporting database URI in {uri_variable}")
+        password = os.environ["RPCMS_REPORTING_PASSWORD"]
+        uri = f"postgresql+psycopg2://rpcms_reporting:{password}@{host}:5432/{database_name}"
+    database.set_sqlalchemy_uri(uri)
     database.expose_in_sqllab = False
     db.session.flush()
     return database
@@ -54,7 +57,7 @@ def chart(dashboard, table, title, viz_type, controls):
     return item
 
 
-def layout(dashboard, sections):
+def layout(dashboard, rows):
     tree = {
         "DASHBOARD_VERSION_KEY": "v2",
         "ROOT_ID": {"id": "ROOT_ID", "type": "ROOT", "children": ["GRID_ID"]},
@@ -65,14 +68,9 @@ def layout(dashboard, sections):
         },
     }
     parents = ["ROOT_ID", "GRID_ID"]
-    for number, (heading, heading_height, charts, chart_height) in enumerate(sections):
+    for number, (charts, chart_height) in enumerate(rows):
         row_key = f"ROW-{number}"
-        text_key = f"MARKDOWN-{number}"
-        tree["GRID_ID"]["children"].extend([text_key, row_key])
-        tree[text_key] = {
-            "id": text_key, "type": "MARKDOWN", "children": [], "parents": parents,
-            "meta": {"width": 12, "height": heading_height, "code": heading},
-        }
+        tree["GRID_ID"]["children"].append(row_key)
         tree[row_key] = {
             "id": row_key, "type": "ROW", "children": [], "parents": parents,
             "meta": {"background": "BACKGROUND_TRANSPARENT"},
@@ -103,8 +101,9 @@ def setup():
     if admin is None:
         raise RuntimeError("Could not create the Superset admin account")
 
-    registry = data_source("RPCMS Registry", os.environ["RPCMS_REGISTRY_POSTGRES"], "refugee_registry")
-    pbms = data_source("RPCMS PBMS", "refugee-pbms-postgres", "pbms")
+    registry = data_source("RPCMS Registry", "RPCMS_REGISTRY_REPORTING_URI",
+                           os.environ.get("RPCMS_REGISTRY_POSTGRES"), "refugee_registry")
+    data_source("RPCMS PBMS", "RPCMS_PBMS_REPORTING_URI", "refugee-pbms-postgres", "pbms")
     dashboard = db.session.query(Dashboard).filter_by(slug="rpcms-national-dashboard").one_or_none()
     if dashboard is None:
         dashboard = Dashboard(dashboard_title="RPCMS National Dashboard", slug="rpcms-national-dashboard",
@@ -113,15 +112,7 @@ def setup():
         db.session.flush()
 
     metadata = json.loads(dashboard.json_metadata or "{}")
-    if metadata.get("rpcms_layout_version") == 4:
-        source = dataset(registry, "pmt_by_settlement")
-        for column in source.columns:
-            if column.column_name == "pmt_score_coverage_pct" and column.verbose_name == "Coverage (%)":
-                column.verbose_name = "PMT score coverage (%)"
-        colors = metadata.get("label_colors", {})
-        if "Unspecified" in colors:
-            colors.setdefault("No settlement recorded", colors.pop("Unspecified"))
-            dashboard.json_metadata = json.dumps(metadata)
+    if metadata.get("rpcms_layout_version") == 9:
         db.session.commit()
         return
 
@@ -141,44 +132,59 @@ def setup():
         ]
     ]
 
-    def table(database, name, title):
-        source = dataset(database, name)
-        return chart(dashboard, source, title, "table", {
-            "query_mode": "raw", "all_columns": [column.column_name for column in source.columns],
-            "row_limit": 1000, "page_length": 10, "show_cell_bars": False,
-        })
-
-    retired = {"Authenticated assistance events", "Assistance by settlement and type",
-               "Assistance by partner and settlement", "Partner performance by settlement",
-               "PMT score coverage by settlement"}
-    dashboard.slices = [item for item in dashboard.slices if item.slice_name not in retired]
-    source = dataset(registry, "pmt_by_settlement")
+    rounds = dataset(registry, "pmt_rounds")
+    settlements = dataset(registry, "pmt_settlement_rounds")
     labels = {
-        "settlement": "Settlement", "active_households": "Households",
-        "households_with_approved_survey": "Surveyed", "households_with_score": "Scored",
-        "pmt_score_coverage_pct": "PMT score coverage (%)", "average_latest_pmt_score": "Mean PMT",
+        "settlement": "Settlement", "survey_round": "Round", "households": "Households",
+        "approved_households": "Surveyed", "scored_households": "Scored",
+        "survey_pct": "Survey (%)", "scored_pct": "Scored (%)", "mean_pmt": "Average PMT",
+        "matched_households": "All three rounds", "matched_mean": "Same households avg.",
     }
-    for column in source.columns:
-        column.verbose_name = labels.get(column.column_name, column.verbose_name)
+    for source in (rounds, settlements):
+        for column in source.columns:
+            if column.column_name in labels:
+                column.verbose_name = labels[column.column_name]
 
-    def total(column):
-        return {"expressionType": "SQL", "sqlExpression": f"SUM({column})",
-                "label": labels[column], "hasCustomLabel": True}
-
-    breakdown = chart(dashboard, source, "Active households by settlement", "pie", {
-        "groupby": ["settlement"], "metric": total("active_households"),
-        "donut": True, "show_labels": True, "label_type": "key_value",
-        "show_legend": False, "color_scheme": "supersetColors",
+    summary = chart(dashboard, rounds, "Overall Average PMT Score", "table", {
+        "query_mode": "raw", "row_limit": 100, "show_cell_bars": False,
+        "all_columns": ["survey_round", "approved_households", "scored_households", "mean_pmt"],
     })
-    survey = chart(dashboard, source, "Survey and scoring by settlement", "echarts_timeseries_bar", {
-        "x_axis": "settlement", "metrics": [total("households_with_approved_survey"),
-                                           total("households_with_score")],
-        "show_legend": True, "show_value": True, "y_axis_format": ",d",
+    round_metrics = [
+        {"expressionType": "SQL", "hasCustomLabel": True, "label": name,
+         "sqlExpression": f"MAX(mean_pmt) FILTER (WHERE survey_round = '{name}')"}
+        for name in ("Baseline", "Midline", "Endline")
+    ]
+    comparison = chart(dashboard, settlements, "Average PMT by settlement", "echarts_timeseries_bar", {
+        "x_axis": "settlement", "show_value": True, "show_legend": True, "y_axis_format": ".1f",
+        "metrics": round_metrics,
     })
-    metadata["rpcms_layout_version"] = 4
+    # The active household count is repeated for each round in the source view.
+    scores = chart(dashboard, settlements, "PMT scores by settlement", "table", {
+        "query_mode": "aggregate", "groupby": ["settlement"], "row_limit": 10000,
+        "page_length": 5, "show_cell_bars": False,
+        "metrics": [
+            {"expressionType": "SQL", "hasCustomLabel": True, "label": "Households",
+             "sqlExpression": "MAX(households)"},
+            *[dict(metric, label=metric["label"] + " PMT",
+                   sqlExpression=f"COALESCE(({metric['sqlExpression']})::text, '—')")
+              for metric in round_metrics],
+        ],
+    })
+    # Detach older demo charts while keeping them in Superset's Charts library.
+    retired = {
+        "Authenticated assistance events", "Assistance by settlement and type",
+        "Assistance by partner and settlement", "Partner performance by settlement",
+        "PMT score coverage by settlement", "Survey and scoring by settlement",
+        "Survey and PMT coverage by settlement", "Mean PMT score by survey round",
+        "Approved households and scores by round", "All scored households",
+        "Same households across all three rounds", "Survey and score coverage by round",
+        "Active households by settlement", "Entitlements by programme and status",
+        "Funding by AMP record status", "National PMT by round", "Household coverage by survey round",
+    }
+    dashboard.slices = [item for item in dashboard.slices if item.slice_name not in retired]
+    metadata["rpcms_layout_version"] = 9
     metadata.setdefault("label_colors", {}).update({
-        "Surveyed": "#008879", "Scored": "#6351ce", "Pagirinya": "#e76b34",
-        "Bidibidi": "#0679ba", "No settlement recorded": "#ce8a0a",
+        "Baseline": "#1565ac", "Midline": "#008578", "Endline": "#8043af",
     })
     colors = ["#1565ac", "#8043af", "#008578", "#b95715"]
     dashboard.css = "\n".join(
@@ -186,18 +192,12 @@ def setup():
         f".dashboard-chart-id-{item.id} .header-line {{color:{color} !important;}}"
         for item, color in zip(indicators, colors)
     )
-    dashboard.position_json = layout(dashboard, [
-        ("## Registry overview", 9, indicators, 18),
-        ("## ODK surveys and PMT\nSurveyed counts households with a survey date. Scored counts households with a PMT score.",
-         13, [breakdown, survey], 36),
-        ("## Settlement details\nCoverage is the percentage of active households with a PMT score.", 13, [
-            table(registry, "pmt_by_settlement", "Survey and PMT coverage by settlement"),
-        ], 35),
-        ("## PBMS commitments and entitlements\nFunding and entitlement amounts come from PBMS.", 12, [
-            table(pbms, "programme_entitlements", "Entitlements by programme and status"),
-            table(pbms, "amp_funding", "Funding by AMP record status"),
-        ], 30),
-    ])
+    rows = [(indicators, 16), ([comparison, summary], 32), ([scores], 31)]
+    included = {item.id for charts, _ in rows for item in charts}
+    for item in dashboard.slices:
+        if item.id not in included:
+            rows.append(([item], 32))
+    dashboard.position_json = layout(dashboard, rows)
     dashboard.json_metadata = json.dumps(metadata)
     db.session.commit()
 

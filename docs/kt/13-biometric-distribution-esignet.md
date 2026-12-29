@@ -62,7 +62,7 @@ nothing.
 ## The pieces
 
 ```
- PBMS (Odoo :18069)                             eSignet 1.8.0 (REAL, unmodified)
+ PBMS (Odoo :8069)                             eSignet 1.8.0 (REAL, unmodified)
  ┌──────────────────────────────┐  authorize   ┌────────────────────────────────┐
  │ g2p_refugee_programme        │ ───────────▶ │ oidc-ui :18110  (login page)   │
  │   entitlement = mixin user   │              │   └─SBI─▶ MOCK scanner (MOSIP  │

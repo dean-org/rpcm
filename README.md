@@ -12,6 +12,8 @@ It is built as extensions to two [OpenG2P](https://openg2p.org) products:
 | **Registry** | 1.2.2-rc.700 | Partners, households, members |
 | **PBMS** (Odoo 17) | 4.0.0-rc.22 | Programmes, eligibility, cycles, entitlements |
 
+For Kubernetes and Helm, follow the [server deployment guide](deploy/README.md). The local setup below is for development.
+
 ## Get started
 
 You need Docker, Git, Python 3 and about 30 GB of free disk.
@@ -31,7 +33,7 @@ cd refugee-registry
 | Open | Address | Login |
 |---|---|---|
 | Registry | http://localhost:3000 | `admin` / `admin` |
-| PBMS | http://localhost:18069/web | `admin` / `admin` |
+| PBMS | http://localhost:8069/web | `admin` / `admin` |
 
 
 ## What is where

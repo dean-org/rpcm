@@ -1,6 +1,8 @@
 import os
 
 SECRET_KEY = os.environ["RPCMS_SUPERSET_SECRET"]
-SQLALCHEMY_DATABASE_URI = "sqlite:////app/superset_home/rpcms.db"
+SQLALCHEMY_DATABASE_URI = os.environ.get("RPCMS_SUPERSET_METADATA_URI", "sqlite:////app/superset_home/rpcms.db")
+if os.environ.get("RPCMS_SUPERSET_METADATA_URI"):
+    SESSION_COOKIE_SECURE = True
 SQLALCHEMY_EXAMPLES_URI = SQLALCHEMY_DATABASE_URI
 SUPERSET_LOAD_EXAMPLES = False

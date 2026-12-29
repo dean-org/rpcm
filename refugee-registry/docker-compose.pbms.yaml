@@ -6,7 +6,7 @@
 #            + ../rpcms-pbms  (our pbms-connectors fork: the `refugee_household`
 #              registry type in Odoo and the RefugeeHouseholdDB adapter)
 #
-#   Odoo       http://localhost:18069/web   admin / admin
+#   Odoo       http://localhost:8069/web   admin / admin
 #   Staff API  http://localhost:18070/docs
 #   Postgres   localhost:15433              pbms_user / pbmspass  (dbs: pbms, pbms_bgtask)
 #
@@ -125,7 +125,7 @@ services:
       RPCMS_BGTASK_DSN: postgresql://pbms_user:pbmspass@pbms-postgres:5432/pbms_bgtask
     volumes:
       - pbms_odoo_data:/bitnami/odoo
-    ports: ["18069:8069"]
+    ports: ["8069:8069"]
 
   pbms-staff-api:
     image: refugee-pbms-staff-api:local
